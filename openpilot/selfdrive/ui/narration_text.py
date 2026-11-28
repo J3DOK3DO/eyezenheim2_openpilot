@@ -211,6 +211,7 @@ CHESTNUT_CONNECTED = "Chestnut connected."
 # the chestnut drops out mid-drive and modeld falls back to the small model: say which one it's driving on now
 CHESTNUT_DISCONNECTED = "Chestnut disconnected."
 SWITCHING_TO = "Switching to"
+PLEASE_REENGAGE = "Please re-engage."  # openpilot disengaged when the big model failed
 SMALL_MODEL_NAMES = {  # small model name (before the first parenthesis) -> clip; add one per model you run
   "Crumbly Cheddar": "Crumbly Cheddar.",
   "Smoked Cheddar": "Smoked Cheddar.",
@@ -364,7 +365,7 @@ def all_clip_texts() -> list[str]:
   phrases |= {spoken for _, spoken in NAMES}
   phrases |= {c for _, conds in WEATHER_CONDITIONS for c in conds}
   phrases |= live_clip_texts()
-  phrases |= {CHESTNUT_CONNECTING, CHESTNUT_CONNECTED, CHESTNUT_DISCONNECTED, SWITCHING_TO, SMALL_MODEL_GENERIC, ZERO}
+  phrases |= {CHESTNUT_CONNECTING, CHESTNUT_CONNECTED, CHESTNUT_DISCONNECTED, SWITCHING_TO, PLEASE_REENGAGE, SMALL_MODEL_GENERIC, ZERO}
   phrases |= set(SMALL_MODEL_NAMES.values()) | set(LETTERS.values())
   return sorted(phrases) + [str(n) for n in NUMBERS]
 

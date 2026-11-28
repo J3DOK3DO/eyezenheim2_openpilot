@@ -29,7 +29,7 @@ from openpilot.selfdrive.ui.ui_state import ChestnutState, ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
-from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, SWITCHING_TO,
+from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, PLEASE_REENGAGE, SWITCHING_TO,
                                                                Msg, TEXT, VOICES, SpeechTrigger,
                                                                greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
@@ -702,7 +702,7 @@ class DriveNarrator(Widget):
 
   def _chestnut_fallback(self, now: float) -> None:
     """The chestnut dropped out (unplugged, lost power, or the big model failed) and modeld fell back to the small
-    model: "Chestnut disconnected. Switching to Crumbly Cheddar." Once per drive, after openpilot's own "Big Model
+    model: "Chestnut disconnected. Switching to Smoked Cheddar. Please re-engage." Once per drive, after openpilot's own "Big Model
     Failed" alert sound has finished and any line still playing is done, so it never talks over the take-control alert."""
     if CHESTNUT_DISCONNECTED in self._chestnut_said or now < self._speaking_until + TIME_AFTER_LINE_S:
       return
@@ -710,7 +710,7 @@ class DriveNarrator(Widget):
       return
     self._chestnut_said.add(CHESTNUT_DISCONNECTED)
     display, short = self._small_model
-    self._say([CHESTNUT_DISCONNECTED, SWITCHING_TO] + small_model_parts(display, short), force=True)
+    self._say([CHESTNUT_DISCONNECTED, SWITCHING_TO] + small_model_parts(display, short) + [PLEASE_REENGAGE], force=True)
     self._time_caption = ("Chestnut disconnected", re.sub(r"\s*\(\D[^)]*\d{4}\)$", "", display))  # drop the date
     self._time_caption_until = now + LIVE_CAPTION_S
 
