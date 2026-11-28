@@ -8,7 +8,11 @@ See the LICENSE.md file in the root directory for more details.
 from openpilot.cereal import messaging, custom
 from opendbc.car import structs
 from openpilot.common.constants import CV
+from openpilot.common.params import Params
+from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
+from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost, CommaAccelBoost
+from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
@@ -29,6 +33,9 @@ class LongitudinalPlannerSP:
     self.generation = int(model_bundle.generation) if (model_bundle := get_active_bundle()) else None
     self.source = LongitudinalPlanSource.cruise
     self.e2e_alerts_helper = E2EAlertsHelper()
+    self.boost_params = Params()
+    self.boost_frame = -1
+    self.comma_boost: bool | None = None  # "Comma Acceleration Boost" toggle, None until read
     self.openpilot_longitudinal = CP.openpilotLongitudinalControl
 
     self.output_v_target = 0.
@@ -65,8 +72,13 @@ class LongitudinalPlannerSP:
     return self.output_v_target, self.output_a_target
 
   def update(self, sm: messaging.SubMaster) -> None:
-    # accel boost: always commaai's per-personality AccelBoost (selfdrive/controls/lib/accel_boost.py);
-    # sunnypilot's AccelBoostSP is no longer swapped in
+    # accel boost: the pre-comma AccelBoost by default, commaai's when the "Comma Acceleration Boost" toggle is on
+    self.boost_frame += 1
+    if self.boost_frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:
+      comma = self.boost_params.get_bool("CommaAccelBoost") and self.openpilot_longitudinal
+      if comma != self.comma_boost:
+        self.comma_boost = comma
+        self.accel_boost = CommaAccelBoost() if comma else AccelBoost()
 
     self.events_sp.clear()
     self.e2e_alerts_helper.update(sm, self.events_sp)

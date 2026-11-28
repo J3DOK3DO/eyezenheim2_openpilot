@@ -1,11 +1,52 @@
 import numpy as np
 from openpilot.cereal import log
+from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 
-# commaai/openpilot 8ca7fef ("better personalities: boost the model's acceleration on standard/aggressive", #39248),
-# adapted to this fork's planner (extra mpc/cruise args ignored, no curve-speed offset here: 0.0).
-# Always used; sunnypilot's AccelBoostSP is no longer swapped in.
+# Two accel boosts; the planner runs AccelBoost unless the "Comma Acceleration Boost" toggle (CommaAccelBoost) is on.
+# AccelBoost: this fork's boost from before commaai's came in (the default).
+# CommaAccelBoost: commaai/openpilot 8ca7fef ("better personalities: boost the model's acceleration on standard/aggressive",
+# #39248), adapted to this fork's planner (extra mpc/cruise args ignored, no curve-speed offset here: 0.0).
+
+ACCEL_BOOST_MAX = 0.2
+ACCEL_BOOST_RATE = 0.025
+ACCEL_BOOST_PER_OVERRIDE = 0.05
+ACCEL_BOOST_MIN_SPEED = 10 * CV.MPH_TO_MS
+
+
+class AccelBoost:
+  """Pre-comma boost (the default): learns a little extra accel, up to 0.2 m/s^2, from gas presses while the model
+  holds back in experimental mode."""
+  def __init__(self):
+    self.total_boost = 0.0
+    self.boost_this_override = 0.0
+    self.boost_eligible = False
+
+  def update(self, sm, output_a_target_e2e, output_a_target_mpc, a_cruise):
+    enabled = sm['selfdriveState'].enabled
+    gas_pressed = sm['carState'].gasPressed
+    v_ego = sm['carState'].vEgo
+    speed_scale = np.interp(v_ego, [ACCEL_BOOST_MIN_SPEED, 2 * ACCEL_BOOST_MIN_SPEED], [0.0, 1.0])
+    boost_scale = speed_scale * np.interp(output_a_target_e2e, [-1.0, -0.5, 5.0], [0.0, 1.0, 1.0], right=0.0)
+    model_limited = (sm['selfdriveState'].experimentalMode and
+                     output_a_target_e2e + self.total_boost * boost_scale < min(output_a_target_mpc, a_cruise) - 0.1)
+
+    if not enabled or not gas_pressed:
+      self.boost_this_override = 0.0
+      # Latch eligibility before the override changes the lead plan.
+      self.boost_eligible = enabled and model_limited
+
+    if not enabled:
+      self.total_boost = 0.0
+    elif gas_pressed and self.boost_eligible:
+      increase = min(ACCEL_BOOST_RATE * DT_MDL * speed_scale,
+                     ACCEL_BOOST_PER_OVERRIDE - self.boost_this_override, ACCEL_BOOST_MAX - self.total_boost)
+      self.total_boost += increase
+      self.boost_this_override += increase
+
+    return output_a_target_e2e + self.total_boost * boost_scale
+
 
 PLAN_GATE = [-0.5, 1.0]  # m/s the plan runs ahead of holding the current speed: no boost at 0.5 behind, full boost at 1 ahead
 
@@ -22,7 +63,8 @@ def get_accel_boost(personality=log.LongitudinalPersonality.standard):
     raise NotImplementedError("Longitudinal personality not supported")
 
 
-class AccelBoost:
+class CommaAccelBoost:
+  """commaai's per-personality boost, when the Comma Acceleration Boost toggle is on."""
   def __init__(self, dt=DT_MDL):
     self.plan_ahead_filter = FirstOrderFilter(0.0, 0.3, dt, initialized=False)  # smooths 1-3 frame blips in the plan
     self.bias_filter = FirstOrderFilter(0.0, 1.0, dt)  # the bias drops at once when the plan slows and comes back over ~1 s

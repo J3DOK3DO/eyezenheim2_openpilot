@@ -58,10 +58,10 @@ class CruiseLayout(Widget):
       param="SmartCruiseControlMap")
 
     self.accel_boost_toggle = toggle_item_sp(
-      title=tr("Acceleration Boost"),
-      description=tr("Adds a small push on top of sunnypilot's own acceleration, stronger in Aggressive and gentler in Relaxed. " +
-                     "Eases off in curves and when sunnypilot slows or stops. Never goes past your set speed, and lead-car following still comes first."),
-      param="AccelBoostSP")
+      title=tr("Comma Acceleration Boost"),
+      description=tr("Use comma's per-personality acceleration boost: a push on a clear road, stronger in Aggressive, none in Relaxed. " +
+                     "Off (default): the boost this fork had before, which learns a little extra acceleration from your gas presses."),
+      param="CommaAccelBoost")
 
     self.custom_acc_toggle = toggle_item_sp(
       title=tr("Custom ACC Speed Increments"),
@@ -92,6 +92,7 @@ class CruiseLayout(Widget):
       self.icbm_toggle,
       self.scc_v_toggle,
       self.scc_m_toggle,
+      self.accel_boost_toggle,
       self.custom_acc_toggle,
       self.custom_acc_short_increment,
       self.custom_acc_long_increment,

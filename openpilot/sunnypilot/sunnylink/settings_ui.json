@@ -621,6 +621,19 @@
               ]
             },
             {
+              "key": "CommaAccelBoost",
+              "widget": "toggle",
+              "title": "Comma Acceleration Boost",
+              "description": "Use comma's per-personality acceleration boost: a push on a clear road, stronger in Aggressive, none in Relaxed. Off (default): the boost this fork had before, which learns a little extra acceleration from your gas presses.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "IntelligentCruiseButtonManagement",
               "widget": "toggle",
               "title": "Intelligent Cruise Button Management (ICBM) (Alpha)",
