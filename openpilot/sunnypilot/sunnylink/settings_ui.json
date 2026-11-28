@@ -2071,6 +2071,19 @@
           ]
         },
         {
+          "id": "right_turn_slowdown",
+          "title": "Right-Turn Slowdown",
+          "description": "Smoothly slow down for a right turn when the right blinker is on.",
+          "items": [
+            {
+              "key": "RightTurnSlowdown",
+              "widget": "toggle",
+              "title": "Right-Turn Slowdown",
+              "description": "With the right blinker on (below 45 mph), the car eases down to about 12 mph for the turn, braking gently (at most 1.8 m/s2) and fading out as it gets there. Never overrides a stop for a red light or a car ahead. Gas, a lane change or the blinker turning off cancels it."
+            }
+          ]
+        },
+        {
           "id": "planted_steering",
           "title": "Planted Steering",
           "description": "Firmer, less floaty steering for cars that use PID lateral control.",
