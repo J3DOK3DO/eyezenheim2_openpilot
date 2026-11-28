@@ -38,13 +38,13 @@ def say(s, parts):
 
 def test_narration_plays_when_no_alert():
   s = make_soundd()
-  assert say(s, ["Car ahead slowing.", "I'm slowing down."])
+  assert say(s, ["Lead car slowing.", "I'm slowing down."])
   assert np.abs(run(s.callback)).max() > 0.05
 
 
 def test_alert_stops_narration():
   s = make_soundd()
-  say(s, ["Car ahead slowing.", "I'm slowing down."])
+  say(s, ["Lead car slowing.", "I'm slowing down."])
   run(s.callback)
   s.current_alert = AudibleAlert.warningSoft
   out = run(s.callback)
@@ -79,7 +79,7 @@ def test_line_volume_overrides_setting():
   for s, vol in ((quiet, 20), (loud, 100)):
     s.narration_volume = 100
     s.narration.handle_request({"id": time.monotonic_ns(), "time": time.monotonic(), "voice": "voice_a", "volume": vol,
-                                "parts": ["Car ahead slowing."]}, now=time.monotonic())
+                                "parts": ["Lead car slowing."]}, now=time.monotonic())
   assert np.abs(run(loud.callback)).max() == pytest.approx(5 * np.abs(run(quiet.callback)).max(), rel=1e-3)
 
 

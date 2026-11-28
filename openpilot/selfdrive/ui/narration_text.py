@@ -40,9 +40,9 @@ class Msg(IntEnum):
 TEXT = {
   Msg.PLANTED: ("Planted steering", "Holding steady"),
   Msg.LANES_FADED: ("Lane lines faded", "Following the road"),
-  Msg.WAITING: ("Waiting for", "car ahead"),
-  Msg.PULLING_AWAY: ("Car ahead pulling away", "Keeping up"),
-  Msg.GOING: ("Car ahead moving", "Going"),
+  Msg.WAITING: ("Waiting for", "lead car"),
+  Msg.PULLING_AWAY: ("Lead car pulling away", "Keeping up"),
+  Msg.GOING: ("Lead car moving", "Going"),
   Msg.SIGN_GO: ("Full stop made", "Going"),
   Msg.GREEN_LIGHT: ("Light's green", "Going"),
   Msg.ROAD_CLEAR: ("Road's clear", "Back to {n}"),
@@ -52,10 +52,10 @@ TEXT = {
   Msg.LESS_ROOM: ("Closer follow", "Closing the gap"),
   Msg.SPEED_LIMIT: ("Speed limit {n}", "Slowing to match"),
   Msg.CURVE: ("Curve ahead", "Easing off"),
-  Msg.SLOWING: ("Car ahead slowing", "I'm slowing down"),
+  Msg.SLOWING: ("Lead car slowing", "I'm slowing down"),
   Msg.STOP_AHEAD: ("Stopping ahead", "Slowing down"),
   Msg.STOP_SIGN: ("Stop sign", "Stopping"),
-  Msg.STOPPING: ("Car ahead stopped", "I'm stopping"),
+  Msg.STOPPING: ("Lead car stopped", "I'm stopping"),
   Msg.MERGING: ("Car merging in", "Watching it"),
   Msg.CUT_IN: ("Car cutting in", "Making room"),
   Msg.EYES: ("Eyes on the road", "please"),
@@ -65,9 +65,9 @@ TEXT = {
 SPOKEN = {
   Msg.PLANTED: ["Planted steering.", "Holding steady."],
   Msg.LANES_FADED: ["Lane lines faded.", "Following the road."],
-  Msg.WAITING: ["Waiting for the car ahead."],
-  Msg.PULLING_AWAY: ["Car ahead pulling away.", "Keeping up."],
-  Msg.GOING: ["Car ahead moving.", "Going."],
+  Msg.WAITING: ["Waiting for the lead car."],
+  Msg.PULLING_AWAY: ["Lead car pulling away.", "Keeping up."],
+  Msg.GOING: ["Lead car moving.", "Going."],
   Msg.SIGN_GO: ["Full stop made.", "Going."],
   Msg.GREEN_LIGHT: ["Light's green.", "Going."],
   Msg.ROAD_CLEAR: ["Road's clear.", "Back to", "{n}"],
@@ -77,10 +77,10 @@ SPOKEN = {
   Msg.LESS_ROOM: ["Closer follow.", "Closing the gap."],
   Msg.SPEED_LIMIT: ["Speed limit", "{n}", "Slowing to match."],
   Msg.CURVE: ["Curve ahead.", "Easing off."],
-  Msg.SLOWING: ["Car ahead slowing.", "I'm slowing down."],
+  Msg.SLOWING: ["Lead car slowing.", "I'm slowing down."],
   Msg.STOP_AHEAD: ["Stopping ahead.", "Slowing down."],
   Msg.STOP_SIGN: ["Stop sign.", "Stopping."],
-  Msg.STOPPING: ["Car ahead stopped.", "I'm stopping."],
+  Msg.STOPPING: ["Lead car stopped.", "I'm stopping."],
   Msg.MERGING: ["Car merging in.", "Watching it."],
   Msg.CUT_IN: ["Car cutting in.", "Making room."],
   Msg.EYES: ["Eyes on the road, please."],
@@ -329,7 +329,7 @@ PAUSE_AFTER_CHIME = 0.15  # s between the chime and the voice
 
 
 def clip_name(text: str) -> str:
-  """File stem for a phrase or number clip: "Car ahead slowing." -> car_ahead_slowing, "65" -> n065."""
+  """File stem for a phrase or number clip: "Lead car slowing." -> lead_car_slowing, "65" -> n065."""
   if text.isdigit():
     return f"n{int(text):03d}"
   return re.sub(r"[^a-z0-9]+", "_", text.lower().replace("'", "")).strip("_")

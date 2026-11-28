@@ -99,7 +99,7 @@ class DeveloperLayoutMici(NavScroller):
                                                                 "within about a second.")
     self._drive_narration_toggle = BigParamControl("drive narration", "DriveNarration",
                                                    description="Short captions on the driving screen when openpilot reacts to " +
-                                                               "the car ahead: slowing or stopping for it, a car cutting in, " +
+                                                               "the lead car: slowing or stopping for it, a car cutting in, " +
                                                                "or a car drifting in to merge. Needs openpilot longitudinal.")
     self._narration_voice_toggle = BigParamControl("narration voice", "DriveNarrationVoice",
                                                    description="Speak the drive narration out loud, through a USB speaker " +

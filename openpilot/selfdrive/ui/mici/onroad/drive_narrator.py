@@ -1,6 +1,6 @@
 """Drive narration: short one-line captions that say what openpilot is doing and why.
 
-  Car ahead slowing · I'm slowing down       Stop sign · Stopping
+  Lead car slowing · I'm slowing down        Stop sign · Stopping
   Car cutting in · Making room               Curve ahead · Easing off
   Set to 65 · Speeding up                    Car merging in · Watching it
   ...

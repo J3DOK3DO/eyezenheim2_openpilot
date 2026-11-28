@@ -15,12 +15,12 @@ def test_every_message_has_caption_and_speech():
 
 def test_spoken_parts_fill_numbers():
   assert spoken_parts(Msg.SET_SPEED_UP, 65) == ["Set to", "65", "Speeding up."]
-  assert spoken_parts(Msg.SLOWING) == ["Car ahead slowing.", "I'm slowing down."]
+  assert spoken_parts(Msg.SLOWING) == ["Lead car slowing.", "I'm slowing down."]
   assert spoken_parts(Msg.SPEED_LIMIT, 0) == []  # no clip for 0
   assert spoken_parts(Msg.SPEED_LIMIT, max(NUMBERS) + 1) == []
   for m in NOT_SPOKEN:
     assert spoken_parts(m, 30) == []
-  assert Msg.GOING in NOT_SPOKEN  # "Car ahead moving" is caption-only
+  assert Msg.GOING in NOT_SPOKEN  # "Lead car moving" is caption-only
 
 
 def test_clip_names_unique_and_safe():
@@ -59,7 +59,7 @@ def run_trigger(frames, dt=0.05):
 
 def test_speaks_once_per_caption():
   said = run_trigger([(Msg.SLOWING, 0, 3.0)])
-  assert [p for _, p in said] == [["Car ahead slowing.", "I'm slowing down."]]
+  assert [p for _, p in said] == [["Lead car slowing.", "I'm slowing down."]]
 
 
 def test_slowing_and_stopping_quiet_in_stop_and_go():
@@ -85,7 +85,7 @@ def test_numbers_wait_to_settle():
 
 def test_new_caption_interrupts():
   said = run_trigger([(Msg.SLOWING, 0, 1.0), (Msg.CUT_IN, 0, 1.0)])
-  assert [p[0] for _, p in said] == ["Car ahead slowing.", "Car cutting in."]
+  assert [p[0] for _, p in said] == ["Lead car slowing.", "Car cutting in."]
 
 
 def test_planted_shown_not_spoken():

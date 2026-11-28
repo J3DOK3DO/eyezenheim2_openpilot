@@ -58,7 +58,7 @@ def test_player_skips_stale_duplicate_and_bad_requests():
 
 def test_new_line_replaces_current():
   p, now = NarrationPlayer(48000), time.monotonic()
-  p.handle_request(request(["Car ahead slowing.", "I'm slowing down."]), now=now)
+  p.handle_request(request(["Lead car slowing.", "I'm slowing down."]), now=now)
   p.read(4096)
   p.handle_request(request(["Car cutting in.", "Making room."]), now=now)
   assert p._pos == 0
@@ -74,7 +74,7 @@ def test_compress_makes_speech_louder_without_clipping():
   from openpilot.selfdrive.ui.narration_text import clip_name
   from pathlib import Path
   root = Path(__file__).resolve().parents[2] / "assets" / "sounds" / "narration" / "voice_a"
-  for text in ("Car ahead slowing.", "It's", "65"):
+  for text in ("Lead car slowing.", "It's", "65"):
     x, rate = _read_clip(root / f"{clip_name(text)}.wav")
     y = compress(x, rate)
     assert len(y) == len(x)

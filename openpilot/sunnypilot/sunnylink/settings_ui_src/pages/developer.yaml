@@ -173,7 +173,7 @@ sections:
   - key: DriveNarration
     widget: toggle
     title: Drive Narration
-    description: 'One-line captions under the speed, e.g. "Car ahead slowing · I''m slowing down", "Car cutting in · Making
+    description: 'One-line captions under the speed, e.g. "Lead car slowing · I''m slowing down", "Car cutting in · Making
       room", "Stop sign · Stopping", "Curve ahead · Easing off". Hidden whenever openpilot shows its own alert. Driving captions
       need openpilot longitudinal control.'
   - key: DriveNarrationVoice
