@@ -345,8 +345,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OnroadStyle", {PERSISTENT | BACKUP, INT, "2"}},  // 0 normal, 1 gta, 2 top view
     {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
-    {"RightTurnSlowdown", {PERSISTENT | BACKUP, BOOL, "1"}},  // right blinker: ease down to turn speed
-    {"LeftTurnSlowdown", {PERSISTENT | BACKUP, BOOL, "1"}},  // left blinker: ease down to turn speed
     {"LaneCenteringE2EAuthority", {PERSISTENT | BACKUP, FLOAT, "1.0"}},
     {"LaneCenteringPauseOnSignal", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"LaneCenterOffset", {PERSISTENT | BACKUP, FLOAT, "0.0"}},

@@ -157,22 +157,6 @@ sections:
     description: 'On: at stop signs the car does the model''s rolling stop (slows to ~5 mph and goes). Off (default): when the
       car''s own camera recognises a stop sign, the car makes a full stop a few metres before the line, holds ~1 s, then the
       model drives on. Needs Stop-Line Assist.'
-- id: right_turn_slowdown
-  title: Turn Slowdown
-  description: Smoothly slow down for a turn when the blinker is on.
-  items:
-  - key: RightTurnSlowdown
-    widget: toggle
-    title: Right-Turn Slowdown
-    description: With the right blinker on (below 45 mph), the car eases down to about 12 mph for the turn, braking gently
-      (at most 1.8 m/s2) and fading out as it gets there. Never overrides a stop for a red light or a car ahead. Gas, a lane
-      change or the blinker turning off cancels it. Streets only, never on the freeway (from the downloaded OSM maps, or
-      your recent speed without them).
-  - key: LeftTurnSlowdown
-    widget: toggle
-    title: Left-Turn Slowdown
-    description: The same for left turns, with the left blinker on. It only sets the speed; yielding to oncoming traffic is
-      still up to you and openpilot.
 - id: planted_steering
   title: Planted Steering
   description: Firmer, less floaty steering for cars that use PID lateral control.
