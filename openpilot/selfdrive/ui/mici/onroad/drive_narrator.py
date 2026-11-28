@@ -27,10 +27,11 @@ from openpilot.selfdrive.ui.ui_state import ChestnutState, ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
-from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, Msg, TEXT, VOICES, SpeechTrigger,
-                                                               greeting_caption, greeting_choices, name_clip, resolve_name,
+from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, Msg, TEXT, VOICES, SpeechTrigger,
+                                                               greeting_caption, greeting_choices, name_clip, resolve_name, small_model_line,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
+from openpilot.sunnypilot.models.model_name import DEFAULT_MODEL
 from openpilot.selfdrive.ui.narration_weather import CACHE_PARAM, WeatherFetcher, position_from_param
 from openpilot.selfdrive.ui.audio_routing import line_seconds
 from openpilot.selfdrive.ui.narration_live import TOKEN_PARAM, LiveFeeds
@@ -450,6 +451,7 @@ class DriveNarrator(Widget):
     self._time_pending_since: float | None = None  # a time chime is waiting for the current line to finish
     self._time_said: tuple[int, int, int] | None = None  # (day, hour, minute) last spoken, greeting included
     self._chestnut_said: set[str] = set()  # chestnut lines already said this onroad session
+    self._chestnut_ran = False  # the chestnut was loading or driving this onroad session
     self._live = LiveFeeds()
     self._live_on = True
     self._live_token = ""
@@ -476,6 +478,7 @@ class DriveNarrator(Widget):
     self._voice_muted_until = 0.0  # a tap's mute doesn't carry into the next drive's greeting
     self._time_pending_since = None
     self._chestnut_said = set()
+    self._chestnut_ran = False
     self._logic.reset()
     self._speech = SpeechTrigger()
     self._traffic = StopAndGo()
@@ -652,10 +655,15 @@ class DriveNarrator(Widget):
     Silent without a chestnut (or with only the USB speaker on the port)."""
     if not (ui_state.started and self._voice):
       return
+    state = ui_state.chestnut_state
+    if state in (ChestnutState.LOADING, ChestnutState.ACTIVE):
+      self._chestnut_ran = True
+    elif state == ChestnutState.FAILED and self._chestnut_ran:
+      self._chestnut_fallback(now)
+      return
     greeting_done = self._greeted or not self._greeting
     if not greeting_done or now < self._speaking_until + TIME_AFTER_LINE_S:
       return
-    state = ui_state.chestnut_state
     if state in (ChestnutState.LOADING, ChestnutState.ACTIVE) and CHESTNUT_CONNECTING not in self._chestnut_said:
       self._chestnut_said.add(CHESTNUT_CONNECTING)
       self._say([CHESTNUT_CONNECTING])
@@ -664,6 +672,20 @@ class DriveNarrator(Widget):
       self._chestnut_said.add(CHESTNUT_CONNECTED)
       self._say([CHESTNUT_CONNECTED])
       self._time_caption, self._time_caption_until = ("Chestnut", "Connected"), now + CHESTNUT_CAPTION_S
+
+  def _chestnut_fallback(self, now: float) -> None:
+    """The chestnut dropped out (unplugged, lost power, or the big model failed) and modeld fell back to the small
+    model: "Chestnut disconnected. Switching to Crumbly Cheddar." Once per drive, after openpilot's own "Big Model
+    Failed" alert sound has finished and any line still playing is done, so it never talks over the take-control alert."""
+    if CHESTNUT_DISCONNECTED in self._chestnut_said or now < self._speaking_until + TIME_AFTER_LINE_S:
+      return
+    if ui_state.sm['selfdriveState'].alertSound != car.CarControl.HUDControl.AudibleAlert.none:
+      return
+    self._chestnut_said.add(CHESTNUT_DISCONNECTED)
+    # stock modeld falls back to the bundled (Default) small model, the same one the Models screen shows as carrying
+    self._say([CHESTNUT_DISCONNECTED, small_model_line(DEFAULT_MODEL)], force=True)
+    self._time_caption = ("Chestnut disconnected", DEFAULT_MODEL)
+    self._time_caption_until = now + LIVE_CAPTION_S
 
   def _stop_live(self) -> None:
     if self._live_running:
