@@ -152,7 +152,7 @@ class DeveloperLayoutMici(NavScroller):
                                                          "a few metres before the line when the car's camera recognises the sign.")
     self._turn_slowdown_toggle = BigParamControl("right-turn slowdown", "RightTurnSlowdown",
                                                  description="Right blinker on below 45 mph: ease down to about 12 mph for " +
-                                                             "the turn, gently. Gas, a lane change or blinker off cancels it.")
+                                                             "the turn, gently. Streets only, not the freeway. Gas, a lane change or blinker off cancels it.")
     self._left_turn_slowdown_toggle = BigParamControl("left-turn slowdown", "LeftTurnSlowdown",
                                                       description="Left blinker on below 45 mph: ease down to about 12 mph " +
                                                                   "for the turn. Yielding to oncoming traffic is still on you.")
