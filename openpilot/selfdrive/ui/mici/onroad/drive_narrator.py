@@ -582,7 +582,8 @@ class DriveNarrator(Widget):
     self._say(spoken_parts(Msg.SLOWING), force=True)
 
   def _update_greeting(self, now: float) -> None:
-    """Speak one greeting per onroad session, shortly after openpilot has loaded."""
+    """Speak one greeting per onroad session, shortly after openpilot has loaded. With the chestnut, it doesn't wait
+    for the big model: the greeting comes first, then "Chestnut connecting.", then "Chestnut connected."."""
     sm = ui_state.sm
     if not ui_state.started:
       self._greeted, self._loaded_at, self._weather_started = False, None, False
@@ -592,7 +593,8 @@ class DriveNarrator(Widget):
     if self._weather_on and not self._weather_started:  # fetch while openpilot is still loading
       self._weather_started = True
       self._weather.start(position_from_param(ui_state.params.get("LastGPSPositionLLK")))
-    loaded = sm.recv_frame['carControl'] >= ui_state.started_frame and sm.alive['modelV2']
+    loaded = ((sm.recv_frame['carControl'] >= ui_state.started_frame and sm.alive['modelV2']) or
+              ui_state.chestnut_state == ChestnutState.LOADING)
     if not loaded:
       return
     if self._loaded_at is None:
@@ -600,7 +602,7 @@ class DriveNarrator(Widget):
     elif now - self._loaded_at >= GREETING_DELAY:
       if self._weather_on and self._weather.busy and now - self._loaded_at < GREETING_DELAY + WEATHER_WAIT:
         return
-      if now < self._speaking_until + TIME_AFTER_LINE_S:  # let a line still playing ("Chestnut connected.") finish
+      if now < self._speaking_until + TIME_AFTER_LINE_S:  # let a line still playing finish
         return
       self._greeted = True
       t = datetime.now(GREETING_TZ)
@@ -618,10 +620,10 @@ class DriveNarrator(Widget):
       if self._weather_on and (w := self._weather.result(ui_state.params.get_bool("IsMetric"))):
         parts += weather_parts(w.temp, w.code, w.is_day, w.rain_chance)
       muted = now < self._voice_muted_until
-      if muted:  # tapped to mute before the greeting: only the time chime, which ignores the mute
+      if muted:  # tapped to mute before the greeting: only the time, which ignores the mute
         parts = []
-      if self._time_on:  # chime + "It's 7:42 A.M." to close the greeting; counts as this quarter hour's time announcement
-        parts += time_parts(t.hour, t.minute)
+      if self._time_on:  # "It's 7:42 A.M." (no chime) to close the greeting; counts as this quarter hour's time announcement
+        parts += time_parts(t.hour, t.minute, chime=False)
         self._time_announced = (t.toordinal(), t.hour, t.minute // 15)
         self._time_said = (t.toordinal(), t.hour, t.minute)
         self._time_pending_since = None  # the greeting has the time: drop any separate chime that was waiting
@@ -645,18 +647,20 @@ class DriveNarrator(Widget):
     self._request_time(now)
 
   def _update_chestnut(self, now: float) -> None:
-    """Say "Chestnut connecting." when the big model starts loading on the chestnut and "Chestnut connected." once
-    it's driving, each once per onroad session. Silent without a chestnut (or with only the USB speaker on the port)."""
+    """After the greeting: "Chestnut connecting." while the big model loads on the chestnut, then "Chestnut connected."
+    once it's driving. Each once per onroad session, each waiting for the line before it to finish, so nothing overlaps.
+    Silent without a chestnut (or with only the USB speaker on the port)."""
     if not (ui_state.started and self._voice):
       return
+    greeting_done = self._greeted or not self._greeting
+    if not greeting_done or now < self._speaking_until + TIME_AFTER_LINE_S:
+      return
     state = ui_state.chestnut_state
-    if (state == ChestnutState.LOADING and CHESTNUT_CONNECTING not in self._chestnut_said and
-        not self._greeted and now >= self._speaking_until):  # only before the greeting, never over a line
+    if state in (ChestnutState.LOADING, ChestnutState.ACTIVE) and CHESTNUT_CONNECTING not in self._chestnut_said:
       self._chestnut_said.add(CHESTNUT_CONNECTING)
       self._say([CHESTNUT_CONNECTING])
       self._time_caption, self._time_caption_until = ("Chestnut", "Connecting"), now + CHESTNUT_CAPTION_S
-    elif (state == ChestnutState.ACTIVE and CHESTNUT_CONNECTED not in self._chestnut_said and
-          now >= self._speaking_until):  # after "connecting" (or any line) has finished, never over it
+    elif state == ChestnutState.ACTIVE and CHESTNUT_CONNECTING in self._chestnut_said and CHESTNUT_CONNECTED not in self._chestnut_said:
       self._chestnut_said.add(CHESTNUT_CONNECTED)
       self._say([CHESTNUT_CONNECTED])
       self._time_caption, self._time_caption_until = ("Chestnut", "Connected"), now + CHESTNUT_CAPTION_S
@@ -740,8 +744,8 @@ class DriveNarrator(Widget):
       self._voice_dir = VOICES[voice_id][0] if 0 <= voice_id < len(VOICES) else VOICES[1][0]
 
     self._check_new_session()
-    self._update_chestnut(now)
     self._update_greeting(now)
+    self._update_chestnut(now)
     self._update_park(now)
 
     sm = ui_state.sm

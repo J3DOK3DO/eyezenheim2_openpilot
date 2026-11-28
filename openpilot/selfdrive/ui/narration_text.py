@@ -214,12 +214,12 @@ PAUSE_AFTER_CHIME = 0.15  # s between the chime and the voice
 TIME_OH = "oh"  # "eight oh five"
 
 
-def time_parts(hour: int, minute: int) -> list[str]:
+def time_parts(hour: int, minute: int, chime: bool = True) -> list[str]:
   """Chime, then the time on a 12-hour clock: (15, 22) -> [CHIME, "It's", "3", "22", "P.M."],
   (8, 5) -> [CHIME, "It's", "8", "oh", "5", "A.M."], (8, 0) -> [CHIME, "It's", "8", "A.M."]."""
   h12 = hour % 12 or 12
   mins = [] if minute == 0 else [TIME_OH, str(minute)] if minute < 10 else [str(minute)]
-  return [CHIME, TIME_PREFIX, str(h12)] + mins + [TIME_AM if hour < 12 else TIME_PM]
+  return ([CHIME] if chime else []) + [TIME_PREFIX, str(h12)] + mins + [TIME_AM if hour < 12 else TIME_PM]
 
 
 def time_caption(hour: int, minute: int) -> str:
