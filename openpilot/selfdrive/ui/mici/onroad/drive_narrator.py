@@ -641,13 +641,10 @@ class DriveNarrator(Widget):
       if parts:
         self._say(parts, force=muted)
 
-  def _update_time(self, now: float, i: NarratorInputs, in_traffic: bool) -> None:
-    """In stop-and-go traffic, say the exact time once per quarter hour while stopped behind a car, in a quiet moment
+  def _update_time(self, now: float) -> None:
+    """Say the exact time once per quarter hour while onroad (moving or stopped, any road), in a quiet moment
     (no recent line, no openpilot alert, after the greeting)."""
     if not (self._voice and self._time_on and (self._greeted or not self._greeting)):
-      return
-    stopped_behind_car = (i.standstill or i.v_ego < StopAndGo.STOP_SPEED) and i.lead_present
-    if not (in_traffic and stopped_behind_car):
       return
     t = datetime.now(GREETING_TZ)
     key = (t.toordinal(), t.hour, t.minute // 15)
@@ -809,7 +806,7 @@ class DriveNarrator(Widget):
     inputs = self._inputs()
     msg = self._logic.update(inputs, now)
     in_traffic = self._traffic.update(inputs.v_ego, now)
-    self._update_time(now, inputs, in_traffic)
+    self._update_time(now)
     # stay out from under openpilot's own alerts
     if sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none:
       msg = Msg.NONE
