@@ -13,6 +13,8 @@ warnings and the lane-change nudge prompt aren't narrated here; openpilot alread
 """
 import math
 import random
+import re
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,10 +29,14 @@ from openpilot.selfdrive.ui.ui_state import ChestnutState, ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
-from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, Msg, TEXT, VOICES, SpeechTrigger,
-                                                               greeting_caption, greeting_choices, name_clip, resolve_name, small_model_line,
+from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, SWITCHING_TO,
+                                                               Msg, TEXT, VOICES, SpeechTrigger,
+                                                               greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
+from openpilot.common.swaglog import cloudlog
+from openpilot.sunnypilot.models.helpers import get_active_model_runner, get_selected_bundle
+from openpilot.sunnypilot.models.local_bundles import local_bundle_dicts
 from openpilot.sunnypilot.models.model_name import DEFAULT_MODEL
 from openpilot.selfdrive.ui.narration_weather import CACHE_PARAM, WeatherFetcher, position_from_param
 from openpilot.selfdrive.ui.audio_routing import line_seconds
@@ -452,6 +458,7 @@ class DriveNarrator(Widget):
     self._time_said: tuple[int, int, int] | None = None  # (day, hour, minute) last spoken, greeting included
     self._chestnut_said: set[str] = set()  # chestnut lines already said this onroad session
     self._chestnut_ran = False  # the chestnut was loading or driving this onroad session
+    self._small_model = (DEFAULT_MODEL, "")  # (display name, short name) of the small model modeld falls back to
     self._live = LiveFeeds()
     self._live_on = True
     self._live_token = ""
@@ -479,6 +486,7 @@ class DriveNarrator(Widget):
     self._time_pending_since = None
     self._chestnut_said = set()
     self._chestnut_ran = False
+    threading.Thread(target=self._find_small_model, daemon=True).start()  # may hash the bundled model: off the UI thread
     self._logic.reset()
     self._speech = SpeechTrigger()
     self._traffic = StopAndGo()
@@ -673,6 +681,25 @@ class DriveNarrator(Widget):
       self._say([CHESTNUT_CONNECTED])
       self._time_caption, self._time_caption_until = ("Chestnut", "Connected"), now + CHESTNUT_CAPTION_S
 
+  def _find_small_model(self) -> None:
+    """The small model modeld runs when the chestnut drops out (what's selected, not necessarily the default).
+    sunnypilot's tinygrad runner loads the selected small-model bundle; stock modeld runs the bundled model file,
+    which is the selected bundle when that one is a stock-runner entry (e.g. CH3), else whatever the file is."""
+    try:
+      params = Params()
+      selected = get_selected_bundle(params, "qcom")
+      if get_active_model_runner(params) == custom.ModelManagerSP.Runner.tinygrad or (
+          selected is not None and selected.runner == custom.ModelManagerSP.Runner.stock):
+        if selected is not None:
+          self._small_model = (selected.displayName, selected.internalName)
+          return
+      if local := local_bundle_dicts("qcom"):  # the bundled model file is a known model (checked by hash)
+        self._small_model = (local[0]["display_name"], local[0]["short_name"])
+        return
+      self._small_model = (DEFAULT_MODEL, "")
+    except Exception:
+      cloudlog.exception("narrator: couldn't tell which small model is loaded")
+
   def _chestnut_fallback(self, now: float) -> None:
     """The chestnut dropped out (unplugged, lost power, or the big model failed) and modeld fell back to the small
     model: "Chestnut disconnected. Switching to Crumbly Cheddar." Once per drive, after openpilot's own "Big Model
@@ -682,9 +709,9 @@ class DriveNarrator(Widget):
     if ui_state.sm['selfdriveState'].alertSound != car.CarControl.HUDControl.AudibleAlert.none:
       return
     self._chestnut_said.add(CHESTNUT_DISCONNECTED)
-    # stock modeld falls back to the bundled (Default) small model, the same one the Models screen shows as carrying
-    self._say([CHESTNUT_DISCONNECTED, small_model_line(DEFAULT_MODEL)], force=True)
-    self._time_caption = ("Chestnut disconnected", DEFAULT_MODEL)
+    display, short = self._small_model
+    self._say([CHESTNUT_DISCONNECTED, SWITCHING_TO] + small_model_parts(display, short), force=True)
+    self._time_caption = ("Chestnut disconnected", re.sub(r"\s*\(\D[^)]*\d{4}\)$", "", display))  # drop the date
     self._time_caption_until = now + LIVE_CAPTION_S
 
   def _stop_live(self) -> None:

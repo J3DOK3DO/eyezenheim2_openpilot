@@ -210,16 +210,39 @@ CHESTNUT_CONNECTING = "Chestnut connecting."
 CHESTNUT_CONNECTED = "Chestnut connected."
 # the chestnut drops out mid-drive and modeld falls back to the small model: say which one it's driving on now
 CHESTNUT_DISCONNECTED = "Chestnut disconnected."
-SMALL_MODEL_SPOKEN = {  # small model name (parenthetical dropped) -> line; add one per small model that can carry
-  "Crumbly Cheddar": "Switching to Crumbly Cheddar.",
+SWITCHING_TO = "Switching to"
+SMALL_MODEL_NAMES = {  # small model name (before the first parenthesis) -> clip; add one per model you run
+  "Crumbly Cheddar": "Crumbly Cheddar.",
 }
-SMALL_MODEL_GENERIC = "Switching to the small model."
+SMALL_MODEL_GENERIC = "the small model."
+# any other model is spelled out by its short name ("SC" -> "Ess See", "WMI2" -> ... "2")
+LETTERS = {"A": "Ay", "B": "Bee", "C": "See", "D": "Dee", "E": "Ee", "F": "Ef", "G": "Gee", "H": "Aitch", "I": "Eye",
+           "J": "Jay", "K": "Kay", "L": "El", "M": "Em", "N": "En", "O": "oh", "P": "Pee", "Q": "Cue", "R": "Ar",
+           "S": "Ess", "T": "Tee", "U": "You", "V": "Vee", "W": "Double you", "X": "Ex", "Y": "Why", "Z": "Zee"}
+ZERO = "Zero"
 
 
-def small_model_line(name: str) -> str:
-  """"Crumbly Cheddar (CH3) (Default)" -> "Switching to Crumbly Cheddar."; a model without a clip gets the generic line."""
-  return SMALL_MODEL_SPOKEN.get(re.sub(r"\s*\(.*$", "", name).strip(), SMALL_MODEL_GENERIC)
-PAUSE_AFTER_CHIME = 0.15  # s between the chime and the voice
+def spell_short_name(short: str) -> list[str]:
+  """"CH3" -> ["See", "Aitch", "3"]; digit runs are read as a number when there's a clip for it, else digit by digit."""
+  parts: list[str] = []
+  for tok in re.findall(r"[A-Za-z]|\d+", short):
+    if tok.isdigit():
+      n = int(tok)
+      parts += [str(n)] if n in NUMBERS else [ZERO if d == "0" else d for d in tok]
+    else:
+      parts.append(LETTERS[tok.upper()])
+  return parts
+
+
+def small_model_parts(display_name: str, short_name: str = "") -> list[str]:
+  """Spoken name of the small model now driving: its own clip, else its short name spelled out, else generic."""
+  base = re.sub(r"\s*\(.*$", "", display_name).strip()
+  if base in SMALL_MODEL_NAMES:
+    return [SMALL_MODEL_NAMES[base]]
+  if spelled := spell_short_name(short_name):
+    return spelled[:-1] + [spelled[-1] + "."] if not spelled[-1].isdigit() else spelled
+  return [SMALL_MODEL_GENERIC]
+
 
 
 TIME_OH = "oh"  # "eight oh five"
@@ -300,6 +323,7 @@ VOICES = [
 
 PAUSE_AFTER_SENTENCE = 0.18  # s of silence after a part ending in . or ,
 PAUSE_IN_SENTENCE = 0.06  # s between parts of one sentence ("Set to" + "65")
+PAUSE_AFTER_CHIME = 0.15  # s between the chime and the voice
 
 
 def clip_name(text: str) -> str:
@@ -339,8 +363,8 @@ def all_clip_texts() -> list[str]:
   phrases |= {spoken for _, spoken in NAMES}
   phrases |= {c for _, conds in WEATHER_CONDITIONS for c in conds}
   phrases |= live_clip_texts()
-  phrases |= {CHESTNUT_CONNECTING, CHESTNUT_CONNECTED, CHESTNUT_DISCONNECTED, SMALL_MODEL_GENERIC}
-  phrases |= set(SMALL_MODEL_SPOKEN.values())
+  phrases |= {CHESTNUT_CONNECTING, CHESTNUT_CONNECTED, CHESTNUT_DISCONNECTED, SWITCHING_TO, SMALL_MODEL_GENERIC, ZERO}
+  phrases |= set(SMALL_MODEL_NAMES.values()) | set(LETTERS.values())
   return sorted(phrases) + [str(n) for n in NUMBERS]
 
 
