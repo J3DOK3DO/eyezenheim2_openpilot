@@ -2072,14 +2072,20 @@
         },
         {
           "id": "right_turn_slowdown",
-          "title": "Right-Turn Slowdown",
-          "description": "Smoothly slow down for a right turn when the right blinker is on.",
+          "title": "Turn Slowdown",
+          "description": "Smoothly slow down for a turn when the blinker is on.",
           "items": [
             {
               "key": "RightTurnSlowdown",
               "widget": "toggle",
               "title": "Right-Turn Slowdown",
               "description": "With the right blinker on (below 45 mph), the car eases down to about 12 mph for the turn, braking gently (at most 1.8 m/s2) and fading out as it gets there. Never overrides a stop for a red light or a car ahead. Gas, a lane change or the blinker turning off cancels it."
+            },
+            {
+              "key": "LeftTurnSlowdown",
+              "widget": "toggle",
+              "title": "Left-Turn Slowdown",
+              "description": "The same for left turns, with the left blinker on. It only sets the speed; yielding to oncoming traffic is still up to you and openpilot."
             }
           ]
         },

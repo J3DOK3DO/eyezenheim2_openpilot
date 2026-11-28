@@ -11,15 +11,15 @@ LCS = log.LaneChangeState
 
 
 class FakeParams:
-  def __init__(self, on=True):
-    self.on = on
+  def __init__(self, right=True, left=True):
+    self.vals = {"RightTurnSlowdown": right, "LeftTurnSlowdown": left}
 
   def get_bool(self, key):
-    return self.on
+    return self.vals[key]
 
 
-def make(on=True):
-  ts.Params = lambda: FakeParams(on)
+def make(right=True, left=True):
+  ts.Params = lambda: FakeParams(right, left)
   return ts.TurnSlowdown(DT)
 
 
@@ -56,15 +56,32 @@ def test_slows_smoothly_to_turn_speed():
 def test_nothing_without_blinker_or_when_off():
   _, vs, _ = drive(10.0, 15.0, right=False)
   assert vs[-1] == 15.0
-  _, vs, _ = drive(10.0, 15.0, ctrl=make(on=False))
+  _, vs, _ = drive(10.0, 15.0, ctrl=make(right=False))
   assert vs[-1] == 15.0
 
 
-def test_left_blinker_or_hazards_do_nothing():
-  _, vs, _ = drive(10.0, 15.0, right=False, left=True)
+def test_left_turn_slows_too():
+  _, vs, accs = drive(25.0, 35 * CV.MPH_TO_MS, right=False, left=True)
+  assert abs(vs[-1] - ts.TURN_SPEED) < 0.3
+  assert accs.min() >= ts.A_MIN - 1e-6
+
+
+def test_each_side_has_its_own_toggle():
+  _, vs, _ = drive(10.0, 15.0, ctrl=make(left=False), right=False, left=True)
   assert vs[-1] == 15.0
+  _, vs, _ = drive(10.0, 15.0, ctrl=make(left=False))  # right still works
+  assert vs[-1] < 15.0
+
+
+def test_hazards_do_nothing():
   _, vs, _ = drive(10.0, 15.0, right=True, left=True)
   assert vs[-1] == 15.0
+
+
+def test_switching_sides_restarts_the_hold():
+  ctrl, _, _ = drive(2.0, 15.0, lcs=LCS.laneChangeStarting)  # right: cancelled by a lane change
+  _, vs, _ = drive(3.0, 15.0, ctrl=ctrl, right=False, left=True)  # now left: a fresh blinker, arms again
+  assert vs[-1] < 15.0
 
 
 def test_quick_flick_does_nothing():

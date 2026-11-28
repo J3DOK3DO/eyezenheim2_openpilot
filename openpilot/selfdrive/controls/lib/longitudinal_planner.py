@@ -124,7 +124,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
     if sm['selfdriveState'].experimentalMode:
       candidates.append((output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e))
-    # right blinker: ease down to turn speed (an acceleration cap; never adds throttle, never overrides a stop)
+    # turn blinker: ease down to turn speed (an acceleration cap; never adds throttle, never overrides a stop)
     turn_cap = self.turn_slowdown.update(sm, v_ego, min(c[0] for c in candidates))
     if turn_cap is not None:
       candidates.append((turn_cap, LongitudinalPlanSource.cruise, False))
