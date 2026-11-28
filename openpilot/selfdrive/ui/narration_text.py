@@ -213,6 +213,7 @@ CHESTNUT_DISCONNECTED = "Chestnut disconnected."
 SWITCHING_TO = "Switching to"
 SMALL_MODEL_NAMES = {  # small model name (before the first parenthesis) -> clip; add one per model you run
   "Crumbly Cheddar": "Crumbly Cheddar.",
+  "Smoked Cheddar": "Smoked Cheddar.",
 }
 SMALL_MODEL_GENERIC = "the small model."
 # any other model is spelled out by its short name ("SC" -> "Ess See", "WMI2" -> ... "2")
@@ -236,9 +237,9 @@ def spell_short_name(short: str) -> list[str]:
 
 def small_model_parts(display_name: str, short_name: str = "") -> list[str]:
   """Spoken name of the small model now driving: its own clip, else its short name spelled out, else generic."""
-  base = re.sub(r"\s*\(.*$", "", display_name).strip()
-  if base in SMALL_MODEL_NAMES:
-    return [SMALL_MODEL_NAMES[base]]
+  base = re.sub(r"\s*\(.*$", "", display_name).strip().lower()
+  if clip := next((c for name, c in SMALL_MODEL_NAMES.items() if name.lower() == base), None):
+    return [clip]
   if spelled := spell_short_name(short_name):
     return spelled[:-1] + [spelled[-1] + "."] if not spelled[-1].isdigit() else spelled
   return [SMALL_MODEL_GENERIC]
