@@ -7,7 +7,8 @@ from openpilot.common.realtime import DT_MDL
 # Two accel boosts; the planner runs AccelBoost unless the "Comma Acceleration Boost" toggle (CommaAccelBoost) is on.
 # AccelBoost: this fork's boost from before commaai's came in (the default).
 # CommaAccelBoost: commaai/openpilot 8ca7fef ("better personalities: boost the model's acceleration on standard/aggressive",
-# #39248), adapted to this fork's planner (extra mpc/cruise args ignored, no curve-speed offset here: 0.0).
+# #39248), as upstream ships it, plus total_boost for longitudinalPlan.accelBoost. Both take the same arguments
+# (e2e target, mpc target, cruise accel, curve-speed offset); each ignores the ones it doesn't use.
 
 ACCEL_BOOST_MAX = 0.2
 ACCEL_BOOST_RATE = 0.025
@@ -23,7 +24,10 @@ class AccelBoost:
     self.boost_this_override = 0.0
     self.boost_eligible = False
 
-  def update(self, sm, output_a_target_e2e, output_a_target_mpc, a_cruise):
+  def reset(self):
+    pass  # clears itself while disengaged
+
+  def update(self, sm, output_a_target_e2e, output_a_target_mpc, a_cruise, curve_offset=0.0):
     enabled = sm['selfdriveState'].enabled
     gas_pressed = sm['carState'].gasPressed
     v_ego = sm['carState'].vEgo

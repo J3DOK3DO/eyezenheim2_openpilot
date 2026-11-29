@@ -4,7 +4,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.cereal import log
 from opendbc.car.structs import car
 from openpilot.cereal.visionipc import VisionStreamType
@@ -13,6 +13,7 @@ from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.drive_narrator import DriveNarrator
+from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
 from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
@@ -38,6 +39,9 @@ OpState = log.SelfdriveState.OpenpilotState
 CALIBRATED = log.ExtrinsicsCalibration.Status.calibrated
 NARROW_ROAD_CAM = VisionStreamType.VISION_STREAM_NARROW_ROAD
 WIDE_CAM = VisionStreamType.VISION_STREAM_WIDE_ROAD
+VisualAlert = car.CarControl.HUDControl.VisualAlert
+DM_ALERTS = ('driverDistracted2', 'driverDistracted3')
+UNCOLORED_ALERTS = ('brakeHold', 'resumeRequired', 'laneChangeBlocked', 'driverUnresponsive1', 'driverUnresponsive2', 'driverUnresponsive3')
 DEFAULT_DEVICE_CAMERA = DEVICE_CAMERAS["tici", "ar0231"]
 
 
@@ -58,6 +62,7 @@ NARRATION_VOLUME_STEP = 10  # %
 NARRATION_VOLUME_RANGE = (10, 100)  # %, same as the sunnylink setting
 
 CAM_Y_OFFSET = 20
+LEFT_COLUMN_WIDTH = 92
 
 
 class BookmarkIcon(Widget):
@@ -211,12 +216,16 @@ class AugmentedRoadView(CameraView):
     self._long_indicator = LongIndicator()
     self._alert_renderer = AlertRenderer()
     self._drive_narrator = DriveNarrator()
-    self._driver_state_renderer = DriverStateRenderer()
+    self._driver_state_renderer = DriverStateRenderer(background=False)
+    self._status = StatusFade(0.1)
     self._confidence_ball = ConfidenceBall()
-    self._offroad_label = UnifiedLabel("start the car to\nuse sunnypilot", 54, FontWeight.DISPLAY,
-                                       text_color=rl.Color(255, 255, 255, int(255 * 0.9)),
-                                       alignment=TextAlignment.CENTER,
-                                       alignment_vertical=TextAlignmentVertical.MIDDLE)
+    self._offroad_label = UnifiedLabel("start the car", 46, FontWeight.DISPLAY,
+                                       text_color=rl.Color(255, 255, 255, 255),
+                                       alignment=TextAlignment.LEFT,
+                                       alignment_vertical=TextAlignmentVertical.TOP)
+    self._offroad_sublabel = UnifiedLabel("to use sunnypilot", 40, FontWeight.ROMAN,
+                                          text_color=rl.Color(255, 255, 255, int(255 * 0.65)),
+                                          alignment=TextAlignment.LEFT)
 
     self._fade_texture = gui_app.texture("icons_mici/onroad/onroad_fade.png")
 
@@ -229,11 +238,17 @@ class AugmentedRoadView(CameraView):
 
     # update offroad label
     if ui_state.panda_type == log.PandaState.PandaType.unknown:
-      self._offroad_label.set_text("system booting")
+      self._offroad_label.set_text("openpilot starting")
+      self._offroad_label.set_font_size(46)
+      self._offroad_sublabel.set_text("system booting")
     elif ui_state.ignition and not ui_state.started:
-      self._offroad_label.set_text("openpilot can't start\ncheck alerts")
+      self._offroad_label.set_text("openpilot can't start")
+      self._offroad_label.set_font_size(46)
+      self._offroad_sublabel.set_text("check alerts")
     else:
-      self._offroad_label.set_text("start the car to\nuse sunnypilot")
+      self._offroad_label.set_text("start the car")
+      self._offroad_label.set_font_size(46)
+      self._offroad_sublabel.set_text("to use sunnypilot")
 
   def _handle_mouse_press(self, mouse_pos: MousePos):
     self._control_press = (rl.get_time(), mouse_pos.x, mouse_pos.y)
@@ -337,12 +352,16 @@ class AugmentedRoadView(CameraView):
     self._camera_offset_value = float(ui_state.params.get("CameraOffset", return_default=True))
     self._offset_controls_until = now + 5.0
 
-  def _render(self, _):
-    # Draw text if not onroad
+  def _render(self, rect: rl.Rectangle):
+    # Offroad shows the side panel in its disengaged state with text in the camera area
     if not ui_state.started:
-      self._content_rect = self.rect
+      # the camera area right of the side panel: the offroad text and the clock go here
+      self._content_rect = rl.Rectangle(self.rect.x + SIDE_PANEL_WIDTH, self.rect.y, self.rect.width - SIDE_PANEL_WIDTH, self.rect.height)
       rl.draw_rectangle_rec(self.rect, rl.BLACK)
-      self._offroad_label.render(self._rect)
+      self._render_offroad_text(self._content_rect)
+      self._hud_renderer.set_wheel_critical_icon(False)
+      self._driver_state_renderer.set_warning(False)
+      self._render_left_panel(False)
       self._draw_analog_clock_icon()
       return
 
@@ -354,9 +373,10 @@ class AugmentedRoadView(CameraView):
     alert_to_render, not_animating_out = self._alert_renderer.will_render()
     show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and alert_to_render is None
 
-    # Create inner content area with border padding
+    # Create inner content area with border padding. Without navigation, the black side panel is on the left
+    side_panel = 0 if show_navigation else SIDE_PANEL_WIDTH
     self._content_rect = rl.Rectangle(
-      self.rect.x,
+      self.rect.x + side_panel,
       self.rect.y,
       self.rect.width - (PANEL_WIDTH if show_navigation else SIDE_PANEL_WIDTH),
       self.rect.height,
@@ -403,23 +423,15 @@ class AugmentedRoadView(CameraView):
     # Fade out bottom of overlays for looks
     rl.draw_texture_ex(self._fade_texture, rl.Vector2(self._content_rect.x, self._content_rect.y), 0.0, 1.0, rl.WHITE)
 
-    # Hide DMoji when disengaged unless AlwaysOnDM is enabled
-    should_draw_dmoji = (not self._hud_renderer.drawing_top_icons() and
-                         (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm))
-    self._driver_state_renderer.set_should_draw(should_draw_dmoji)
-    dm_size = self._driver_state_renderer.BASE_SIZE
-    dm_margin = 16
-    self._driver_state_renderer.set_position(
-      self._rect.x + self._rect.width - dm_size - dm_margin,
-      self._rect.y + self._rect.height - dm_size - dm_margin,
-    )
-    self._driver_state_renderer.render()
-    self._long_indicator.set_should_draw(not self._hud_renderer.drawing_top_icons())
-    self._long_indicator.render(self._content_rect)
-
     self._hud_renderer.set_can_draw_top_icons(alert_to_render is None)
-    self._hud_renderer.set_wheel_critical_icon(alert_to_render is not None and not not_animating_out and
-                                               alert_to_render.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)
+    # critical alerts show a warning icon where the torque bar is
+    self._hud_renderer.set_torque_bar_hidden(alert_to_render is not None and alert_to_render.status == log.SelfdriveState.AlertStatus.critical)
+    showing = alert_to_render is not None and not not_animating_out
+    event = alert_to_render.alert_type.split('/')[0] if showing else ''
+    warning = showing and event not in UNCOLORED_ALERTS and (alert_to_render.status != log.SelfdriveState.AlertStatus.normal or
+                                                             alert_to_render.visual_alert == VisualAlert.steerRequired)
+    self._hud_renderer.set_wheel_critical_icon(warning and event not in DM_ALERTS)
+    self._driver_state_renderer.set_warning(warning and event in DM_ALERTS and (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm))
     self._hud_renderer.render(self._content_rect)
     self._draw_analog_clock_icon()
     self._draw_day_date()
@@ -433,18 +445,22 @@ class AugmentedRoadView(CameraView):
     self._draw_camera_and_steer_controls()
     self._draw_screenshot_status()
 
+    if not show_navigation:
+      self._confidence_ball.set_hidden(alert_to_render is not None and not not_animating_out)
+      self._confidence_ball.render(self._content_rect)
+
     # Draw fake rounded border
     rl.draw_rectangle_rounded_lines_ex(self._content_rect, 0.2 * 1.02, 10, 50, rl.BLACK)
 
     # End clipping region
     rl.end_scissor_mode()
 
+    self._render_left_panel(show_navigation)
+
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
     if show_navigation:
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))
-    else:
-      self._confidence_ball.render(self.rect)
 
     self._bookmark_icon.render(self.rect)
 
@@ -468,7 +484,7 @@ class AugmentedRoadView(CameraView):
     font = gui_app.font(FontWeight.DISPLAY)
     size = 40
     text = self._screenshot_status
-    extent = rl.measure_text_ex(font, text, size, 0)
+    extent = measure_text_cached(font, text, size, 0)
     x = self.rect.x + (self.rect.width - extent.x) / 2
     y = self.rect.y + self.rect.height * 0.15
     padding_x, padding_y = 24, 14
@@ -524,8 +540,8 @@ class AugmentedRoadView(CameraView):
     center_x = rect.x + rect.width - 24 - min(105.0, rect.height * 0.21)
     weekday_size = min(24.0, rect.height * 0.055)
     day_size = min(88.0, rect.height * 0.19)
-    weekday_extent = rl.measure_text_ex(font, weekday, weekday_size, 0)
-    day_extent = rl.measure_text_ex(font, day, day_size, 0)
+    weekday_extent = measure_text_cached(font, weekday, weekday_size, 0)
+    day_extent = measure_text_cached(font, day, day_size, 0)
 
     rl.draw_text_ex(font, weekday,
                     rl.Vector2(center_x - weekday_extent.x / 2, rect.y + 22),
@@ -541,15 +557,15 @@ class AugmentedRoadView(CameraView):
     font = gui_app.font(FontWeight.DISPLAY)
     text = "AI"
     font_size = 36
-    text_extent = rl.measure_text_ex(font, text, font_size, 0)
+    text_extent = measure_text_cached(font, text, font_size, 0)
     radius = min(105.0, rect.height * 0.21)
     center_x = rect.x + rect.width - 24 - radius
     day = now.strftime("%d").lstrip("0") or "0"
     day_size = min(88.0, rect.height * 0.19)
-    day_extent = rl.measure_text_ex(font, day, day_size, 0)
+    day_extent = measure_text_cached(font, day, day_size, 0)
     weekday = now.strftime("%a").upper()
     weekday_size = min(24.0, rect.height * 0.055)
-    weekday_extent = rl.measure_text_ex(font, weekday, weekday_size, 0)
+    weekday_extent = measure_text_cached(font, weekday, weekday_size, 0)
 
     x = center_x + day_extent.x / 2 + 12
     if x + text_extent.x > rect.x + rect.width - 8:
@@ -591,7 +607,7 @@ class AugmentedRoadView(CameraView):
     blend = color_position - color_index
     start_color, end_color = color_stops[color_index:color_index + 2]
     red, green, blue = (int(start + (end - start) * blend)
-                        for start, end in zip(start_color, end_color))
+                        for start, end in zip(start_color, end_color, strict=True))
     return rl.Color(red, green, blue, 255)
 
   def _draw_brake_pressure_percent(self) -> None:
@@ -604,7 +620,7 @@ class AugmentedRoadView(CameraView):
     font = gui_app.font(FontWeight.DISPLAY)
     max_radius = min(32.0, rect.height * 0.08)
     percent_font_size = max_radius * 1.8
-    percent_extent = rl.measure_text_ex(font, percent_text, percent_font_size, 0)
+    percent_extent = measure_text_cached(font, percent_text, percent_font_size, 0)
     gauge_center_x = rect.x + rect.width / 2
     gauge_y = self._gear_block_y(rect) + 32 + 25 + 24
     percent_x = gauge_center_x - percent_extent.x / 2
@@ -658,7 +674,7 @@ class AugmentedRoadView(CameraView):
     font = gui_app.font(FontWeight.DISPLAY)
     for index, letter in enumerate("PRNDL"):
       color = rl.Color(0, 255, 80, 255) if letter == active_gear else gray
-      extent = rl.measure_text_ex(font, letter, 34, 0)
+      extent = measure_text_cached(font, letter, 34, 0)
       x = gear_left + index * gear_step + (gear_step - extent.x) / 2
       y = gear_center_y - extent.y / 2
       rl.draw_text_ex(font, letter, rl.Vector2(x, y), 34, 0, color)
@@ -668,8 +684,8 @@ class AugmentedRoadView(CameraView):
     dash_gap = 4.0
     dash_total_width = dash_count * dash_width + (dash_count - 1) * dash_gap
     fuel_label_size = 14
-    zero_extent = rl.measure_text_ex(font, "0%", fuel_label_size, 0)
-    full_extent = rl.measure_text_ex(font, "100%", fuel_label_size, 0)
+    zero_extent = measure_text_cached(font, "0%", fuel_label_size, 0)
+    full_extent = measure_text_cached(font, "100%", fuel_label_size, 0)
     gauge_width = zero_extent.x + 7 + dash_total_width + 7 + full_extent.x
     gauge_left = rect.x + (rect.width - gauge_width) / 2
     gauge_y = gear_center_y + 24
@@ -713,7 +729,7 @@ class AugmentedRoadView(CameraView):
 
     font = gui_app.font(FontWeight.DISPLAY)
     font_size = size * 0.68
-    extent = rl.measure_text_ex(font, self._gear_popup_letter, font_size, 0)
+    extent = measure_text_cached(font, self._gear_popup_letter, font_size, 0)
     rl.draw_text_ex(font, self._gear_popup_letter,
                     rl.Vector2(box.x + (box.width - extent.x) / 2,
                                box.y + (box.height - extent.y) / 2),
@@ -761,7 +777,7 @@ class AugmentedRoadView(CameraView):
       symbol_color = rl.Color(0, 220, 80, 255)
 
     value_size = 82
-    measured = rl.measure_text_ex(font, value, value_size, 0)
+    measured = measure_text_cached(font, value, value_size, 0)
     rl.draw_text_ex(font, value,
                     rl.Vector2(rect.x + (rect.width - measured.x) / 2,
                                top + height * (0.24 if status else 0.34)),
@@ -770,7 +786,7 @@ class AugmentedRoadView(CameraView):
     symbol_size = 68
     for symbol, x in (("-", rect.x + rect.width * 0.16),
                       ("+", rect.x + rect.width * 0.84)):
-      symbol_measured = rl.measure_text_ex(font, symbol, symbol_size, 0)
+      symbol_measured = measure_text_cached(font, symbol, symbol_size, 0)
       rl.draw_text_ex(font, symbol,
                       rl.Vector2(x - symbol_measured.x / 2,
                                  top + (height - symbol_measured.y) / 2),
@@ -778,7 +794,7 @@ class AugmentedRoadView(CameraView):
 
     if status:
       status_size = 22
-      status_measured = rl.measure_text_ex(font, status, status_size, 0)
+      status_measured = measure_text_cached(font, status, status_size, 0)
       rl.draw_text_ex(font, status,
                       rl.Vector2(rect.x + (rect.width - status_measured.x) / 2,
                                  top + height * 0.72),
@@ -789,14 +805,14 @@ class AugmentedRoadView(CameraView):
     value = "ON" if planted else "OFF"
     value_color = rl.Color(0, 220, 80, 255) if planted else rl.Color(120, 125, 125, 255)
     value_size = 82
-    measured = rl.measure_text_ex(font, value, value_size, 0)
+    measured = measure_text_cached(font, value, value_size, 0)
     rl.draw_text_ex(font, value,
                     rl.Vector2(rect.x + (rect.width - measured.x) / 2, top + height * 0.24),
                     value_size, 0, value_color)
 
     status = "PLANTED STEERING  -  TAP TO TOGGLE"
     status_size = 22
-    status_measured = rl.measure_text_ex(font, status, status_size, 0)
+    status_measured = measure_text_cached(font, status, status_size, 0)
     rl.draw_text_ex(font, status,
                     rl.Vector2(rect.x + (rect.width - status_measured.x) / 2, top + height * 0.72),
                     status_size, 0, rl.WHITE)
@@ -833,6 +849,37 @@ class AugmentedRoadView(CameraView):
     status_size = 22
     status_measured = measure_text_cached(font, status, status_size, 0)
     rl.draw_text_ex(font, status, rl.Vector2(rect.x + (rect.width - status_measured.x) / 2, top + height * 0.72), status_size, 0, rl.WHITE)
+  def _render_offroad_text(self, rect: rl.Rectangle):
+    rect = rl.Rectangle(rect.x + 8, rect.y + 8, rect.width - 16, rect.height - 16)
+    if not self._offroad_sublabel.text:
+      self._offroad_label.render(rect)
+      return
+    gap = 8
+    label_h = self._offroad_label.get_content_height(int(rect.width))
+    sub_h = self._offroad_sublabel.get_content_height(int(rect.width))
+    y = rect.y
+    self._offroad_label.render(rl.Rectangle(rect.x, y, rect.width, label_h))
+    self._offroad_sublabel.render(rl.Rectangle(rect.x, y + label_h + gap, rect.width, sub_h))
+
+  def _render_left_panel(self, show_navigation: bool):
+    # DMoji, longitudinal indicator, and steering wheel are centered in the black side panel on the left,
+    # or in a column along the left edge of the camera when navigation takes the side panel
+    left_rect = rl.Rectangle(self._rect.x, self._rect.y, SIDE_PANEL_WIDTH, self._rect.height)
+    if show_navigation:
+      left_rect = rl.Rectangle(self._content_rect.x, self._content_rect.y, LEFT_COLUMN_WIDTH, self._content_rect.height)
+
+    # Grey out DMoji when disengaged unless AlwaysOnDM is enabled. In the side panel nothing overlaps it, otherwise it hides under the set speed
+    self._driver_state_renderer.set_should_draw(not show_navigation or not self._hud_renderer.drawing_top_icons())
+    self._driver_state_renderer.set_dimmed(1.0 if not ui_state.started else 0.0 if ui_state.always_on_dm else self._status.weight(UIStatus.DISENGAGED))
+    self._driver_state_renderer.set_show_under_alerts(not show_navigation)
+    # the 52px cone is centered 36px from the top left
+    dm_size = self._driver_state_renderer.rect.width
+    self._driver_state_renderer.set_position(left_rect.x + (left_rect.width - dm_size) / 2, left_rect.y + 36 - dm_size / 2)
+    self._driver_state_renderer.render()
+    self._long_indicator.set_should_draw(not show_navigation or not self._hud_renderer.drawing_top_icons())
+    self._long_indicator.set_has_lead(ui_state.started and self._model_renderer.has_lead)
+    self._long_indicator.render(left_rect)
+    self._hud_renderer.render_steering_wheel(left_rect)
 
   def close(self):
     self._navigation.close()

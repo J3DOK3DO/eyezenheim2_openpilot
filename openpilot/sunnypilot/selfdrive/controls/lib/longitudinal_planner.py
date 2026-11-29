@@ -13,6 +13,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost, CommaAccelBoost
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
+from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
@@ -23,7 +24,17 @@ from openpilot.sunnypilot.models.helpers import get_active_bundle
 LongitudinalPlanSource = custom.LongitudinalPlanSP.LongitudinalPlanSource
 
 
+class NoCurveSpeed:
+  def reset(self):
+    pass
+
+  def update(self, model, roll) -> float:
+    return 0.0
+
+
 class LongitudinalPlannerSP:
+  dt: float
+
   def __init__(self, CP: structs.CarParams, CP_SP: structs.CarParamsSP, mpc):
     self.events_sp = EventsSP()
     self.resolver = SpeedLimitResolver()
@@ -71,7 +82,15 @@ class LongitudinalPlannerSP:
     self.output_v_target, self.output_a_target = targets[self.source]
     return self.output_v_target, self.output_a_target
 
+  def _update_curve_speed(self) -> None:
+    # with Smart Cruise Control vision on, curve slowdown is its job, not upstream's e2e curve offset
+    scc_curves = self.scc.vision.enabled and self.openpilot_longitudinal
+    if scc_curves != isinstance(self.curve_speed, NoCurveSpeed):
+      self.curve_speed = NoCurveSpeed() if scc_curves else CurveSpeed(self.dt)
+
   def update(self, sm: messaging.SubMaster) -> None:
+    self._update_curve_speed()
+
     # accel boost: the pre-comma AccelBoost by default, commaai's when the "Comma Acceleration Boost" toggle is on
     self.boost_frame += 1
     if self.boost_frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:

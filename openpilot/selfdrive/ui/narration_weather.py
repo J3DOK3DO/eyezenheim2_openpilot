@@ -88,7 +88,7 @@ def weather_at(cache: dict, now: float, metric: bool) -> Weather | None:
 
 
 def position_from_param(raw) -> tuple[float, float] | None:
-  """LastGPSPositionLLK: JSON {"latitude", "longitude", ...}."""
+  """LastGPSPositionFused: JSON {"latitude", "longitude", ...}."""
   if not raw:
     return None
   try:

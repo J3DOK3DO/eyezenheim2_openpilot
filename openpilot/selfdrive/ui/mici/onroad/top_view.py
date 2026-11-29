@@ -20,7 +20,7 @@ import math
 import random
 
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -131,12 +131,15 @@ class _Camera:
     return np.column_stack((sx, sy)), z
 
 
-def _vec2_array(pts: np.ndarray):
-  """numpy (N,2) -> raylib Vector2* (the buffer stays alive as long as the returned tuple)."""
-  pts = np.ascontiguousarray(pts, dtype=np.float32)
-  arr = rl.ffi.new("Vector2[]", len(pts))
-  rl.ffi.memmove(arr, rl.ffi.from_buffer(pts), pts.nbytes)
-  return arr, rl.ffi.cast("Vector2 *", arr)
+def _pack(col: rl.Color) -> np.ndarray:
+  """rl.Color -> the packed RGBA rl.cpu.triangles takes"""
+  return np.array([col.r | col.g << 8 | col.b << 16 | col.a << 24], dtype=np.uint32)
+
+
+def _triangles(pts: np.ndarray, col: rl.Color, mode: int):
+  # rl.cpu draws both windings: the scene's faces come in either order, and raylib's own triangle calls cull one
+  rl.cpu.target_raylib()
+  rl.cpu.triangles(np.ascontiguousarray(pts, dtype=np.float32), _pack(col), mode)
 
 
 def _strip2d(left: np.ndarray, right: np.ndarray, col: rl.Color):
@@ -146,13 +149,16 @@ def _strip2d(left: np.ndarray, right: np.ndarray, col: rl.Color):
     return
   pts = np.empty((2 * n, 2), dtype=np.float32)
   pts[0::2], pts[1::2] = left, right
-  _keep, ptr = _vec2_array(pts)
-  rl.draw_triangle_strip(ptr, 2 * n, col)
+  _triangles(pts, col, rl.cpu.TRIANGLE_STRIP)
 
 
 def _fan2d(pts: np.ndarray, col: rl.Color):
-  _keep, ptr = _vec2_array(pts)
-  rl.draw_triangle_fan(ptr, len(pts), col)
+  _triangles(pts, col, rl.cpu.TRIANGLE_FAN)
+
+
+def _regular_polygon(center: rl.Vector2, sides: int, radius: float, rotation_deg: float) -> np.ndarray:
+  ang = np.radians(rotation_deg + np.arange(sides) * 360.0 / sides)
+  return np.column_stack((center.x + radius * np.cos(ang), center.y + radius * np.sin(ang)))
 
 
 class TopView:
@@ -563,13 +569,7 @@ class TopView:
     self._cam = _Camera(eye, target, CAM_FOVY, rect)
 
     rl.draw_rectangle_rec(rect, _rgba(BG))
-    rl.rl_draw_render_batch_active()
-    rl.rl_disable_backface_culling()
-    try:
-      self._draw_scene()
-    finally:
-      rl.rl_draw_render_batch_active()  # flush while culling is still off
-      rl.rl_enable_backface_culling()
+    self._draw_scene()
     self._draw_stop_sign_badge(rect)
 
   def _draw_stop_sign_badge(self, rect: rl.Rectangle):
@@ -579,8 +579,8 @@ class TopView:
       return
     r = 24.0
     c = rl.Vector2(rect.x + rect.width - 62, rect.y + rect.height * 0.58)
-    rl.draw_poly(c, 8, r + 3, 22.5, rl.Color(255, 255, 255, int(255 * a)))
-    rl.draw_poly(c, 8, r, 22.5, rl.Color(200, 16, 32, int(255 * a)))
+    _fan2d(_regular_polygon(c, 8, r + 3, 22.5), rl.Color(255, 255, 255, int(255 * a)))
+    _fan2d(_regular_polygon(c, 8, r, 22.5), rl.Color(200, 16, 32, int(255 * a)))
     font = gui_app.font(FontWeight.BOLD)
     size = 13
     m = measure_text_cached(font, "STOP", size)

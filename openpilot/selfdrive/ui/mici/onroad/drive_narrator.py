@@ -21,7 +21,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from opendbc.car.structs import car
 from openpilot.cereal import custom, log
@@ -603,7 +603,7 @@ class DriveNarrator(Widget):
       return
     if self._weather_on and not self._weather_started:  # fetch while openpilot is still loading
       self._weather_started = True
-      self._weather.start(position_from_param(ui_state.params.get("LastGPSPositionLLK")))
+      self._weather.start(position_from_param(ui_state.params.get("LastGPSPositionFused")))
     loaded = ((sm.recv_frame['carControl'] >= ui_state.started_frame and sm.alive['modelV2']) or
               ui_state.chestnut_state == ChestnutState.LOADING)
     if not loaded:

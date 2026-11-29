@@ -6,10 +6,10 @@ projected (it's under the camera), so it is pinned to the bottom of the screen a
 started at the ground distance that lands under it.
 """
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.system.ui.lib.shader_polygon import draw_polygon, Gradient
+from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
 
 CAR_WIDTH = 1.85  # m
 CAR_HEIGHT = 1.45  # m
@@ -35,10 +35,20 @@ def _shade(rgb, k: float):
   return tuple(min(255, int(c * k)) for c in rgb)
 
 
+def _fill(pts, color: rl.Color):
+  # rl.cpu fills either winding (raylib's own triangle calls cull clockwise ones)
+  rl.cpu.target_raylib()
+  rl.cpu.triangles(np.ascontiguousarray(pts, dtype=np.float32),
+                   np.array([color.r | color.g << 8 | color.b << 16 | color.a << 24], dtype=np.uint32), rl.cpu.TRIANGLE_FAN)
+
+
 def _quad(tl, tr, br, bl, color):
-  # raylib wants counter-clockwise vertices
-  rl.draw_triangle(tl, bl, br, color)
-  rl.draw_triangle(tl, br, tr, color)
+  _fill([(p.x, p.y) for p in (tl, tr, br, bl)], color)
+
+
+def _ellipse(cx: float, cy: float, rx: float, ry: float, color: rl.Color, segments: int = 24):
+  ang = np.linspace(0.0, 2 * np.pi, segments, endpoint=False)
+  _fill(np.column_stack((cx + rx * np.cos(ang), cy + ry * np.sin(ang))), color)
 
 
 def _vgrad_rrect(r: rl.Rectangle, roundness: float, top: rl.Color, bottom: rl.Color, steps: int = 6):
@@ -66,7 +76,7 @@ def draw_car_rear(cx: float, bottom: float, w: float, h: float, body, alpha: flo
   glass = (28, 32, 40)
 
   # soft contact shadow
-  rl.draw_ellipse(int(cx), int(bottom - h * 0.02), w * 0.58, max(2.0, h * 0.07), rl.Color(0, 0, 0, int(140 * alpha)))
+  _ellipse(int(cx), int(bottom - h * 0.02), w * 0.58, max(2.0, h * 0.07), rl.Color(0, 0, 0, int(140 * alpha)))
 
   if w < 14:
     rl.draw_rectangle_rec(rl.Rectangle(cx - w / 2, bottom - h * 0.55, w, h * 0.55), A(body))
@@ -175,7 +185,7 @@ class LeadCarView:
     ego_cx = float(np.interp(d_ego, xs, scr[:, 0]))
 
     # lead car
-    lead = self._mr._lead_vehicles[0]
+    lead = self._mr._lead_bars[0]
     lead_alpha = lead.fade_filter.x / 0.8 if lead.d_filter.initialized else 0.0
     lead_d = float(lead.d_filter.x)
     has_lead = lead_alpha > 0.3 and lead_d > d_ego + 2.0
@@ -200,7 +210,7 @@ class LeadCarView:
   def _ribbon(self, xs: np.ndarray, half_width: float) -> np.ndarray:
     line = self._ground(xs)
     line[:, 2] -= self._mr._path_offset_z  # _map_line_to_polygon adds the height offset itself
-    return self._mr._map_line_to_polygon(line, half_width, self._mr._path_offset_z, len(xs) - 1, allow_invert=False)
+    return self._mr._map_line_to_polygon(line, half_width, self._mr._path_offset_z, len(xs) - 1, float(xs[-1]), allow_invert=False)
 
   def _draw_path(self, rect: rl.Rectangle, start_d: float, end_d: float, has_lead: bool, status):
     xs = np.linspace(start_d, end_d, 40)
