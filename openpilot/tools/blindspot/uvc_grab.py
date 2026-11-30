@@ -316,7 +316,7 @@ class Camera:
       except self.usb1.USBError:
         break
     try:
-      if self.vs_if is not None:
+      if self.vs_if is not None and not self.failed:  # a camera that dropped off can't answer: just let go of it
         self.handle.setInterfaceAltSetting(self.vs_if, 0)
       for intf in self.claimed:
         self.handle.releaseInterface(intf)

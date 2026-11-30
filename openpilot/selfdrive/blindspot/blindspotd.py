@@ -13,6 +13,7 @@
 It only reads from the camera and never feeds anything that drives the car.
 """
 import os
+import signal
 import struct
 import subprocess
 import time
@@ -36,6 +37,7 @@ VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
 PREVIEW_FPS = 8.0
 STATUS_EVERY = 0.5
 PARAMS_EVERY = 2.0
+NO_FRAME_REOPEN = 3.0  # s without a frame from an open camera: treat it as gone and reopen it
 
 
 def find_usb_node(vid: int, pid: int, sys_usb: Path = Path('/sys/bus/usb/devices')) -> str | None:
@@ -103,13 +105,22 @@ def main():
   out_dir, on_card = storage.INTERNAL_DIR, False
   next_card_check = 0.0
   total, last_frame_t, seen, recorded, previews, reconnects = 0, None, 0, 0, 0, 0
+  cam_opened_t = 0.0
+  # The manager stops us with SIGINT when going offroad. Python raises KeyboardInterrupt wherever the main thread is,
+  # and most of the time that's inside a libusb transfer callback, where ctypes prints and swallows it: we'd keep
+  # running until the manager SIGKILLs us, without closing the video or writing "done". A flag is checked instead.
+  stop = []
+  def on_stop(signum, frame):
+    stop.append(signum)
+  signal.signal(signal.SIGINT, on_stop)
+  signal.signal(signal.SIGTERM, on_stop)
   next_status = next_rec = next_preview = next_params = 0.0
   t0 = time.monotonic()
   outcome = 'failed'
   cloudlog.info("blindspotd: started")
   write_status('recording', 0, None, 0)
   try:
-    while True:
+    while not stop:
       now = time.monotonic()
       if now >= next_params:
         record = params.get_bool("BlindspotCamRecord")
@@ -143,21 +154,30 @@ def main():
             raise LookupError("camera not on the bus")
           cam = Camera(usb1, ctx, vid, pid, SIZE, FPS, asm, verbose=False)
           cam.start()
+          cam_opened_t = now
           if last_frame_t is not None:
             reconnects += 1
           cloudlog.info(f"blindspotd: camera streaming ({reconnects} reconnects)")
-        except (usb1.USBError, LookupError, OSError, ValueError) as e:
+        except Exception as e:  # anything from a camera half on the bus: retry, never crash the recorder
           cam = None
-          cloudlog.debug(f"blindspotd: camera not available: {e}")
+          cloudlog.debug(f"blindspotd: camera not available: {e!r}")
           time.sleep(0.5)
           continue
       try:
         ctx.handleEventsTimeout(tv=0.1)
       except usb1.USBError:
         cam.failed = True
+      if not cam.failed and now - max(cam_opened_t, last_frame_t or 0.0) > NO_FRAME_REOPEN:
+        # the camera can drop off and come back without libusb telling the open transfers (they just stop):
+        # no frames for a few seconds means reopen it
+        cloudlog.warning(f"blindspotd: no frames for {NO_FRAME_REOPEN:.0f} s, reopening the camera")
+        cam.failed = True
       if cam.failed:
         cloudlog.warning("blindspotd: camera dropped off the bus, reopening")
-        cam.close()
+        try:
+          cam.close()
+        except Exception:
+          pass
         cam = None
         asm.buf, asm.fid = bytearray(), None
         continue
@@ -218,11 +238,15 @@ def main():
       if len(asm.frames) > 50:
         asm.frames = asm.frames[-1:]
       seen = len(asm.frames)
-  except KeyboardInterrupt:  # the manager stops us with SIGINT when going offroad
+    outcome = 'done'
+  except KeyboardInterrupt:
     outcome = 'done'
   finally:
     if cam is not None:
-      cam.close()
+      try:
+        cam.close()
+      except Exception:
+        pass
     if video is not None:
       try:
         video.close()  # writes the index, so the last file plays without repair
