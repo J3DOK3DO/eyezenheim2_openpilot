@@ -318,8 +318,8 @@ class AugmentedRoadView(CameraView):
       self._volume_controls_until = now + HUD_CONTROLS_SECONDS
       return
 
-    # any other tap mutes the narrator's voice for a few minutes (captions keep showing); each tap restarts it
-    self._drive_narrator.mute_voice()
+    # any other tap mutes the narrator's voice, the next one unmutes it (red / white speaker by the speedometer)
+    self._drive_narrator.toggle_mute()
 
     if now < self._planted_controls_until:
       planted = not ui_state.params.get_bool(PLANTED_STEERING_PARAM)
@@ -432,6 +432,7 @@ class AugmentedRoadView(CameraView):
                                                              alert_to_render.visual_alert == VisualAlert.steerRequired)
     self._hud_renderer.set_wheel_critical_icon(warning and event not in DM_ALERTS)
     self._driver_state_renderer.set_warning(warning and event in DM_ALERTS and (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm))
+    self._hud_renderer.voice_muted = self._drive_narrator.voice_muted
     self._hud_renderer.render(self._content_rect)
     # lead car and following distance bars in the right column, under the clock
     self._long_indicator.set_should_draw(not self._hud_renderer.drawing_top_icons())

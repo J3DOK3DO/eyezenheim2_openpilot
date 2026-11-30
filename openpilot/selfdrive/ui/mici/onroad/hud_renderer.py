@@ -12,6 +12,8 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import FirstOrderFilter
+import numpy as np
+from openpilot.system.ui.lib.polygon import draw_polygon
 
 
 # Constants
@@ -35,6 +37,26 @@ WHEEL_SIZE = 52
 WHEEL_WHITE = rl.Color(255, 255, 255, 255)
 WHEEL_GREEN = rl.Color(0, 255, 64, 255)
 WHEEL_ORANGE = rl.Color(255, 115, 0, 255)
+
+
+SPEAKER_H = 26  # px: narrator voice icon beside the speedometer
+SPEAKER_ON = rl.Color(255, 255, 255, 235)
+SPEAKER_MUTED = rl.Color(255, 60, 60, 255)
+
+
+def speaker_polygons(x: float, y: float, h: float) -> list[np.ndarray]:
+  """Small speaker (box, cone, two sound waves) with its top-left at (x, y), h tall. Screen coordinates."""
+  cy = y + h / 2
+  body = np.array([(x, cy - h * 0.18), (x + h * 0.22, cy - h * 0.18), (x + h * 0.50, cy - h * 0.46),
+                   (x + h * 0.50, cy + h * 0.46), (x + h * 0.22, cy + h * 0.18), (x, cy + h * 0.18)])
+  polys = [body]
+  ang = np.linspace(-0.85, 0.85, 12)
+  for r in (h * 0.30, h * 0.52):  # sound waves: arc bands centred on the cone
+    w = h * 0.09
+    outer = np.stack([x + h * 0.50 + (r + w) * np.cos(ang), cy + (r + w) * np.sin(ang)], axis=1)
+    inner = np.stack([x + h * 0.50 + r * np.cos(ang[::-1]), cy + r * np.sin(ang[::-1])], axis=1)
+    polys.append(np.concatenate([outer, inner]))
+  return polys
 
 
 @dataclass(frozen=True)
@@ -62,6 +84,7 @@ class HudRenderer(Widget):
     self.is_cruise_set: bool = False
     self.is_cruise_available: bool = True
     self.set_speed: float = SET_SPEED_NA
+    self.voice_muted: bool | None = None  # narrator voice: None hides the speaker icon (voice off in settings)
     self._set_speed_changed_time: float = 0
     self.speed: float = 0.0
     self.v_ego_cluster_seen: bool = False
@@ -368,6 +391,7 @@ class HudRenderer(Widget):
       rl.draw_text_ex(self._font_display, speed_text,
                       rl.Vector2(text_pos.x + 4, text_pos.y + 4), font_size, 0, rl.BLACK)
       rl.draw_text_ex(self._font_display, speed_text, text_pos, font_size, 0, rl.WHITE)
+      self._draw_speaker(rect.x + 14, rect.y + 14)
       return
     rl.draw_text_ex(
       self._font_display,
@@ -377,3 +401,17 @@ class HudRenderer(Widget):
       0,
       rl.WHITE,
     )
+    # just right of the digits, level with their top
+    text_w = measure_text_cached(self._font_display, speed_text, FONT_SIZES.set_speed, 0).x
+    self._draw_speaker(rect.x + 17 + text_w + 10, rect.y + 22)
+
+  def _draw_speaker(self, x: float, y: float) -> None:
+    """Narrator voice icon: white while it talks, red while a screen tap has it muted."""
+    if self.voice_muted is None:
+      return
+    screen = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
+    color = SPEAKER_MUTED if self.voice_muted else SPEAKER_ON
+    for poly in speaker_polygons(x + 1, y + 1, SPEAKER_H):  # shadow so it reads on a bright road
+      draw_polygon(screen, poly, color=rl.Color(0, 0, 0, 150))
+    for poly in speaker_polygons(x, y, SPEAKER_H):
+      draw_polygon(screen, poly, color=color)

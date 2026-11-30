@@ -51,8 +51,6 @@ GREETING_TZ = ZoneInfo("America/Los_Angeles")  # same zone as the HUD clock
 TIME_QUIET_S = 3.0  # and only once nothing has been said for this long
 GREETING_CAPTION_S = 4.0  # s the "Good morning · Eyezenheim" caption stays up
 TIME_CAPTION_S = 3.0  # s the "It's · 3:15" caption stays up (a driving caption takes its place right away)
-VOICE_MUTE_S = 300.0  # s a screen tap mutes the voice for
-MUTE_CAPTION_S = 2.0  # s the "Voice muted · 5 min" caption stays up
 CHESTNUT_CAPTION_S = 3.0  # s the "Chestnut · Connected" caption stays up
 LANE_CAPTION_S = 4.0  # s the "Lane change · Nudge when safe" caption stays up
 LIVE_CAPTION_S = 5.0  # s a live road info caption ("Crash reported ahead · I-80 · 2 mi") stays up
@@ -456,7 +454,7 @@ class DriveNarrator(Widget):
     self._time_announced: tuple[int, int, int] | None = None  # (day, hour, quarter) already announced
     self._last_gear = None  # carState.gearShifter last frame, None until seen this onroad session
     self._session_frame: int | None = None  # ui_state.started_frame of the onroad session the state above belongs to
-    self._voice_muted_until = 0.0  # rl.get_time() until which nothing is spoken (screen tap)
+    self._voice_muted = False  # a screen tap mutes the voice until the next tap (speaker icon by the speedometer)
     self._speaking_until = 0.0  # rl.get_time() when the line last handed to soundd finishes playing
     self._time_pending_since: float | None = None  # a time chime is waiting for the current line to finish
     self._time_said: tuple[int, int, int] | None = None  # (day, hour, minute) last spoken, greeting included
@@ -480,14 +478,16 @@ class DriveNarrator(Widget):
     finally:
       self._captions = True
 
-  def mute_voice(self) -> None:
-    """Screen tap: no spoken lines for VOICE_MUTE_S (restarts on every tap). Captions keep showing; lines that come
-    up meanwhile are dropped, not said later. The volume bar's test line still plays."""
-    now = rl.get_time()
-    self._voice_muted_until = now + VOICE_MUTE_S
-    if self._voice:
-      self._time_caption = ("Voice muted", f"{round(VOICE_MUTE_S / 60)} min")
-      self._time_caption_until = now + MUTE_CAPTION_S
+  def toggle_mute(self) -> None:
+    """Screen tap: mute the voice, the next tap unmutes it. Stays as set until tapped again (a reboot unmutes).
+    Captions keep showing; lines that come up while muted are dropped, not said later. The volume bar's test
+    line still plays."""
+    self._voice_muted = not self._voice_muted
+
+  @property
+  def voice_muted(self) -> bool | None:
+    """For the speaker icon: None while the voice is off in settings."""
+    return self._voice_muted if self._voice else None
 
   def _check_new_session(self) -> None:
     """Start fresh on every new onroad session. The onroad view (and so this widget) isn't drawn while offroad, so the
@@ -498,7 +498,6 @@ class DriveNarrator(Widget):
     self._session_frame = ui_state.started_frame
     self._greeted, self._loaded_at, self._weather_started = False, None, False
     self._last_gear = None
-    self._voice_muted_until = 0.0  # a tap's mute doesn't carry into the next drive's greeting
     self._time_pending_since = None
     self._chestnut_said = set()
     self._chestnut_ran = False
@@ -592,9 +591,9 @@ class DriveNarrator(Widget):
   def _say(self, parts: list[str], force: bool = False) -> None:
     """Hand a line to soundd, which plays it on the narration output (see audio_routing.py). soundd cuts off whatever
     is still playing, so _speaking_until tracks when this line ends (time chimes wait for it).
-    Skipped while a screen tap has the voice muted, unless forced (volume test line, time chimes)."""
+    Skipped while a screen tap has the voice muted (red speaker), unless forced (volume test line, chestnut dropping out)."""
     now = rl.get_time()
-    if not force and now < self._voice_muted_until:
+    if not force and self._voice_muted:
       return
     self._say_id += 1
     self._last_said_at = now
@@ -647,16 +646,13 @@ class DriveNarrator(Widget):
         self._time_caption_until = now + GREETING_CAPTION_S
       if self._weather_on and (w := self._weather.result(ui_state.params.get_bool("IsMetric"))):
         parts += weather_parts(w.temp, w.code, w.is_day, w.rain_chance)
-      muted = now < self._voice_muted_until
-      if muted:  # tapped to mute before the greeting: only the time, which ignores the mute
-        parts = []
       if self._time_on:  # "It's 7:42 A.M." (no chime) to close the greeting; counts as this quarter hour's time announcement
         parts += time_parts(t.hour, t.minute, chime=False)
         self._time_announced = (t.toordinal(), t.hour, t.minute // 15)
         self._time_said = (t.toordinal(), t.hour, t.minute)
         self._time_pending_since = None  # the greeting has the time: drop any separate chime that was waiting
       if parts:
-        self._say(parts, force=muted)
+        self._say(parts)  # muted (red speaker): nothing is said, the greeting caption still shows
 
   def _update_time(self, now: float) -> None:
     """Say the exact time once per quarter hour while onroad (moving or stopped, any road), in a quiet moment
@@ -757,7 +753,7 @@ class DriveNarrator(Widget):
     self._live.update(pos, float(gps.bearingDeg), float(gps.speed), ui_state.is_metric, self._live_token)
     self._live_running = True
     quiet = (msg in (Msg.NONE, Msg.WAITING) and now >= self._speaking_until + TIME_AFTER_LINE_S and
-             now - self._last_said_at >= LIVE_QUIET_S and now >= self._voice_muted_until and
+             now - self._last_said_at >= LIVE_QUIET_S and not self._voice_muted and
              self._time_pending_since is None and sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none)
     if quiet and (a := self._live.pop()) is not None:
       self._say(a.parts)
@@ -772,7 +768,7 @@ class DriveNarrator(Widget):
   def _flush_time(self, now: float) -> None:
     """Say a requested time chime once the current line (e.g. the greeting) has finished, so it never cuts one off.
     Dropped if that minute's time was already said (the greeting ends with it) or it's been waiting too long.
-    Time chimes ignore the tap-to-mute."""
+    Silent while the voice is muted (red speaker); the time caption still shows."""
     if self._time_pending_since is None or now < self._speaking_until + TIME_AFTER_LINE_S:
       if self._time_pending_since is not None and now - self._time_pending_since > TIME_MAX_WAIT_S:
         self._time_pending_since = None
@@ -783,7 +779,7 @@ class DriveNarrator(Widget):
     if self._time_said == (t.toordinal(), t.hour, t.minute):
       return
     self._time_said = (t.toordinal(), t.hour, t.minute)
-    self._say(time_parts(t.hour, t.minute), force=True)
+    self._say(time_parts(t.hour, t.minute))
     self._time_caption = ("It's", time_caption(t.hour, t.minute))
     self._time_caption_until = now + TIME_CAPTION_S
 
