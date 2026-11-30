@@ -16,6 +16,7 @@ from openpilot.selfdrive.ui.mici.onroad.drive_narrator import DriveNarrator
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
+from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import BlindspotIndicator
 from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.mici.onroad.top_view import TopView
 from openpilot.common.swaglog import cloudlog
@@ -213,6 +214,7 @@ class AugmentedRoadView(CameraView):
     self._top_view_failed = False  # set if the top view ever errors; we fall back to the camera view
     self._hud_renderer = HudRenderer()
     self._long_indicator = LongIndicator()
+    self._blindspot_indicator = BlindspotIndicator()
     self._alert_renderer = AlertRenderer()
     self._drive_narrator = DriveNarrator()
     self._driver_state_renderer = DriverStateRenderer(background=False)
@@ -437,6 +439,8 @@ class AugmentedRoadView(CameraView):
     self._driver_state_renderer.set_warning(warning and event in DM_ALERTS and (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm))
     self._hud_renderer.voice_muted = self._drive_narrator.voice_muted
     self._hud_renderer.render(self._content_rect)
+    # blind-spot camera test: blinking camera icon beside the speaker while it records, a warning if the video stops
+    self._blindspot_indicator.render(self._hud_renderer.icon_slot, self._content_rect)
     # lead car and following distance bars in the right column, under the clock
     self._long_indicator.set_should_draw(not self._hud_renderer.drawing_top_icons())
     self._long_indicator.set_has_lead(self._model_renderer.has_lead)

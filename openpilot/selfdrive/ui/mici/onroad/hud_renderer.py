@@ -86,6 +86,7 @@ class HudRenderer(Widget):
     self.set_speed: float = SET_SPEED_NA
     self.voice_muted: bool | None = None  # narrator voice: None hides the speaker icon (voice off in settings)
     self.speaker_tap_rect: rl.Rectangle | None = None  # where a tap toggles the voice: the speed and the speaker icon
+    self.icon_slot = rl.Vector2(0, 0)  # where the next small status icon goes: right of the speaker (blind-spot camera)
     self._set_speed_changed_time: float = 0
     self.speed: float = 0.0
     self.v_ego_cluster_seen: bool = False
@@ -393,6 +394,7 @@ class HudRenderer(Widget):
                       rl.Vector2(text_pos.x + 4, text_pos.y + 4), font_size, 0, rl.BLACK)
       rl.draw_text_ex(self._font_display, speed_text, text_pos, font_size, 0, rl.WHITE)
       self._draw_speaker(rect.x + 14, rect.y + 14)
+      self.icon_slot = rl.Vector2(rect.x + 14 + (SPEAKER_H + 10 if self.voice_muted is not None else 0), rect.y + 14)
       pad = 24
       self.speaker_tap_rect = rl.Rectangle(rect.x, rect.y, 14 + SPEAKER_H + pad, 14 + SPEAKER_H + pad)
       return
@@ -408,6 +410,7 @@ class HudRenderer(Widget):
     text = measure_text_cached(self._font_display, speed_text, FONT_SIZES.set_speed, 0)
     icon_x = rect.x + 17 + text.x + 10
     self._draw_speaker(icon_x, rect.y + 22)
+    self.icon_slot = rl.Vector2(icon_x + (SPEAKER_H + 10 if self.voice_muted is not None else 0), rect.y + 22)
     # tap area: from the left edge across the digits and the icon, top of the screen down to the bottom of the digits
     self.speaker_tap_rect = rl.Rectangle(rect.x, rect.y, icon_x + SPEAKER_H + 16 - rect.x, text.y - 4)
 

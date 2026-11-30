@@ -1,0 +1,21 @@
+from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import DONE, NO_VIDEO, OFF, RECORDING, classify
+
+
+def st(state, age=0.2, last=0.2, frames=10, now=1000.0):
+  return {'state': state, 'time': now - age, 'frames': frames, 'last_frame_age': last, 'reconnects': 0}
+
+
+def test_recording_blinks_only_while_video_flows():
+  assert classify(None, 1000.0)[0] == OFF
+  assert classify(st('recording'), 1000.0)[0] == RECORDING
+  assert classify(st('recording', last=None), 1000.0)[0] == NO_VIDEO  # started, no frame yet
+  assert classify(st('recording', last=5.0), 1000.0)[0] == NO_VIDEO  # camera stopped sending
+  assert classify(st('reconnecting'), 1000.0)[0] == NO_VIDEO
+
+
+def test_dead_recorder_and_endings():
+  assert classify(st('recording', age=10.0), 1000.0) == (NO_VIDEO, "Blind-spot cam: recorder not running")
+  assert classify(st('failed'), 1000.0)[0] == NO_VIDEO
+  assert classify(st('done', frames=1200), 1000.0) == (DONE, "Blind-spot cam saved 1200 frames")
+  assert classify(st('done', age=30.0), 1000.0)[0] == OFF
+  assert classify(st('recording', age=3600.0), 1000.0)[0] == OFF  # an old leftover file doesn't nag forever

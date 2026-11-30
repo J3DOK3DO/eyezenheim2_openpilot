@@ -13,6 +13,7 @@ If the camera drops off the bus mid-run (a USB reset or a power dip), it reopens
 Saves a few frames to /data/media/0/blindspot/ and prints the frame rate, frame sizes and CPU use.
 """
 import argparse
+import json
 import os
 import resource
 import struct
@@ -29,6 +30,8 @@ CS_INTERFACE = 0x24
 ISO_PACKETS = 128  # packets per isochronous transfer: 16 ms of microframes, ~60 Python callbacks a second
 NUM_TRANSFERS = 6
 TIMEOUT_MS = 1000
+STATUS_PATH = '/dev/shm/blindspot_status.json'  # read by the driving screen's camera icon (mici/onroad/blindspot_indicator.py)
+STATUS_EVERY = 0.5  # s
 
 # ---------------------------------------------------------------- descriptors
 
@@ -159,6 +162,21 @@ def ensure_dht(jpeg: bytes) -> bytes:
       return jpeg[:i] + DHT + jpeg[i:]
     i += 2 + struct.unpack_from('>H', jpeg, i + 2)[0]
   return jpeg
+
+# ---------------------------------------------------------------- status for the driving screen
+
+
+def write_status(state: str, frames: int, last_frame_age: float | None, reconnects: int, path: str = STATUS_PATH) -> None:
+  """Atomically publish the grabber's state: recording / reconnecting / done / failed, plus how fresh the video is."""
+  data = {'state': state, 'time': time.monotonic(), 'frames': frames, 'last_frame_age': last_frame_age, 'reconnects': reconnects}
+  tmp = f"{path}.{os.getpid()}.tmp"
+  try:
+    with open(tmp, 'w') as f:
+      json.dump(data, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+  except OSError:
+    pass
 
 # ---------------------------------------------------------------- camera
 
@@ -333,9 +351,16 @@ def main():
   cam, reconnects, down_since, down_total, last_err = None, 0, None, 0.0, ""
   saved, next_save, recorded, next_rec, seen, sizes = [], 0.5, 0, 0.0, 0, []
   r0, t0 = resource.getrusage(resource.RUSAGE_SELF), time.monotonic()
+  total_frames, last_frame_t, next_status, outcome = 0, None, 0.0, 'failed'
+  write_status('recording', 0, None, 0)
   try:
     while time.monotonic() - t0 < args.seconds:
       el = time.monotonic() - t0
+      if el >= next_status:
+        now = time.monotonic()
+        write_status('reconnecting' if cam is None else 'recording', total_frames,
+                     None if last_frame_t is None else now - last_frame_t, reconnects)
+        next_status = el + STATUS_EVERY
       if cam is None:
         try:
           cam = Camera(usb1, ctx, vid, pid, size, args.fps, asm, verbose=(reconnects == 0 and down_since is None))
@@ -366,6 +391,9 @@ def main():
         asm.buf, asm.fid = bytearray(), None
         continue
 
+      if len(asm.frames) > seen:
+        total_frames += len(asm.frames) - seen
+        last_frame_t = time.monotonic()
       if rec_dir and len(asm.frames) > seen and el >= next_rec:
         with open(os.path.join(rec_dir, f"{recorded:05d}_{el:08.2f}.jpg"), 'wb') as f:
           f.write(ensure_dht(asm.frames[-1]))
@@ -381,11 +409,14 @@ def main():
         sizes += [len(f) for f in asm.frames[:-1]]
         asm.frames = asm.frames[-1:]
       seen = len(asm.frames)
+    outcome = 'done'
   except KeyboardInterrupt:
     print("stopped")
+    outcome = 'done'
   finally:
     if cam is not None:
       cam.close()
+    write_status(outcome, total_frames, None, reconnects)
 
   el = time.monotonic() - t0
   if down_since is not None:
