@@ -75,7 +75,7 @@ def test_wet_roads_brakes_earlier_and_gentler(monkeypatch):
   }
   outs = {}
   for wet in (False, True):
-    monkeypatch.setattr(sla, "Params", lambda wet=wet: SimpleNamespace(get_bool=lambda k: k == "StopLineAssist" or (wet and k == "WetRoads")))
+    monkeypatch.setattr(sla, "Params", lambda wet=wet: SimpleNamespace(get_bool=lambda k: k == "StopLineAssist" or (wet and k in ("WetRoads", "WetRoadsAuto"))))
     a = sla.StopLineAssist(0.05)
     for _ in range(60):
       outs[wet] = a.update(sm, 16.0, -0.3)

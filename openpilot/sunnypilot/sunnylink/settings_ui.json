@@ -2067,6 +2067,12 @@
               "widget": "toggle",
               "title": "California Stop",
               "description": "On: at stop signs the car does the model's rolling stop (slows to ~5 mph and goes). Off (default): when the car's own camera recognises a stop sign, the car makes a full stop a few metres before the line, holds ~1 s, then the model drives on. Needs Stop-Line Assist."
+            },
+            {
+              "key": "WetRoadsAuto",
+              "widget": "toggle",
+              "title": "Wet Roads Mode",
+              "description": "When the wipers run for 3 seconds, brake earlier and gentler for red lights and stop lines and keep more room to the car ahead (Aggressive follows like Standard). Stays on until the next reboot, since roads stay wet after the rain stops. The firmest braking available is unchanged."
             }
           ]
         },

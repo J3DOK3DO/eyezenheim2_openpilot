@@ -134,7 +134,7 @@ class StopLineAssist:
     self.params = Params()
     self.enabled = self.params.get_bool("StopLineAssist")
     self.sign_enabled = not self.params.get_bool("CaliforniaStop")
-    self.wet = self.params.get_bool("WetRoads")
+    self.wet = self.params.get_bool("WetRoads") and self.params.get_bool("WetRoadsAuto")
     self.counter = 0
     self.failed = False  # any unexpected error switches the assist off for the drive; planning continues untouched
 
@@ -287,7 +287,7 @@ class StopLineAssist:
     if self.counter % 50 == 0:
       self.enabled = self.params.get_bool("StopLineAssist")
       self.sign_enabled = not self.params.get_bool("CaliforniaStop")
-      self.wet = self.params.get_bool("WetRoads")
+      self.wet = self.params.get_bool("WetRoads") and self.params.get_bool("WetRoadsAuto")
     self.counter += 1
     self.t += self.dt
     self.odo += max(v_ego, 0.0) * self.dt

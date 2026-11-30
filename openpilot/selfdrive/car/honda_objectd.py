@@ -26,7 +26,7 @@ The planner also reads tsr_code, only to confirm a stop sign before turning a ro
 Wipers: the wiper stalk is STALK_STATUS.WIPER_SWITCH (bus 0, 0x374, byte 6 bits 4-5; 0 = off, 1 = intermittent,
 higher = low/high). Seen in drive log 00000006--1d1e672ad5/5 (rain): 1 the whole drive until switched off, while
 STALK_STATUS_2.WIPERS (0x37B) pulsed once per sweep, every ~11 s. With the stalk on for WIPER_HOLD seconds this sets
-the WetRoads param, which stays on until the next reboot (roads stay wet after the wipers stop). A single mist wipe or
+the WetRoads param (if the WetRoadsAuto toggle is on), which stays on until the next reboot (roads stay wet after the wipers stop). A single mist wipe or
 washer spray doesn't move the stalk into a running position, so it doesn't count.
 """
 import struct
@@ -102,7 +102,7 @@ def main():
       publish = False
       for c in msg.can:
         if c.src == WIPER_BUS and c.address == WIPER_ADDR:
-          if wipers.update(bytes(c.dat), msg.logMonoTime / 1e9):
+          if not wipers.wet and params.get_bool("WetRoadsAuto") and wipers.update(bytes(c.dat), msg.logMonoTime / 1e9):
             params.put_bool("WetRoads", True)
             cloudlog.event("honda_objectd: wipers on, wet roads mode until reboot")
           continue
