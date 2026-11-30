@@ -15,7 +15,11 @@ def test_usb_card_present(tmp_path):
   cards = tmp_path / "cards"
   cards.write_text(" 0 [sdm845tavilsndc]: sdm845-tavil-sn - sdm845-tavil-snd-card\n")
   assert not usb_card_present(cards)
+  cards.write_text(cards.read_text() + " 2 [Camera         ]: USB-Audio - USB 2.0 Camera\n")
+  (tmp_path / "card2" / "pcm0c").mkdir(parents=True)
+  assert not usb_card_present(cards)  # a webcam's microphone can't play anything
   cards.write_text(cards.read_text() + " 1 [Device         ]: USB-Audio - USB2.0 Device\n")
+  (tmp_path / "card1" / "pcm0p").mkdir(parents=True)
   assert usb_card_present(cards)
   assert not usb_card_present(tmp_path / "missing")
 
@@ -30,6 +34,7 @@ AGNOS_20_6_CARDS = """ 0 [sdm845tavilsndc]: sdm845-tavil-sn - sdm845-tavil-snd-c
 def test_usb_card_numbers(tmp_path):
   cards = tmp_path / "cards"
   cards.write_text(AGNOS_20_6_CARDS)
+  (tmp_path / "card1" / "pcm0p").mkdir(parents=True)
   assert usb_card_numbers(cards) == [1]  # the built-in card's description line doesn't count
   assert usb_card_numbers(tmp_path / "missing") == []
 
@@ -37,6 +42,7 @@ def test_usb_card_numbers(tmp_path):
 def test_fix_usb_audio_access(tmp_path, monkeypatch):
   cards = tmp_path / "cards"
   cards.write_text(AGNOS_20_6_CARDS)
+  (tmp_path / "card1" / "pcm0p").mkdir(parents=True)
   snd = tmp_path / "snd"
   snd.mkdir()
   for name in ("controlC0", "pcmC0D0p", "controlC1", "pcmC1D0p", "pcmC1D0c"):

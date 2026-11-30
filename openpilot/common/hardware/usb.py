@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 CHESTNUT_FW_VERSION = "8516b768"
@@ -38,12 +39,20 @@ def read_int(path: Path, base: int = 10) -> int:
     return 0
 
 
-def usb_speaker_present(cards_path: Path = ASOUND_CARDS_PATH) -> bool:
-  """A USB audio device (speaker, USB-C audio adapter) is registered with ALSA."""
+def usb_playback_cards(cards_path: Path = ASOUND_CARDS_PATH) -> list[int]:
+  """ALSA card numbers of the USB audio cards that can play sound (/proc/asound/cards plus each card's pcm*p).
+  A webcam's microphone is a USB audio card too, but capture only, so it isn't counted."""
   try:
-    return "usb" in cards_path.read_text().lower()
+    text = cards_path.read_text()
   except OSError:
-    return False
+    return []
+  cards = [int(m.group(1)) for m in re.finditer(r"^\s*(\d+)\s+\[[^\]]*\]:\s*(.*)$", text, re.M) if "usb" in m.group(2).lower()]
+  return [c for c in cards if any((cards_path.parent / f"card{c}").glob("pcm*p"))]
+
+
+def usb_speaker_present(cards_path: Path = ASOUND_CARDS_PATH) -> bool:
+  """A USB audio device that can play sound (speaker, USB-C audio adapter) is registered with ALSA."""
+  return bool(usb_playback_cards(cards_path))
 
 
 def cable_connected() -> bool:

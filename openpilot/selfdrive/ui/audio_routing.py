@@ -9,7 +9,6 @@
 Kept free of sounddevice and messaging so it can be tested without audio hardware.
 """
 import os
-import re
 import subprocess
 import wave
 from pathlib import Path
@@ -17,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.common.basedir import BASEDIR
+from openpilot.common.hardware.usb import usb_playback_cards
 from openpilot.selfdrive.ui.narration_text import CHIME, CHIME_FILE, clip_name, pause_after
 
 ASOUND_CARDS = Path("/proc/asound/cards")
@@ -33,20 +33,15 @@ COMP_PEAK = 0.97  # makeup gain brings the peak back up to this
 
 
 def usb_card_present(cards_path: Path = ASOUND_CARDS) -> bool:
-  """A USB audio card is registered with ALSA (cheap to poll: one small procfs read)."""
-  try:
-    return USB_HINT in cards_path.read_text().lower()
-  except OSError:
-    return False
+  """A USB audio card that can play sound is registered with ALSA (cheap to poll: a few small procfs reads).
+  A webcam microphone (capture only) doesn't count."""
+  return bool(usb_card_numbers(cards_path))
 
 
 def usb_card_numbers(cards_path: Path = ASOUND_CARDS) -> list[int]:
-  """ALSA card numbers of the USB audio cards, from /proc/asound/cards (' 1 [Device ]: USB-Audio - ...')."""
-  try:
-    text = cards_path.read_text()
-  except OSError:
-    return []
-  return [int(m.group(1)) for m in re.finditer(r"^\s*(\d+)\s+\[[^\]]*\]:\s*(.*)$", text, re.M) if USB_HINT in m.group(2).lower()]
+  """ALSA card numbers of the USB audio cards that can play sound, from /proc/asound/cards (' 1 [Device ]: USB-Audio - ...')
+  and each card's pcm*p entry. Capture-only cards (a webcam's microphone) are left out."""
+  return usb_playback_cards(cards_path)
 
 
 def fix_usb_audio_access(cards_path: Path = ASOUND_CARDS, dev_snd: Path = DEV_SND, run=subprocess.run) -> list[str]:
