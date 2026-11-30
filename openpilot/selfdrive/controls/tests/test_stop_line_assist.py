@@ -82,7 +82,15 @@ def test_wet_roads_brakes_earlier_and_gentler(monkeypatch):
   assert outs[True] >= -sla.WET_LIGHT_COMFORT_DECEL - 1e-6  # capped gentler when wet
   assert outs[False] < outs[True]
 
-  # a stop past the horizon that's still too far out to count when dry (ends at 5 m/s) counts when wet
-  v5, x5 = braking_plan(16.0, 1.1, 0.0)
-  assert sla.StopLineAssist._horizon_stop_x(16.0, v5, x5, T) is None
-  assert sla.StopLineAssist._horizon_stop_x(16.0, v5, x5, T, sla.WET_HORIZON_STOP_V) is not None
+  # a stop past the horizon that's still too far out to count when dry (ends at 7 m/s, 44% of our speed) counts when wet
+  v7, x7 = braking_plan(16.0, 0.9, 0.0)
+  assert sla.StopLineAssist._horizon_stop_x(16.0, v7, x7, T) is None
+  assert sla.StopLineAssist._horizon_stop_x(16.0, v7, x7, T, sla.WET_HORIZON_STOP_V, sla.WET_HORIZON_STOP_RATIO) is not None
+
+
+def test_horizon_stop_coming_in_fast():
+  v, x = braking_plan(24.0, 1.5, 0.0)  # ~54 mph, the plan ends at 9 m/s: well above walking pace, but braking firmly
+  stop = sla.StopLineAssist._horizon_stop_x(24.0, v, x, T)
+  assert stop is not None and x[-1] < stop <= 24.0 ** 2 / (2 * 1.5) + 0.5  # never past where the plan would stop
+  v, x = braking_plan(24.0, 0.3, 0.0)  # easing off a little: not a stop
+  assert sla.StopLineAssist._horizon_stop_x(24.0, v, x, T) is None

@@ -36,8 +36,13 @@ MIN_SPEED = 1.0  # m/s: below this the normal stopping logic finishes a full-sto
 # the model braked late and progressively harder, -0.6 -> -1.2 m/s2, and the driver took over). When the slowest point
 # of the plan is its last one, still decelerating and below HORIZON_STOP_V (and well below our speed), the stop is just
 # past the horizon: extrapolate it with HORIZON_DECEL_FLOOR, which errs short.
+# Coming in fast the plan ends well above walking pace even when it's clearly braking for the light (at 50 mph a plan
+# braking 1.2 m/s2 still ends at ~10 m/s), so the end speed is also judged against ours: below HORIZON_STOP_RATIO of
+# our speed counts too, if the plan is still braking firmly at its end (HORIZON_MIN_END_DECEL). Extrapolating from a
+# higher end speed overshoots the stop (asks for less braking, never more), then converges as we close in.
 HORIZON_STOP_V = 4.5  # m/s (~10 mph)
 HORIZON_STOP_RATIO = 0.4  # ... and below this fraction of our speed
+HORIZON_MIN_END_DECEL = 0.5  # m/s2: a plan ending above HORIZON_STOP_V must still be braking this hard at its end
 HORIZON_DECEL_WINDOW = 2.0  # s at the end of the plan to measure its decel over
 HORIZON_DECEL_FLOOR = 1.0  # m/s2
 ENGAGE_DECEL = -0.6  # m/s2: full-stop trigger only steps in once the required decel is at least this firm
@@ -47,6 +52,7 @@ ENGAGE_DECEL = -0.6  # m/s2: full-stop trigger only steps in once the required d
 WET_ENGAGE_DECEL = -0.4  # m/s2
 WET_LIGHT_COMFORT_DECEL = 1.2  # m/s2
 WET_HORIZON_STOP_V = 6.0  # m/s (~13 mph): recognise a stop past the plan's horizon sooner
+WET_HORIZON_STOP_RATIO = 0.5
 # Lights: the model's stop point often keeps moving ahead as we approach (drive log: still 8 m out at 9 mph, 4 m at
 # 7 mph), so aiming a fixed STOP_MARGIN short of it chased a receding target and braked up to -2.2 m/s2 near the line.
 # The margin is now only pursued up to LIGHT_COMFORT_DECEL; beyond that we only brake as hard as needed to stop
@@ -160,19 +166,23 @@ class StopLineAssist:
     return bool(lead.present and lead.dRel < dist + LEAD_CLEARANCE)
 
   @staticmethod
-  def _horizon_stop_x(v_ego: float, v, x, t, horizon_v: float = HORIZON_STOP_V) -> float | None:
+  def _horizon_stop_x(v_ego: float, v, x, t, horizon_v: float = HORIZON_STOP_V,
+                      ratio: float = HORIZON_STOP_RATIO) -> float | None:
     """Stop point just past the end of the model's plan, if the plan is braking toward a stop it doesn't reach in time."""
     if t is None or t.size != v.size or v.size < 3:
       return None
     if int(np.argmin(v)) < v.size - 2:  # slows then speeds up again: a rolling stop or a slowdown, not a stop
       return None
     v_end = float(v[-1])
-    if not (STOP_V <= v_end < horizon_v and v_end < HORIZON_STOP_RATIO * v_ego):
+    if not (STOP_V <= v_end < ratio * v_ego):
       return None
     k = int(np.searchsorted(t, t[-1] - HORIZON_DECEL_WINDOW))
     if k >= v.size - 1 or v[k] <= v_end:  # not decelerating at the end
       return None
-    decel = max((float(v[k]) - v_end) / float(t[-1] - t[k]), HORIZON_DECEL_FLOOR)
+    end_decel = (float(v[k]) - v_end) / float(t[-1] - t[k])
+    if v_end >= horizon_v and end_decel < HORIZON_MIN_END_DECEL:  # fast end of plan: only if still braking firmly
+      return None
+    decel = max(end_decel, HORIZON_DECEL_FLOOR)
     return float(x[-1]) + v_end * v_end / (2.0 * decel)
 
   def _full_stop_target(self, sm, v_ego: float, v, x, t=None) -> float | None:
@@ -183,7 +193,8 @@ class StopLineAssist:
     if stopped.size:
       stop_x = float(x[stopped[0]])
     else:
-      stop_x = self._horizon_stop_x(v_ego, v, x, t, WET_HORIZON_STOP_V if self.wet else HORIZON_STOP_V)
+      stop_x = (self._horizon_stop_x(v_ego, v, x, t, WET_HORIZON_STOP_V, WET_HORIZON_STOP_RATIO) if self.wet else
+                self._horizon_stop_x(v_ego, v, x, t))
       if stop_x is None:
         return None
     if self._lead_before(sm, stop_x):
