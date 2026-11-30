@@ -2,6 +2,7 @@
 import numpy as np
 
 import openpilot.cereal.messaging as messaging
+from openpilot.cereal import log
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -59,6 +60,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     v_ego = sm['carState'].vEgo
     personality = sm['selfdriveState'].personality
+    if self.stop_line_assist.wet and personality == log.LongitudinalPersonality.aggressive:
+      personality = log.LongitudinalPersonality.standard  # wet roads: a bit more room to the car ahead
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
     if sm['controlsState'].forceDecel:

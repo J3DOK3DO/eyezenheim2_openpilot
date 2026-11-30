@@ -60,3 +60,29 @@ def test_assist_brakes_for_horizon_stop(monkeypatch):
   for _ in range(40):
     out = a.update(sm, 16.0, -0.6)
   assert not a.active and out == -0.6
+
+
+def test_wet_roads_brakes_earlier_and_gentler(monkeypatch):
+  keep = T <= 9.5
+  v = np.where(T < 3.0, 16.0, np.maximum(16.0 - 2.0 * (T - 3.0), 0.0))  # cruise 3 s, then the model brakes late and hard
+  x = np.concatenate([[0.0], np.cumsum(np.diff(T) * (v[1:] + v[:-1]) / 2)])
+  model = SimpleNamespace(velocity=SimpleNamespace(x=list(v[keep]), t=list(T[keep])), position=SimpleNamespace(x=list(x[keep])))
+  sm = {
+    'modelV2': model,
+    'radarState': SimpleNamespace(leadOne=SimpleNamespace(present=False, dRel=0.0)),
+    'selfdriveState': SimpleNamespace(experimentalMode=True, enabled=True),
+    'carState': SimpleNamespace(gasPressed=False),
+  }
+  outs = {}
+  for wet in (False, True):
+    monkeypatch.setattr(sla, "Params", lambda wet=wet: SimpleNamespace(get_bool=lambda k: k == "StopLineAssist" or (wet and k == "WetRoads")))
+    a = sla.StopLineAssist(0.05)
+    for _ in range(60):
+      outs[wet] = a.update(sm, 16.0, -0.3)
+  assert outs[True] >= -sla.WET_LIGHT_COMFORT_DECEL - 1e-6  # capped gentler when wet
+  assert outs[False] < outs[True]
+
+  # a stop past the horizon that's still too far out to count when dry (ends at 5 m/s) counts when wet
+  v5, x5 = braking_plan(16.0, 1.1, 0.0)
+  assert sla.StopLineAssist._horizon_stop_x(16.0, v5, x5, T) is None
+  assert sla.StopLineAssist._horizon_stop_x(16.0, v5, x5, T, sla.WET_HORIZON_STOP_V) is not None
