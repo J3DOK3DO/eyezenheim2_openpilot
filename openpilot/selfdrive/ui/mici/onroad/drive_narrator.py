@@ -58,6 +58,7 @@ TIME_AFTER_LINE_S = 0.4  # s of quiet after the current line before a waiting ti
 TIME_MAX_WAIT_S = 20.0  # s a time chime waits for a free moment before it's dropped
 PLANTED_STEERING_PARAM = "PlantedSteering"
 PARK = car.CarState.GearShifter.park
+UNKNOWN_GEAR = car.CarState.GearShifter.unknown
 
 
 WHITE, BLUE, GREEN, AMBER, ORANGE, RED, TEAL = ((200, 210, 225), (90, 170, 255), (0, 230, 90), (255, 190, 40),
@@ -771,15 +772,19 @@ class DriveNarrator(Widget):
     self._time_caption_until = now + TIME_CAPTION_S
 
   def _update_park(self, now: float) -> None:
-    """Time chime when shifting into Park (end of the drive). Not when openpilot starts up already in Park."""
+    """Time chime when shifting into Park (end of the drive). Not when openpilot starts up already in Park, including
+    the first gear the car reports after going onroad."""
     if not ui_state.started:
       self._last_gear = None
       return
-    gear = ui_state.sm['carState'].gearShifter
-    parked = gear == PARK
-    if parked and self._last_gear is not None and self._last_gear != PARK and self._voice and self._time_on:
-      self._request_time(now)
-    self._last_gear = gear
+    sm = ui_state.sm
+    gear = sm['carState'].gearShifter
+    # carState says "unknown" until the car reports its gear after going onroad: unknown -> Park isn't a shift into Park
+    if sm.recv_frame['carState'] >= ui_state.started_frame and gear != UNKNOWN_GEAR:
+      parked = gear == PARK
+      if parked and self._last_gear is not None and self._last_gear != PARK and self._voice and self._time_on:
+        self._request_time(now)
+      self._last_gear = gear
     self._flush_time(now)
 
   def _render(self, rect: rl.Rectangle) -> None:
