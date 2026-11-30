@@ -15,7 +15,7 @@ from openpilot.system import micd
 from openpilot.common.hardware import HARDWARE
 
 from openpilot.sunnypilot.selfdrive.ui.quiet_mode import QuietMode, ALERTS_ALWAYS_PLAY
-from openpilot.selfdrive.ui.audio_routing import NarrationPlayer, narration_gain, plan_outputs, usb_card_present
+from openpilot.selfdrive.ui.audio_routing import NarrationPlayer, fix_usb_audio_access, narration_gain, plan_outputs, usb_card_present
 
 SAMPLE_RATE = 48000
 SAMPLE_BUFFER = 4096 # (approx 100ms)
@@ -217,6 +217,13 @@ class Soundd(QuietMode):
   @retry(attempts=10, delay=3)
   def get_streams(self, sd, usb_enabled: bool, backup_enabled: bool):
     """Open the output streams: (main, backup or None, main is USB)."""
+    if usb_enabled:
+      # must come before PortAudio lists devices: a card this user can't open isn't listed at all
+      try:
+        if fixed := fix_usb_audio_access():
+          cloudlog.warning(f"soundd: opened USB audio device files to the audio group: {fixed}")
+      except Exception:
+        cloudlog.exception("soundd: could not fix USB audio device permissions")
     # reload sounddevice to reinitialize portaudio (also picks up a newly plugged USB speaker)
     sd._terminate()
     sd._initialize()

@@ -3,8 +3,8 @@ import time
 import numpy as np
 import pytest
 
-from openpilot.selfdrive.ui.audio_routing import (NarrationPlayer, find_usb_output, narration_gain, plan_outputs,
-                                                   usb_card_present)
+from openpilot.selfdrive.ui.audio_routing import (NarrationPlayer, find_usb_output, fix_usb_audio_access, narration_gain, plan_outputs,
+                                                   usb_card_numbers, usb_card_present)
 
 BUILTIN = {"name": "sdm845-tavil-snd-card: - (hw:0,0)", "max_output_channels": 2}
 USB = {"name": "USB2.0 Device: Audio (hw:1,0)", "max_output_channels": 2}
@@ -18,6 +18,41 @@ def test_usb_card_present(tmp_path):
   cards.write_text(cards.read_text() + " 1 [Device         ]: USB-Audio - USB2.0 Device\n")
   assert usb_card_present(cards)
   assert not usb_card_present(tmp_path / "missing")
+
+
+AGNOS_20_6_CARDS = """ 0 [sdm845tavilsndc]: sdm845-tavil-sn - sdm845-tavil-snd-card
+                      sdm845-tavil-snd-card
+ 1 [Device         ]: USB-Audio - USB Composite Device
+                      I want it. USB Composite Device at usb-xhci-hcd.1.auto-1.4.2, full speed
+"""
+
+
+def test_usb_card_numbers(tmp_path):
+  cards = tmp_path / "cards"
+  cards.write_text(AGNOS_20_6_CARDS)
+  assert usb_card_numbers(cards) == [1]  # the built-in card's description line doesn't count
+  assert usb_card_numbers(tmp_path / "missing") == []
+
+
+def test_fix_usb_audio_access(tmp_path, monkeypatch):
+  cards = tmp_path / "cards"
+  cards.write_text(AGNOS_20_6_CARDS)
+  snd = tmp_path / "snd"
+  snd.mkdir()
+  for name in ("controlC0", "pcmC0D0p", "controlC1", "pcmC1D0p", "pcmC1D0c"):
+    (snd / name).touch()
+  locked = {str(snd / "controlC1"), str(snd / "pcmC1D0p")}
+  monkeypatch.setattr("os.access", lambda f, mode: str(f) not in locked)
+  calls = []
+  fixed = fix_usb_audio_access(cards, snd, run=lambda cmd, **kw: calls.append(cmd))
+  # only the USB card's control and playback files, never the built-in card or the capture side
+  assert fixed == sorted(locked)
+  assert calls == [["sudo", "-n", "chgrp", "audio", *fixed], ["sudo", "-n", "chmod", "g+rw", *fixed]]
+
+  locked.clear()  # already open: nothing to run
+  calls.clear()
+  assert fix_usb_audio_access(cards, snd, run=lambda cmd, **kw: calls.append(cmd)) == []
+  assert calls == []
 
 
 def test_plan_outputs():

@@ -9,6 +9,8 @@
 Kept free of sounddevice and messaging so it can be tested without audio hardware.
 """
 import os
+import re
+import subprocess
 import wave
 from pathlib import Path
 
@@ -18,6 +20,7 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.selfdrive.ui.narration_text import CHIME, CHIME_FILE, clip_name, pause_after
 
 ASOUND_CARDS = Path("/proc/asound/cards")
+DEV_SND = Path("/dev/snd")
 NARRATION_DIR = Path(BASEDIR) / "openpilot" / "selfdrive" / "assets" / "sounds" / "narration"
 USB_HINT = "usb"
 # voice clips get gentle compression on load: quiet syllables come up, peaks stay put, so speech sounds louder
@@ -35,6 +38,30 @@ def usb_card_present(cards_path: Path = ASOUND_CARDS) -> bool:
     return USB_HINT in cards_path.read_text().lower()
   except OSError:
     return False
+
+
+def usb_card_numbers(cards_path: Path = ASOUND_CARDS) -> list[int]:
+  """ALSA card numbers of the USB audio cards, from /proc/asound/cards (' 1 [Device ]: USB-Audio - ...')."""
+  try:
+    text = cards_path.read_text()
+  except OSError:
+    return []
+  return [int(m.group(1)) for m in re.finditer(r"^\s*(\d+)\s+\[[^\]]*\]:\s*(.*)$", text, re.M) if USB_HINT in m.group(2).lower()]
+
+
+def fix_usb_audio_access(cards_path: Path = ASOUND_CARDS, dev_snd: Path = DEV_SND, run=subprocess.run) -> list[str]:
+  """Give the audio group read/write on the USB cards' device files when this user can't open them.
+  On AGNOS 20.6 a USB speaker's /dev/snd files aren't open to the audio group, so ALSA (aplay -l, PortAudio)
+  doesn't list the card for soundd and everything plays on the built-in speaker. Returns the files it changed."""
+  stuck = []
+  for card in usb_card_numbers(cards_path):
+    for f in sorted(dev_snd.glob(f"controlC{card}")) + sorted(dev_snd.glob(f"pcmC{card}D*p")):
+      if not os.access(f, os.R_OK | os.W_OK):
+        stuck.append(str(f))
+  if stuck:
+    run(["sudo", "-n", "chgrp", "audio", *stuck], check=False, timeout=5)
+    run(["sudo", "-n", "chmod", "g+rw", *stuck], check=False, timeout=5)
+  return stuck
 
 
 def find_usb_output(devices) -> int | None:
