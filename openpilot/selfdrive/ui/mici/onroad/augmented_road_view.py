@@ -441,8 +441,6 @@ class AugmentedRoadView(CameraView):
     self._hud_renderer.render(self._content_rect)
     # blind-spot camera test: blinking camera icon beside the speaker while it records, a warning if the video stops
     self._blindspot_indicator.render(self._hud_renderer.icon_slot, self._content_rect)
-    view = self._blindspot_indicator.view_mode(ui_state.params)
-    self._blindspot_indicator.render_view(self._content_rect, view == 2 or (view == 1 and ui_state.sm['carState'].leftBlinker))
     # lead car and following distance bars in the right column, under the clock
     self._long_indicator.set_should_draw(not self._hud_renderer.drawing_top_icons())
     self._long_indicator.set_has_lead(self._model_renderer.has_lead)
@@ -453,6 +451,9 @@ class AugmentedRoadView(CameraView):
     self._draw_fuel_gauge()
     self._draw_brake_pressure_percent()
     self._draw_gear_change_popup()
+    # blind-spot camera side view: over the clock it covers, under the narrator captions and openpilot's alerts
+    view = self._blindspot_indicator.view_mode(ui_state.params)
+    self._blindspot_indicator.render_view(self._content_rect, view == 2 or (view == 1 and ui_state.sm['carState'].leftBlinker))
     self._drive_narrator.render(self._content_rect)
     # Keep alert popups above the HUD text and background.
     self._alert_renderer.render(self._content_rect)
