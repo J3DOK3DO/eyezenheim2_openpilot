@@ -31,6 +31,15 @@ STOP_MARGIN = 4.5  # ... minus this many metres: converges ~5 m short of the mod
                    # line) showed the model's stop point 3-5 m too far: the car stopped on the crosswalk.
 MIN_TARGET_DIST = 0.3  # m
 MIN_SPEED = 1.0  # m/s: below this the normal stopping logic finishes a full-stop plan
+# Lights seen from far out: the model's 10 s plan ends before the stop (drive log 00000006--1d1e672ad5/5: approaching a
+# red at 39 mph the plan ended at 2-4 mph, 80-100 m out, so it never reached STOP_V and the assist never stepped in;
+# the model braked late and progressively harder, -0.6 -> -1.2 m/s2, and the driver took over). When the slowest point
+# of the plan is its last one, still decelerating and below HORIZON_STOP_V (and well below our speed), the stop is just
+# past the horizon: extrapolate it with HORIZON_DECEL_FLOOR, which errs short.
+HORIZON_STOP_V = 4.5  # m/s (~10 mph)
+HORIZON_STOP_RATIO = 0.4  # ... and below this fraction of our speed
+HORIZON_DECEL_WINDOW = 2.0  # s at the end of the plan to measure its decel over
+HORIZON_DECEL_FLOOR = 1.0  # m/s2
 ENGAGE_DECEL = -0.6  # m/s2: full-stop trigger only steps in once the required decel is at least this firm
 # Lights: the model's stop point often keeps moving ahead as we approach (drive log: still 8 m out at 9 mph, 4 m at
 # 7 mph), so aiming a fixed STOP_MARGIN short of it chased a receding target and braked up to -2.2 m/s2 near the line.
@@ -134,22 +143,42 @@ class StopLineAssist:
     v = np.asarray(model.velocity.x, dtype=np.float64)
     x = np.asarray(model.position.x, dtype=np.float64)
     if v.size == 0 or x.size != v.size:
-      return None, None
-    return v, x
+      return None, None, None
+    t = np.asarray(model.velocity.t, dtype=np.float64)
+    return v, x, (t if t.size == v.size else None)
 
   @staticmethod
   def _lead_before(sm, dist: float) -> bool:
     lead = sm['radarState'].leadOne
     return bool(lead.present and lead.dRel < dist + LEAD_CLEARANCE)
 
-  def _full_stop_target(self, sm, v_ego: float, v, x) -> float | None:
+  @staticmethod
+  def _horizon_stop_x(v_ego: float, v, x, t) -> float | None:
+    """Stop point just past the end of the model's plan, if the plan is braking toward a stop it doesn't reach in time."""
+    if t is None or t.size != v.size or v.size < 3:
+      return None
+    if int(np.argmin(v)) < v.size - 2:  # slows then speeds up again: a rolling stop or a slowdown, not a stop
+      return None
+    v_end = float(v[-1])
+    if not (STOP_V <= v_end < HORIZON_STOP_V and v_end < HORIZON_STOP_RATIO * v_ego):
+      return None
+    k = int(np.searchsorted(t, t[-1] - HORIZON_DECEL_WINDOW))
+    if k >= v.size - 1 or v[k] <= v_end:  # not decelerating at the end
+      return None
+    decel = max((float(v[k]) - v_end) / float(t[-1] - t[k]), HORIZON_DECEL_FLOOR)
+    return float(x[-1]) + v_end * v_end / (2.0 * decel)
+
+  def _full_stop_target(self, sm, v_ego: float, v, x, t=None) -> float | None:
     """Decel to stop before a light/line the model already plans to stop at."""
     if v_ego < MIN_SPEED:
       return None
     stopped = np.nonzero(v < STOP_V)[0]
-    if stopped.size == 0:
-      return None
-    stop_x = float(x[stopped[0]])
+    if stopped.size:
+      stop_x = float(x[stopped[0]])
+    else:
+      stop_x = self._horizon_stop_x(v_ego, v, x, t)
+      if stop_x is None:
+        return None
     if self._lead_before(sm, stop_x):
       return None
     target = max(MIN_TARGET_DIST, STOP_FRACTION * stop_x - STOP_MARGIN)
@@ -200,7 +229,7 @@ class StopLineAssist:
     if not ss.experimentalMode or not ss.enabled or sm['carState'].gasPressed:
       self.sign_stop_at = None
       return None
-    v, x = self._plan(sm)
+    v, x, t = self._plan(sm)
     if v is None:
       return None
 
@@ -223,7 +252,7 @@ class StopLineAssist:
       self.hold_t = 0.0
       return _sign_decel(v_ego, remaining)
 
-    full = self._full_stop_target(sm, v_ego, v, x)
+    full = self._full_stop_target(sm, v_ego, v, x, t)
     if full is not None:
       return full
 
