@@ -61,6 +61,7 @@ RADAR_RESIDUAL_DECAY_T = 2.0
 RADAR_RESIDUAL_W = np.exp(-T_IDXS / RADAR_RESIDUAL_DECAY_T)
 CLIP_MODEL_LEAD_ACCEL = 2.0
 LEAD_FALLBACK_RANGE = [2.5, 3.5]
+LEAD_BRAKING_ACCEL = -0.5  # m/s^2: below this the lead is braking, and the model's guess that it speeds back up isn't used
 
 def get_jerk_factor(personality=log.LongitudinalPersonality.standard):
   if personality==log.LongitudinalPersonality.relaxed:
@@ -314,6 +315,9 @@ class LongitudinalMpc:
 
     if model_lead is not None and model_prob > 0.5:
       a_model = np.interp(T_IDXS, ModelConstants.LEAD_T_IDXS, np.clip(model_lead.a, -10., CLIP_MODEL_LEAD_ACCEL))
+      if a_lead < LEAD_BRAKING_ACCEL:
+        # a braking lead: the model kept predicting it would speed back up (+0.1..0.2 m/s^2) while it slowed hard
+        a_model = np.minimum(a_model, 0.0)
       a_lead_traj = np.clip(a_model + (a_lead - a_model[0]) * RADAR_RESIDUAL_W, -10., np.maximum(a_radar, CLIP_MODEL_LEAD_ACCEL))
       lead_xv = self.integrate_lead(x_lead, v_lead, a_lead_traj)
 
