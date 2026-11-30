@@ -348,6 +348,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BlindspotCam", {PERSISTENT | BACKUP, BOOL, "0"}},  // USB blind-spot camera test: run blindspotd while onroad
     {"BlindspotCamRecord", {PERSISTENT | BACKUP, BOOL, "1"}},  // save 2 frames/s to /data/media/0/blindspot while onroad
     {"BlindspotCamView", {PERSISTENT | BACKUP, INT, "1"}},  // 0 off, 1 while the left blinker is on, 2 always
+    {"TailgateGap", {PERSISTENT | BACKUP, BOOL, "1"}},  // more room to the lead while the rear camera sees a tailgater
     {"LaneCenteringE2EAuthority", {PERSISTENT | BACKUP, FLOAT, "1.0"}},
     {"LaneCenteringPauseOnSignal", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"LaneCenterOffset", {PERSISTENT | BACKUP, FLOAT, "0.0"}},

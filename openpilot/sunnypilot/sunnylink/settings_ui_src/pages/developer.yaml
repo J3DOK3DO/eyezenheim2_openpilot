@@ -165,7 +165,8 @@ sections:
       the rain stops. The firmest braking available is unchanged.
 - id: blindspot_camera
   title: Blind-Spot Camera (test)
-  description: A USB webcam on the hub looking back along the left side. Test only; never affects driving.
+  description: USB webcams on the hub looking back along the sides and out the rear window. They can only add caution;
+    they never start a lane change and never limit braking.
   items:
   - key: BlindspotCam
     widget: toggle
@@ -175,8 +176,9 @@ sections:
   - key: BlindspotCamRecord
     widget: toggle
     title: Record Frames
-    description: Save 2 frames a second to /data/media/0/blindspot while driving, for testing a car detector. The oldest
-      recordings are deleted past about 2 GB.
+    description: Save 2 frames a second while driving, for testing a car detector. Goes to a USB card or flash drive
+      on the hub if one is plugged in (FAT32 or ext4, kept until 90% full), else to the comma (oldest deleted past
+      about 2 GB).
     enablement:
     - type: param
       key: BlindspotCam
@@ -192,6 +194,17 @@ sections:
       label: Left Blinker
     - value: 2
       label: Always
+    enablement:
+    - type: param
+      key: BlindspotCam
+      equals: true
+  - key: TailgateGap
+    widget: toggle
+    title: More Room When Tailgated
+    description: When the rear camera sees a car close behind, slowly open up the gap to the car ahead (up to 0.5 s
+      more, about 48 ft at 65 mph) by easing off, never by braking. If the car ahead slows suddenly, you can slow
+      gently instead of braking hard in front of the tailgater. Your set speed is unchanged. Needs the rear camera's
+      car detector (not built yet); until then this does nothing.
     enablement:
     - type: param
       key: BlindspotCam
