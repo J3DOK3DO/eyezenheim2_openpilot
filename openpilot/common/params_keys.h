@@ -346,7 +346,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"WetRoads", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"WetRoadsAuto", {PERSISTENT | BACKUP, BOOL, "1"}},  // the wipers turn on WetRoads
     {"BlindspotCam", {PERSISTENT | BACKUP, BOOL, "0"}},  // USB blind-spot camera test: run blindspotd while onroad
-    {"BlindspotCamRecord", {PERSISTENT | BACKUP, BOOL, "1"}},  // save 2 frames/s to /data/media/0/blindspot while onroad
+    {"BlindspotCamRecord", {PERSISTENT | BACKUP, BOOL, "1"}},  // record while onroad (USB card if plugged in, else /data/media/0/blindspot)
+    {"BlindspotCamFormat", {PERSISTENT | BACKUP, INT, "0"}},  // 0 video (.avi, 10 fps), 1 JPEG frames at 2/s for detector tests
     {"BlindspotCamView", {PERSISTENT | BACKUP, INT, "1"}},  // 0 off, 1 while the left blinker is on, 2 always
     {"TailgateGap", {PERSISTENT | BACKUP, BOOL, "1"}},  // more room to the lead while the rear camera sees a tailgater
     {"LaneCenteringE2EAuthority", {PERSISTENT | BACKUP, FLOAT, "1.0"}},

@@ -175,13 +175,26 @@ sections:
       video comes in, and a "no video" warning shows if it stops.
   - key: BlindspotCamRecord
     widget: toggle
-    title: Record Frames
-    description: Save 2 frames a second while driving, for testing a car detector. Goes to a USB card or flash drive
-      on the hub if one is plugged in (FAT32 or ext4, kept until 90% full), else to the comma (oldest deleted past
-      about 2 GB).
+    title: Record
+    description: Record while driving. Goes to a USB card or flash drive on the hub if one is plugged in (FAT32 or
+      ext4, kept until 90% full), else to the comma (oldest deleted past about 2 GB).
     enablement:
     - type: param
       key: BlindspotCam
+      equals: true
+  - key: BlindspotCamFormat
+    widget: multiple_button
+    title: Recording Format
+    description: 'Video: 1-minute .avi files at 10 frames a second (about 450 MB an hour), play in VLC. Frames: 2
+      pictures a second (about 200 MB an hour), for testing a car detector.'
+    options:
+    - value: 0
+      label: Video
+    - value: 1
+      label: Frames
+    enablement:
+    - type: param
+      key: BlindspotCamRecord
       equals: true
   - key: BlindspotCamView
     widget: multiple_button

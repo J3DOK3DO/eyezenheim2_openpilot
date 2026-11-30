@@ -46,7 +46,12 @@ def classify(status: dict | None, now: float) -> tuple[str, str]:
   state = status.get('state')
   if state == 'done':
     where = " to card" if status.get('storage') == 'card' else ""
-    return (DONE, f"Blind-spot cam saved {status.get('frames', 0)} frames{where}") if age < DONE_SHOW_S else (OFF, "")
+    if status.get('video_s') is not None:
+      mins = float(status['video_s']) / 60
+      what = f"{mins:.0f} min of video" if mins >= 1 else f"{float(status['video_s']):.0f} s of video"
+    else:
+      what = f"{status.get('frames', 0)} frames"
+    return (DONE, f"Blind-spot cam saved {what}{where}") if age < DONE_SHOW_S else (OFF, "")
   if state == 'failed':
     return (NO_VIDEO, "Blind-spot cam: recording stopped") if age < 600 else (OFF, "")
   if age > STALE_S:

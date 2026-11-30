@@ -24,3 +24,8 @@ def test_dead_recorder_and_endings():
 def test_done_message_names_the_card():
   st = {'state': 'done', 'time': 100.0, 'frames': 42, 'storage': 'card'}
   assert classify(st, 101.0) == (DONE, "Blind-spot cam saved 42 frames to card")
+
+
+def test_done_message_video():
+  st = {'state': 'done', 'time': 100.0, 'frames': 0, 'storage': 'internal', 'video_s': 330.0}
+  assert classify(st, 101.0) == (DONE, "Blind-spot cam saved 6 min of video")
