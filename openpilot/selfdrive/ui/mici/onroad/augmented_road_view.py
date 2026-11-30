@@ -228,6 +228,11 @@ class AugmentedRoadView(CameraView):
 
     self._fade_texture = gui_app.texture("icons_mici/onroad/onroad_fade.png")
 
+  def update_hidden(self) -> None:
+    """Called every frame while this view is hidden behind the stock sunnypilot view (onroad view: normal),
+    so the drive narrator keeps talking."""
+    self._drive_narrator.update_voice_only()
+
   def is_swiping_left(self) -> bool:
     """Check if currently swiping left (for scroller to disable)."""
     return self._bookmark_icon.is_swiping_left()

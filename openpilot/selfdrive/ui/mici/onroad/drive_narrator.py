@@ -463,6 +463,16 @@ class DriveNarrator(Widget):
     self._live_on = True
     self._live_token = ""
     self._live_running = False
+    self._captions = True  # False while the stock sunnypilot onroad view is showing (voice only)
+
+  def update_voice_only(self) -> None:
+    """Run the narrator without drawing captions: the onroad view is hidden (stock sunnypilot view showing),
+    but spoken lines, time chimes and chestnut lines keep going."""
+    self._captions = False
+    try:
+      self._render(self._rect)
+    finally:
+      self._captions = True
 
   def mute_voice(self) -> None:
     """Screen tap: no spoken lines for VOICE_MUTE_S (restarts on every tap). Captions keep showing; lines that come
@@ -824,7 +834,7 @@ class DriveNarrator(Widget):
       self._shown = (*fill_text(msg, self._logic.value), ACCENT[msg])
     target = 1.0 if visible else 0.0
     self._alpha += (target - self._alpha) * (0.35 if target else 0.15)
-    if self._alpha < 0.02 or self._shown is None:
+    if self._alpha < 0.02 or self._shown is None or not self._captions:
       return
     self._draw(rect, *self._shown, self._alpha)
 

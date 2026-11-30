@@ -5,6 +5,7 @@ from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
 from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsLayout
 from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import MiciOffroadAlerts
 from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
+from openpilot.selfdrive.ui.mici.onroad.stock.augmented_road_view import AugmentedRoadView as StockAugmentedRoadView
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.mici.layouts.onboarding import OnboardingWindow
 from openpilot.selfdrive.ui.body.layouts.onroad import BodyLayout
@@ -37,23 +38,27 @@ class MiciMainLayout(Scroller):
     self._alerts_layout = MiciOffroadAlerts()
     self._settings_layout = SettingsLayout()
     self._car_onroad_layout = AugmentedRoadView(bookmark_callback=self._on_bookmark_clicked)
+    # onroad view "normal": sunnypilot's own onroad screen, untouched (gta and top view use ours)
+    self._stock_onroad_layout = StockAugmentedRoadView(bookmark_callback=self._on_bookmark_clicked)
     self._body_onroad_layout = BodyLayout()
 
     # Initialize widget rects
     for widget in (self._home_layout, self._alerts_layout, self._settings_layout,
-                   self._car_onroad_layout, self._body_onroad_layout):
+                   self._car_onroad_layout, self._stock_onroad_layout, self._body_onroad_layout):
       # TODO: set parent rect and use it if never passed rect from render (like in Scroller)
       widget.set_rect(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
 
     self._scroller.add_widgets([
       self._home_layout,
       self._car_onroad_layout,
+      self._stock_onroad_layout,
       self._body_onroad_layout,
     ])
     self._scroller.set_reset_scroll_at_show(False)
 
     # Disable scrolling when onroad is interacting with bookmark
-    self._scroller.set_scrolling_enabled(lambda: not self._car_onroad_layout.is_swiping_left())
+    self._scroller.set_scrolling_enabled(lambda: not (self._car_onroad_layout.is_swiping_left() or
+                                                      self._stock_onroad_layout.is_swiping_left()))
 
     # Set callbacks
     self._setup_callbacks()
@@ -72,7 +77,13 @@ class MiciMainLayout(Scroller):
   @property
   def _onroad_layout(self) -> Widget:
     # For scroll_to
-    return self._body_onroad_layout if ui_state.is_body else self._car_onroad_layout
+    if ui_state.is_body:
+      return self._body_onroad_layout
+    return self._stock_onroad_layout if self._stock_view() else self._car_onroad_layout
+
+  @staticmethod
+  def _stock_view() -> bool:
+    return ui_state.onroad_style == 0
 
   def _setup_callbacks(self):
     self._alerts_layout.set_pairing_callback(self._settings_layout.show_pairing)
@@ -82,7 +93,7 @@ class MiciMainLayout(Scroller):
       alert_count_callback=self._alerts_layout.active_alerts,
       alert_icon_callback=self._alerts_layout.highest_severity_icon,
     )
-    for layout in (self._car_onroad_layout, self._body_onroad_layout):
+    for layout in (self._car_onroad_layout, self._stock_onroad_layout, self._body_onroad_layout):
       layout.set_click_callback(lambda: self._scroll_to(self._home_layout))
 
     device.add_interactive_timeout_callback(self._on_interactive_timeout)
@@ -93,6 +104,10 @@ class MiciMainLayout(Scroller):
     self._scroller.scroll_to(layout_x, smooth=True)
 
   def _handle_transitions(self):
+    # the stock view has no narrator: keep ours talking (no captions) while it's hidden
+    if ui_state.started and not ui_state.is_body and self._stock_view():
+      self._car_onroad_layout.update_hidden()
+
     # greet when getting in the car after it's been off for a while
     if ui_state.ignition != self._prev_ignition:
       self._prev_ignition = ui_state.ignition
@@ -146,5 +161,6 @@ class MiciMainLayout(Scroller):
       self._pm.send(service, msg)
 
   def _on_body_changed(self):
-    self._car_onroad_layout.set_visible(not ui_state.is_body)
+    self._car_onroad_layout.set_visible(lambda: not ui_state.is_body and not self._stock_view())
+    self._stock_onroad_layout.set_visible(lambda: not ui_state.is_body and self._stock_view())
     self._body_onroad_layout.set_visible(bool(ui_state.is_body))

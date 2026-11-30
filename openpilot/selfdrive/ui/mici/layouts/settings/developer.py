@@ -141,7 +141,7 @@ class DeveloperLayoutMici(NavScroller):
                                              description="Play all sounds through a USB speaker when one is plugged in. " +
                                                          "Urgent alarms also stay on the built-in speaker (sunnylink setting).")
     self._onroad_style_toggle = BigMultiParamToggle("onroad view", "OnroadStyle", list(ONROAD_STYLE_LABELS),
-                                                    description="normal: camera with lane lines and path.\n" +
+                                                    description="normal: stock sunnypilot onroad screen, none of our changes (narrator voice still on).\n" +
                                                                 "gta: GTA VI-style color grade with your car, the lead and a blue path.\n" +
                                                                 "top view: bird's-eye 3D scene built from what the camera sees.")
     self._stop_line_assist_toggle = BigParamControl("stop-line assist", "StopLineAssist",
