@@ -212,6 +212,11 @@ CHESTNUT_CONNECTED = "Chestnut connected."
 CHESTNUT_DISCONNECTED = "Chestnut disconnected."
 SWITCHING_TO = "Switching to"
 PLEASE_REENGAGE = "Please re-engage."  # openpilot disengaged when the big model failed
+# blinker on and openpilot is waiting for a nudge on the wheel (sunnypilot's lane change set to "Nudge").
+# Two clips so there's a natural pause. No blind-spot line: the Accord's blind spot sensors aren't visible to openpilot
+LANE_READY = "Ready when you are."
+LANE_NUDGE = "Nudge the wheel when it's safe."
+LANE_CAPTION = ("Lane change", "Nudge when safe")
 SMALL_MODEL_NAMES = {  # small model name (before the first parenthesis) -> clip; add one per model you run
   "Crumbly Cheddar": "Crumbly Cheddar.",
   "Smoked Cheddar": "Smoked Cheddar.",
@@ -365,9 +370,39 @@ def all_clip_texts() -> list[str]:
   phrases |= {spoken for _, spoken in NAMES}
   phrases |= {c for _, conds in WEATHER_CONDITIONS for c in conds}
   phrases |= live_clip_texts()
+  phrases |= {LANE_READY, LANE_NUDGE}
   phrases |= {CHESTNUT_CONNECTING, CHESTNUT_CONNECTED, CHESTNUT_DISCONNECTED, SWITCHING_TO, PLEASE_REENGAGE, SMALL_MODEL_GENERIC, ZERO}
   phrases |= set(SMALL_MODEL_NAMES.values()) | set(LETTERS.values())
   return sorted(phrases) + [str(n) for n in NUMBERS]
+
+
+class LaneNudgePrompt:
+  """Says the lane change nudge line once per blinker: when openpilot starts waiting for the nudge (preLaneChange).
+  It waits for a line that's still playing to finish, but only briefly, since the driver is about to act.
+  A lane change that ends with the blinker still on (going over two lanes) doesn't say it again; the blinker
+  has to go off first (lane change state back to off)."""
+  OFF, PRE = 0, 1  # log.LaneChangeState raw values
+  MAX_WAIT = 3.0  # s the line may wait for a quiet moment before it's dropped
+
+  def __init__(self):
+    self.armed = True
+    self.since: float | None = None
+
+  def update(self, state: int, now: float, busy: bool) -> bool:
+    """True when the line should be said now. busy: another line is still playing."""
+    if state == self.OFF:
+      self.armed, self.since = True, None
+      return False
+    if state != self.PRE or not self.armed:
+      return False
+    if self.since is None:
+      self.since = now
+    if busy:
+      if now - self.since > self.MAX_WAIT:
+        self.armed = False
+      return False
+    self.armed = False
+    return True
 
 
 class SpeechTrigger:

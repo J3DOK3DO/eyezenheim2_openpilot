@@ -8,8 +8,9 @@
 The decision part (NarratorLogic) only sees plain numbers (NarratorInputs) so it can be tested and
 replayed off-device; DriveNarrator pulls those numbers out of the UI's SubMaster and draws the caption.
 
-Openpilot's own alerts always win: captions hide under them. That's also why lane changes, blind-spot
-warnings and the lane-change nudge prompt aren't narrated here; openpilot already shows alerts for them.
+Openpilot's own alerts always win: captions hide under them. Lane changes and blind-spot warnings aren't narrated;
+openpilot already shows alerts for them. The one exception is the lane-change nudge prompt, which is also spoken
+("Ready when you are. Nudge the wheel when it's safe.") since its alert is silent.
 """
 import math
 import random
@@ -30,7 +31,8 @@ from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, PLEASE_REENGAGE, SWITCHING_TO,
-                                                               Msg, TEXT, VOICES, SpeechTrigger,
+                                                               Msg, TEXT, VOICES, SpeechTrigger, LaneNudgePrompt,
+                                                               LANE_CAPTION, LANE_NUDGE, LANE_READY,
                                                                greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
@@ -52,6 +54,7 @@ TIME_CAPTION_S = 3.0  # s the "It's · 3:15" caption stays up (a driving caption
 VOICE_MUTE_S = 300.0  # s a screen tap mutes the voice for
 MUTE_CAPTION_S = 2.0  # s the "Voice muted · 5 min" caption stays up
 CHESTNUT_CAPTION_S = 3.0  # s the "Chestnut · Connected" caption stays up
+LANE_CAPTION_S = 4.0  # s the "Lane change · Nudge when safe" caption stays up
 LIVE_CAPTION_S = 5.0  # s a live road info caption ("Crash reported ahead · I-80 · 2 mi") stays up
 LIVE_QUIET_S = 3.0  # s since the last line before a live announcement may be said
 TIME_AFTER_LINE_S = 0.4  # s of quiet after the current line before a waiting time chime plays
@@ -459,6 +462,8 @@ class DriveNarrator(Widget):
     self._time_said: tuple[int, int, int] | None = None  # (day, hour, minute) last spoken, greeting included
     self._chestnut_said: set[str] = set()  # chestnut lines already said this onroad session
     self._chestnut_ran = False  # the chestnut was loading or driving this onroad session
+    self._lane_nudge = LaneNudgePrompt()
+    self._lane_nudge_mode = False  # sunnypilot lane change set to Nudge (AutoLaneChangeTimer 0)
     self._small_model = (DEFAULT_MODEL, "")  # (display name, short name) of the small model modeld falls back to
     self._live = LiveFeeds()
     self._live_on = True
@@ -497,6 +502,7 @@ class DriveNarrator(Widget):
     self._time_pending_since = None
     self._chestnut_said = set()
     self._chestnut_ran = False
+    self._lane_nudge = LaneNudgePrompt()
     threading.Thread(target=self._find_small_model, daemon=True).start()  # may hash the bundled model: off the UI thread
     self._logic.reset()
     self._speech = SpeechTrigger()
@@ -665,6 +671,16 @@ class DriveNarrator(Widget):
       return
     self._request_time(now)
 
+  def _update_lane_nudge(self, now: float) -> None:
+    """Blinker on and openpilot waiting for a nudge: "Ready when you are. Nudge the wheel when it's safe." once per blinker.
+    Only with sunnypilot's lane change on Nudge (nudgeless changes lanes by itself). The caption shows under the same
+    rules as the time caption, so it hides under openpilot's own "Steer Left to Start Lane Change" alert."""
+    state = int(ui_state.sm['modelV2'].meta.laneChangeState.raw)
+    busy = now < self._speaking_until + TIME_AFTER_LINE_S
+    if self._lane_nudge.update(state, now, busy) and self._voice and self._lane_nudge_mode:
+      self._say([LANE_READY, LANE_NUDGE])
+      self._time_caption, self._time_caption_until = LANE_CAPTION, now + LANE_CAPTION_S
+
   def _update_chestnut(self, now: float) -> None:
     """After the greeting: "Chestnut connecting." while the big model loads on the chestnut, then "Chestnut connected."
     once it's driving. Each once per onroad session, each waiting for the line before it to finish, so nothing overlaps.
@@ -800,6 +816,7 @@ class DriveNarrator(Widget):
       self._weather_on = params.get_bool("DriveNarrationWeather")
       self._live_on = params.get_bool("DriveNarrationLive")
       self._live_token = params.get(TOKEN_PARAM) or ""
+      self._lane_nudge_mode = int(params.get("AutoLaneChangeTimer", return_default=True) or 0) == 0
       self._volume = int(params.get("DriveNarrationVolume", return_default=True) or 0)
       voice_id = int(params.get("DriveNarrationVoiceId", return_default=True) or 0)
       self._voice_dir = VOICES[voice_id][0] if 0 <= voice_id < len(VOICES) else VOICES[1][0]
@@ -822,6 +839,7 @@ class DriveNarrator(Widget):
     msg = self._logic.update(inputs, now)
     in_traffic = self._traffic.update(inputs.v_ego, now)
     self._update_time(now)
+    self._update_lane_nudge(now)
     # stay out from under openpilot's own alerts
     if sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none:
       msg = Msg.NONE

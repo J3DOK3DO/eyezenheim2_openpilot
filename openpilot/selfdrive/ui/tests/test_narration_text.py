@@ -1,4 +1,5 @@
 from pathlib import Path
+import openpilot.selfdrive.ui.narration_text as nt
 
 from openpilot.selfdrive.ui.narration_text import (CHIME, CHIME_FILE, GREETINGS, Msg, NOT_SPOKEN, NUMBERS, SPOKEN, TEXT, VOICES, SpeechTrigger,
                                                                all_clip_texts, clip_name, greeting_band, greeting_choices, spoken_parts,
@@ -178,3 +179,31 @@ def test_names():
   assert greeting_caption("Good morning. Ready when you are.", "Eyezenheim") == ("Good morning", "Eyezenheim")
   assert greeting_caption("Still up? Systems are ready.", "Sam") == ("Still up?", "Sam")
   assert greeting_caption("Working late, I see. All systems are online.", "Sam")[0] == "Working late, I see"
+
+
+# ---- lane change nudge prompt ----
+
+def test_lane_nudge_once_per_blinker():
+  p = nt.LaneNudgePrompt()
+  assert not p.update(0, 0.0, False)
+  assert p.update(1, 1.0, False)  # openpilot starts waiting for the nudge
+  assert not p.update(1, 1.1, False)  # said once
+  assert not p.update(2, 2.0, False)  # lane change starting
+  assert not p.update(3, 4.0, False)  # finishing
+  assert not p.update(1, 5.0, False)  # blinker still on for a second lane: not again
+  assert not p.update(0, 6.0, False)  # blinker off re-arms it
+  assert p.update(1, 7.0, False)
+
+
+def test_lane_nudge_waits_for_a_line_then_drops():
+  p = nt.LaneNudgePrompt()
+  assert not p.update(1, 0.0, True)
+  assert p.update(1, 2.0, False)  # the line finished within MAX_WAIT
+  p = nt.LaneNudgePrompt()
+  assert not p.update(1, 0.0, True)
+  assert not p.update(1, 3.5, True)  # waited too long: dropped
+  assert not p.update(1, 3.6, False)
+
+
+def test_lane_nudge_clips_exist():
+  assert {nt.LANE_READY, nt.LANE_NUDGE} <= set(nt.all_clip_texts())
