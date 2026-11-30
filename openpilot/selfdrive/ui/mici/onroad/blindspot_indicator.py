@@ -45,7 +45,8 @@ def classify(status: dict | None, now: float) -> tuple[str, str]:
   age = now - float(status.get('time', 0))
   state = status.get('state')
   if state == 'done':
-    return (DONE, f"Blind-spot cam saved {status.get('frames', 0)} frames") if age < DONE_SHOW_S else (OFF, "")
+    where = " to card" if status.get('storage') == 'card' else ""
+    return (DONE, f"Blind-spot cam saved {status.get('frames', 0)} frames{where}") if age < DONE_SHOW_S else (OFF, "")
   if state == 'failed':
     return (NO_VIDEO, "Blind-spot cam: recording stopped") if age < 600 else (OFF, "")
   if age > STALE_S:
@@ -153,6 +154,12 @@ class BlindspotIndicator:
       draw_polygon(screen, poly, color=rl.Color(0, 0, 0, 150))
     for poly in camera_polygons(x, y, ICON_H):
       draw_polygon(screen, poly, color=color)
+    if state != DONE and self._status and self._status.get('storage') == 'card':
+      # "SD" beside the icon: recordings are going to the USB card, not the comma's own storage
+      tag_font = gui_app.font(FontWeight.BOLD)
+      tx = x + ICON_H * 1.6
+      rl.draw_text_ex(tag_font, "SD", rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
+      rl.draw_text_ex(tag_font, "SD", rl.Vector2(tx, y), 18, 0, rl.WHITE)
 
     if message:
       font = gui_app.font(FontWeight.SEMI_BOLD)

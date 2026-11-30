@@ -19,3 +19,8 @@ def test_dead_recorder_and_endings():
   assert classify(st('done', frames=1200), 1000.0) == (DONE, "Blind-spot cam saved 1200 frames")
   assert classify(st('done', age=30.0), 1000.0)[0] == OFF
   assert classify(st('recording', age=3600.0), 1000.0)[0] == OFF  # an old leftover file doesn't nag forever
+
+
+def test_done_message_names_the_card():
+  st = {'state': 'done', 'time': 100.0, 'frames': 42, 'storage': 'card'}
+  assert classify(st, 101.0) == (DONE, "Blind-spot cam saved 42 frames to card")

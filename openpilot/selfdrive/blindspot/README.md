@@ -1,6 +1,10 @@
 # Side and rear USB cameras: plan
 
-Status: stage 1 done (capture, recording, side view, status icon). Stages 2+ are this plan.
+Status: stage 1 done (capture, recording, side view, status icon, USB card storage). Stages 2+ are this plan.
+
+Recordings go to a USB card or flash drive on the hub when one is plugged in (FAT32 or ext4; the AGNOS kernel
+has no exFAT), mounted at /data/media/0/blindspot_card, kept until the card is 90% full. Without one they go to
+/data/media/0/blindspot (2 GB cap). The card is unmounted when going offroad: pull it only when parked.
 
 ## The one rule
 

@@ -17,17 +17,6 @@ def test_find_usb_node(tmp_path):
   assert b.find_usb_node(0x1234, 0x5678, tmp_path) is None
 
 
-def test_trim_recordings_keeps_current(tmp_path):
-  for i in range(4):
-    d = tmp_path / f"rec_2026113{i}_120000"
-    d.mkdir()
-    (d / "a.jpg").write_bytes(b"x" * 1000)
-  current = tmp_path / "rec_20261133_120000"
-  removed = b.trim_recordings(tmp_path, cap=2500, keep=current)
-  assert [p.name for p in removed] == ["rec_20261130_120000", "rec_20261131_120000"]
-  assert current.exists()
-
-
 def test_preview_is_small_and_mirrored(tmp_path):
   im = Image.new('RGB', (640, 480), (0, 0, 255))
   im.paste((255, 0, 0), (0, 0, 320, 480))  # left half red

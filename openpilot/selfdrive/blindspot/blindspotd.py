@@ -2,15 +2,15 @@
 """USB blind-spot camera test, run by the manager while onroad when the BlindspotCam toggle is on.
 
 - streams MJPEG from the USB webcam (UVC over libusb, see tools/blindspot/uvc_grab.py: AGNOS has no uvcvideo)
-- with BlindspotCamRecord on, saves 2 frames a second to /data/media/0/blindspot/rec_<time>/ for offline
-  detector tests, keeping the folder under DISK_CAP_BYTES by deleting the oldest recordings
+- with BlindspotCamRecord on, saves 2 frames a second to rec_<time>/ folders for offline detector tests: on a USB
+  card or flash drive on the hub if there is one (FAT32 or ext4, see storage.py), else /data/media/0/blindspot,
+  deleting the oldest recordings to stay under the cap (card: 90% full, internal: 2 GB)
 - with BlindspotCamView on, writes a small mirrored preview (160x120 RGBA) to /dev/shm for the driving screen
 - publishes its state for the screen's camera icon (/dev/shm/blindspot_status.json)
 
 It only reads from the camera and never feeds anything that drives the car.
 """
 import os
-import shutil
 import struct
 import subprocess
 import time
@@ -19,9 +19,10 @@ from pathlib import Path
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.blindspot import storage
 from openpilot.tools.blindspot.uvc_grab import DEFAULT_VID_PID, Camera, FrameAssembler, ensure_dht, write_status
 
-OUT_DIR = Path('/data/media/0/blindspot')
+CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
 PREVIEW_SIZE = (160, 120)
@@ -29,7 +30,6 @@ SIZE, FPS = (640, 480), 10
 RECORD_FPS = 2.0
 PREVIEW_FPS = 8.0
 STATUS_EVERY = 0.5
-DISK_CAP_BYTES = 2 * 1024 ** 3
 PARAMS_EVERY = 2.0
 
 
@@ -55,22 +55,6 @@ def open_camera_node(vid: int, pid: int) -> bool:
   if not os.access(node, os.R_OK | os.W_OK):
     subprocess.run(['sudo', '-n', 'chmod', '666', node], check=False, timeout=5, capture_output=True)
   return os.access(node, os.R_OK | os.W_OK)
-
-
-def trim_recordings(out_dir: Path, cap: int = DISK_CAP_BYTES, keep: Path | None = None) -> list[Path]:
-  """Delete the oldest rec_* folders until the total is under cap. Never deletes `keep` (the current one)."""
-  recs = sorted(p for p in out_dir.glob('rec_*') if p.is_dir())
-  sizes = {p: sum(f.stat().st_size for f in p.iterdir() if f.is_file()) for p in recs}
-  total, removed = sum(sizes.values()), []
-  for p in recs:
-    if total <= cap:
-      break
-    if p == keep:
-      continue
-    shutil.rmtree(p, ignore_errors=True)
-    total -= sizes[p]
-    removed.append(p)
-  return removed
 
 
 def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE) -> bytes | None:
@@ -107,6 +91,8 @@ def main():
   record = params.get_bool("BlindspotCamRecord")
   view = int(params.get("BlindspotCamView", return_default=True) or 0)
   rec_dir: Path | None = None
+  out_dir, on_card = storage.INTERNAL_DIR, False
+  next_card_check = 0.0
   total, last_frame_t, seen, recorded, previews, reconnects = 0, None, 0, 0, 0, 0
   next_status = next_rec = next_preview = next_params = 0.0
   t0 = time.monotonic()
@@ -120,9 +106,17 @@ def main():
         record = params.get_bool("BlindspotCamRecord")
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
         next_params = now + PARAMS_EVERY
+      if record and not on_card and now >= next_card_check:
+        next_card_check = now + CARD_CHECK_EVERY
+        if (card := storage.mount_card()) is not None:
+          out_dir, on_card, rec_dir = card, True, None  # the next frame starts a new recording on the card
+          cloudlog.info(f"blindspotd: recording to the USB card ({card})")
+        elif storage.usb_disks():
+          next_card_check = now + 60.0  # a card is there but won't mount (exFAT/NTFS?): don't hammer it
+          cloudlog.warning("blindspotd: USB card found but it won't mount, format it FAT32 or ext4")
       if now >= next_status:
         write_status('reconnecting' if cam is None else 'recording', total,
-                     None if last_frame_t is None else now - last_frame_t, reconnects)
+                     None if last_frame_t is None else now - last_frame_t, reconnects, storage='card' if on_card else 'internal')
         next_status = now + STATUS_EVERY
 
       if cam is None:
@@ -155,18 +149,25 @@ def main():
         last_frame_t = now
         frame = asm.frames[-1]
         if record and now >= next_rec:
-          if rec_dir is None:
-            OUT_DIR.mkdir(parents=True, exist_ok=True)
-            rec_dir = OUT_DIR / time.strftime('rec_%Y%m%d_%H%M%S')
-            rec_dir.mkdir()
-            for old in trim_recordings(OUT_DIR, keep=rec_dir):
-              cloudlog.info(f"blindspotd: deleted old recording {old.name} (disk cap)")
-          with open(rec_dir / f"{recorded:05d}_{now - t0:08.2f}.jpg", 'wb') as f:
-            f.write(ensure_dht(frame))
-          recorded += 1
+          try:
+            if rec_dir is None:
+              out_dir.mkdir(parents=True, exist_ok=True)
+              rec_dir = out_dir / time.strftime('rec_%Y%m%d_%H%M%S')
+              rec_dir.mkdir(exist_ok=True)
+              for old in storage.trim(out_dir, on_card, keep=rec_dir):
+                cloudlog.info(f"blindspotd: deleted old recording {old.name} (space)")
+            with open(rec_dir / f"{recorded:05d}_{now - t0:08.2f}.jpg", 'wb') as f:
+              f.write(ensure_dht(frame))
+            recorded += 1
+            if recorded % 600 == 0:  # every ~5 min
+              storage.trim(out_dir, on_card, keep=rec_dir)
+          except OSError as e:
+            cloudlog.warning(f"blindspotd: writing to {'the card' if on_card else '/data'} failed ({e}), switching to /data")
+            if on_card:
+              storage.unmount_card()
+            out_dir, on_card, rec_dir = storage.INTERNAL_DIR, False, None
+            next_card_check = now + 30.0  # don't retry a failing card right away
           next_rec = now + 1.0 / RECORD_FPS
-          if recorded % 600 == 0:  # every ~5 min
-            trim_recordings(OUT_DIR, keep=rec_dir)
         if view and now >= next_preview:
           if (rgba := preview_rgba(ensure_dht(frame))) is not None:
             previews += 1
@@ -180,7 +181,9 @@ def main():
   finally:
     if cam is not None:
       cam.close()
-    write_status(outcome, total, None, reconnects)
+    write_status(outcome, recorded if record else total, None, reconnects, storage='card' if on_card else 'internal')
+    if on_card:
+      storage.unmount_card()  # flush and release the card, so it can be pulled once parked
     for p in (PREVIEW_PATH,):
       try:
         os.remove(p)

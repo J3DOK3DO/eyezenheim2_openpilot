@@ -166,9 +166,12 @@ def ensure_dht(jpeg: bytes) -> bytes:
 # ---------------------------------------------------------------- status for the driving screen
 
 
-def write_status(state: str, frames: int, last_frame_age: float | None, reconnects: int, path: str = STATUS_PATH) -> None:
-  """Atomically publish the grabber's state: recording / reconnecting / done / failed, plus how fresh the video is."""
-  data = {'state': state, 'time': time.monotonic(), 'frames': frames, 'last_frame_age': last_frame_age, 'reconnects': reconnects}
+def write_status(state: str, frames: int, last_frame_age: float | None, reconnects: int, path: str = STATUS_PATH,
+                 storage: str = 'internal') -> None:
+  """Atomically publish the grabber's state: recording / reconnecting / done / failed, plus how fresh the video is
+  and where recordings go (internal / card)."""
+  data = {'state': state, 'time': time.monotonic(), 'frames': frames, 'last_frame_age': last_frame_age, 'reconnects': reconnects,
+          'storage': storage}
   tmp = f"{path}.{os.getpid()}.tmp"
   try:
     with open(tmp, 'w') as f:
