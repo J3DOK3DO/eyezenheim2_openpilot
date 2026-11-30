@@ -237,9 +237,27 @@ def main():
 
   running = True
   if alts:
-    alt, ep, pkt = choose_alt(alts, max_payload)
+    # smallest alt setting that fits first, then the bigger ones: switching alt settings is where the USB host
+    # reserves bandwidth, and it can refuse one (-ENOSPC shows up as LIBUSB_ERROR_OTHER)
+    first = choose_alt(alts, max_payload)
+    order = sorted(alts, key=lambda a: (a[2] < first[2], a[2]))
+    chosen, errors = None, []
+    for alt, ep, pkt in order:
+      try:
+        handle.setInterfaceAltSetting(vs_if, alt)
+        chosen = (alt, ep, pkt)
+        break
+      except usb1.USBError as e:
+        errors.append(f"alt {alt} ({pkt} B/packet): {e}")
+    if chosen is None:
+      print("every alt setting was refused:\n  " + "\n  ".join(errors))
+      print("\nlast kernel messages:")
+      os.system("sudo -n dmesg 2>/dev/null | tail -n 25 || dmesg | tail -n 25")
+      sys.exit(1)
+    for e in errors:
+      print("refused:", e)
+    alt, ep, pkt = chosen
     print(f"using alt setting {alt}: {pkt} B/packet")
-    handle.setInterfaceAltSetting(vs_if, alt)
     for _ in range(NUM_TRANSFERS):
       t = handle.getTransfer(iso_packets=ISO_PACKETS)
       t.setIsochronous(ep, ISO_PACKETS * pkt, callback=on_transfer, timeout=TIMEOUT_MS)
