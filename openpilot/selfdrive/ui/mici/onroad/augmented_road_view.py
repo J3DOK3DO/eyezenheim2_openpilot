@@ -62,7 +62,6 @@ NARRATION_VOLUME_STEP = 10  # %
 NARRATION_VOLUME_RANGE = (10, 100)  # %, same as the sunnylink setting
 
 CAM_Y_OFFSET = 20
-LEFT_COLUMN_WIDTH = 92
 
 
 class BookmarkIcon(Widget):
@@ -353,15 +352,12 @@ class AugmentedRoadView(CameraView):
     self._offset_controls_until = now + 5.0
 
   def _render(self, rect: rl.Rectangle):
-    # Offroad shows the side panel in its disengaged state with text in the camera area
     if not ui_state.started:
-      # the camera area right of the side panel: the offroad text and the clock go here
-      self._content_rect = rl.Rectangle(self.rect.x + SIDE_PANEL_WIDTH, self.rect.y, self.rect.width - SIDE_PANEL_WIDTH, self.rect.height)
+      self._content_rect = self.rect
       rl.draw_rectangle_rec(self.rect, rl.BLACK)
       self._render_offroad_text(self._content_rect)
       self._hud_renderer.set_wheel_critical_icon(False)
       self._driver_state_renderer.set_warning(False)
-      self._render_left_panel(False)
       self._draw_analog_clock_icon()
       return
 
@@ -373,10 +369,9 @@ class AugmentedRoadView(CameraView):
     alert_to_render, not_animating_out = self._alert_renderer.will_render()
     show_navigation = ui_state.navigation_enabled and ui_state.nav_destination_set and alert_to_render is None
 
-    # Create inner content area with border padding. Without navigation, the black side panel is on the left
-    side_panel = 0 if show_navigation else SIDE_PANEL_WIDTH
+    # Create inner content area with border padding. Without navigation, the black side panel with the confidence ball is on the right
     self._content_rect = rl.Rectangle(
-      self.rect.x + side_panel,
+      self.rect.x,
       self.rect.y,
       self.rect.width - (PANEL_WIDTH if show_navigation else SIDE_PANEL_WIDTH),
       self.rect.height,
@@ -433,6 +428,10 @@ class AugmentedRoadView(CameraView):
     self._hud_renderer.set_wheel_critical_icon(warning and event not in DM_ALERTS)
     self._driver_state_renderer.set_warning(warning and event in DM_ALERTS and (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm))
     self._hud_renderer.render(self._content_rect)
+    # lead car and following distance bars in the right column, under the clock
+    self._long_indicator.set_should_draw(not self._hud_renderer.drawing_top_icons())
+    self._long_indicator.set_has_lead(self._model_renderer.has_lead)
+    self._long_indicator.render(self._content_rect)
     self._draw_analog_clock_icon()
     self._draw_day_date()
     self._draw_ai_label()
@@ -445,22 +444,22 @@ class AugmentedRoadView(CameraView):
     self._draw_camera_and_steer_controls()
     self._draw_screenshot_status()
 
-    if not show_navigation:
-      self._confidence_ball.set_hidden(alert_to_render is not None and not not_animating_out)
-      self._confidence_ball.render(self._content_rect)
-
     # Draw fake rounded border
     rl.draw_rectangle_rounded_lines_ex(self._content_rect, 0.2 * 1.02, 10, 50, rl.BLACK)
 
     # End clipping region
     rl.end_scissor_mode()
 
-    self._render_left_panel(show_navigation)
-
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
     if show_navigation:
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))
+    else:
+      # the confidence ball rides in the black side panel on the right
+      self._confidence_ball.set_hidden(alert_to_render is not None and not not_animating_out)
+      # rect ends 10px short of the screen edge so the ball (10px margin, 16px radius) is centered in the panel
+      self._confidence_ball.render(rl.Rectangle(self.rect.x + self.rect.width - SIDE_PANEL_WIDTH, self.rect.y,
+                                                SIDE_PANEL_WIDTH - (SIDE_PANEL_WIDTH / 2 - 26), self.rect.height))
 
     self._bookmark_icon.render(self.rect)
 
@@ -572,21 +571,8 @@ class AugmentedRoadView(CameraView):
       x = center_x - day_extent.x / 2 - 12 - text_extent.x
     y = rect.y + 24 + weekday_extent.y + (day_extent.y - text_extent.y) / 2
 
-    car_state = ui_state.sm["carState"]
-    car_control = ui_state.sm["carControl"]
-    pedal_override = car_state.gasPressed or car_state.brakePressed or any(
-      event.name == log.OnroadEvent.EventName.gasPressedOverride
-      for event in ui_state.sm["onroadEvents"]
-    )
-    if pedal_override:
-      color = rl.GRAY
-    elif (self._hud_renderer.is_cruise_set and ui_state.has_longitudinal_control and
-          car_control.longActive):
-      color = rl.Color(0, 255, 80, 255)
-    elif car_control.latActive:
-      color = rl.Color(0, 170, 55, 255)
-    else:
-      color = rl.WHITE
+    # same color as the confidence ball: green/yellow/red by confidence while engaged, white on override, grey disengaged
+    color = self._confidence_ball.color
 
     rl.draw_text_ex(font, text, rl.Vector2(x + 2, y + 2), font_size, 0, rl.Color(0, 0, 0, 190))
     rl.draw_text_ex(font, text, rl.Vector2(x, y), font_size, 0, color)
@@ -860,26 +846,6 @@ class AugmentedRoadView(CameraView):
     y = rect.y
     self._offroad_label.render(rl.Rectangle(rect.x, y, rect.width, label_h))
     self._offroad_sublabel.render(rl.Rectangle(rect.x, y + label_h + gap, rect.width, sub_h))
-
-  def _render_left_panel(self, show_navigation: bool):
-    # DMoji, longitudinal indicator, and steering wheel are centered in the black side panel on the left,
-    # or in a column along the left edge of the camera when navigation takes the side panel
-    left_rect = rl.Rectangle(self._rect.x, self._rect.y, SIDE_PANEL_WIDTH, self._rect.height)
-    if show_navigation:
-      left_rect = rl.Rectangle(self._content_rect.x, self._content_rect.y, LEFT_COLUMN_WIDTH, self._content_rect.height)
-
-    # Grey out DMoji when disengaged unless AlwaysOnDM is enabled. In the side panel nothing overlaps it, otherwise it hides under the set speed
-    self._driver_state_renderer.set_should_draw(not show_navigation or not self._hud_renderer.drawing_top_icons())
-    self._driver_state_renderer.set_dimmed(1.0 if not ui_state.started else 0.0 if ui_state.always_on_dm else self._status.weight(UIStatus.DISENGAGED))
-    self._driver_state_renderer.set_show_under_alerts(not show_navigation)
-    # the 52px cone is centered 36px from the top left
-    dm_size = self._driver_state_renderer.rect.width
-    self._driver_state_renderer.set_position(left_rect.x + (left_rect.width - dm_size) / 2, left_rect.y + 36 - dm_size / 2)
-    self._driver_state_renderer.render()
-    self._long_indicator.set_should_draw(not show_navigation or not self._hud_renderer.drawing_top_icons())
-    self._long_indicator.set_has_lead(ui_state.started and self._model_renderer.has_lead)
-    self._long_indicator.render(left_rect)
-    self._hud_renderer.render_steering_wheel(left_rect)
 
   def close(self):
     self._navigation.close()

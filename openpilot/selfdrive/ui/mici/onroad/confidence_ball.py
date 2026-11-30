@@ -38,6 +38,8 @@ class ConfidenceBall(Widget, ConfidenceBallSP):
     self._alpha_filter = FirstOrderFilter(1.0, 0.05, 1 / gui_app.target_fps)
     self._status = StatusFade(0.1)
     self._hidden = False
+    # gradient colors, top and bottom. Updated every frame, also read by the AI label so it matches the ball
+    self.color = self._bottom_color = rl.Color(102, 102, 102, 255)
 
   def set_hidden(self, hidden: bool):
     self._hidden = hidden
@@ -51,18 +53,6 @@ class ConfidenceBall(Widget, ConfidenceBallSP):
       self._confidence_filter.update(ui_state.status != UIStatus.DISENGAGED and
                                      (1 - max(predictions.brakeDisengageProbs or [1])) * (1 - max(predictions.steerOverrideProbs or [1])))
 
-  def _render(self, _):
-    alpha = self._alpha_filter.update(0.0 if self._hidden else 1.0)
-    if alpha < 1e-2:
-      return
-
-    # drawn over the right edge of the camera view
-    status_dot_radius = 16
-    margin = 10
-    dot_x = self._rect.x + self._rect.width - margin - status_dot_radius
-    dot_height = (1 - self._confidence_filter.x) * (self._rect.height - 2 * (status_dot_radius + margin)) + status_dot_radius + margin
-    dot_height = self._rect.y + dot_height
-
     # confidence zones while engaged, top and bottom gradient colors
     if self._confidence_filter.x > 0.5:
       engaged = (rl.Color(0, 255, 204, 255), rl.Color(0, 255, 38, 255))
@@ -72,9 +62,21 @@ class ConfidenceBall(Widget, ConfidenceBallSP):
       engaged = (rl.Color(255, 0, 21, 255), rl.Color(255, 0, 89, 255))
     override = (rl.Color(255, 255, 255, 255), rl.Color(82, 82, 82, 255))
     disengaged = (rl.Color(102, 102, 102, 255), rl.Color(26, 26, 26, 255))
-    top_dot_color, bottom_dot_color = (self._status.color({UIStatus.ENGAGED: e, UIStatus.OVERRIDE: o, UIStatus.DISENGAGED: d,
-                                                           **self.MADS_DOT_COLORS})
-                                       for e, o, d in zip(engaged, override, disengaged, strict=True))
+    self.color, self._bottom_color = (self._status.color({UIStatus.ENGAGED: e, UIStatus.OVERRIDE: o, UIStatus.DISENGAGED: d,
+                                                         **self.MADS_DOT_COLORS})
+                                     for e, o, d in zip(engaged, override, disengaged, strict=True))
+
+  def _render(self, _):
+    alpha = self._alpha_filter.update(0.0 if self._hidden else 1.0)
+    if alpha < 1e-2:
+      return
+
+    # drawn in the black side panel right of the camera view
+    status_dot_radius = 16
+    margin = 10
+    dot_x = self._rect.x + self._rect.width - margin - status_dot_radius
+    dot_height = (1 - self._confidence_filter.x) * (self._rect.height - 2 * (status_dot_radius + margin)) + status_dot_radius + margin
+    dot_height = self._rect.y + dot_height
 
     draw_circle_gradient(dot_x, dot_height, status_dot_radius,
-                         top_dot_color, bottom_dot_color, alpha)
+                         self.color, self._bottom_color, alpha)
