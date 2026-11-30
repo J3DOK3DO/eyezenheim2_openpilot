@@ -318,9 +318,6 @@ class AugmentedRoadView(CameraView):
       self._volume_controls_until = now + HUD_CONTROLS_SECONDS
       return
 
-    # any other tap mutes the narrator's voice, the next one unmutes it (red / white speaker by the speedometer)
-    self._drive_narrator.toggle_mute()
-
     if now < self._planted_controls_until:
       planted = not ui_state.params.get_bool(PLANTED_STEERING_PARAM)
       ui_state.params.put_bool(PLANTED_STEERING_PARAM, planted)
@@ -349,7 +346,13 @@ class AugmentedRoadView(CameraView):
       self._model_renderer._camera_offset = value
       return
 
-    # A tap opens the camera-offset control bar.
+    # A tap on the speed or the speaker icon beside it mutes the narrator's voice; the next one unmutes it
+    zone = self._hud_renderer.speaker_tap_rect
+    if self._drive_narrator.voice_muted is not None and zone is not None and rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), zone):
+      self._drive_narrator.toggle_mute()
+      return
+
+    # Any other tap opens the camera-offset control bar.
     self._steer_ratio_controls_until = 0.0
     self._planted_controls_until = 0.0
     self._volume_controls_until = 0.0
