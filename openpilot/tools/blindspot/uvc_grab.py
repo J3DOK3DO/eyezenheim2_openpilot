@@ -24,8 +24,8 @@ VS_PROBE, VS_COMMIT = 0x01, 0x02
 REQ_OUT, REQ_IN = 0x21, 0xA1  # class request to an interface
 VS_FORMAT_MJPEG, VS_FRAME_MJPEG = 0x06, 0x07
 CS_INTERFACE = 0x24
-ISO_PACKETS = 32  # packets per isochronous transfer
-NUM_TRANSFERS = 4
+ISO_PACKETS = 128  # packets per isochronous transfer: 16 ms of microframes, ~60 Python callbacks a second
+NUM_TRANSFERS = 6
 TIMEOUT_MS = 1000
 
 # ---------------------------------------------------------------- descriptors
@@ -171,6 +171,8 @@ def main():
   ap.add_argument('--seconds', type=float, default=10.0)
   ap.add_argument('--save', type=int, default=3, help='frames to save, spread over the run')
   ap.add_argument('--out', default='/data/media/0/blindspot')
+  ap.add_argument('--record', type=float, default=0.0, help='also save frames at this rate (fps) for the whole run, ' +
+                  'for testing a detector offline, e.g. --record 2 --seconds 300')
   args = ap.parse_args()
   vid, pid = (int(x, 16) for x in args.vid_pid.split(':'))
   want = tuple(int(x) for x in args.size.lower().split('x'))
@@ -275,10 +277,24 @@ def main():
   for t in transfers:
     t.submit()
   saved, next_save = [], 0.5
+  rec_dir = os.path.join(args.out, time.strftime('rec_%Y%m%d_%H%M%S')) if args.record > 0 else None
+  if rec_dir:
+    os.makedirs(rec_dir)
+  recorded, next_rec, seen = 0, 0.0, 0
   try:
     while time.monotonic() - t0 < args.seconds:
       ctx.handleEventsTimeout(tv=0.1)
       el = time.monotonic() - t0
+      if rec_dir and len(asm.frames) > seen and el >= next_rec:
+        with open(os.path.join(rec_dir, f"{recorded:05d}_{el:08.2f}.jpg"), 'wb') as f:
+          f.write(ensure_dht(asm.frames[-1]))
+        recorded += 1
+        next_rec = el + 1.0 / args.record
+      seen = len(asm.frames)
+      if len(asm.frames) > 200:  # keep memory flat on long runs; only the count and sizes matter afterwards
+        asm.sizes = getattr(asm, 'sizes', []) + [len(f) for f in asm.frames[:-1]]
+        asm.frames = asm.frames[-1:]
+        seen = 1
       if asm.frames and len(saved) < args.save and el >= next_save:
         path = os.path.join(args.out, f"frame_{len(saved)}.jpg")
         with open(path, 'wb') as f:
@@ -303,8 +319,8 @@ def main():
   el = time.monotonic() - t0
   r1 = resource.getrusage(resource.RUSAGE_SELF)
   cpu = (r1.ru_utime - r0.ru_utime) + (r1.ru_stime - r0.ru_stime)
-  n = len(asm.frames)
-  sizes = sorted(len(f) for f in asm.frames)
+  sizes = sorted(getattr(asm, 'sizes', []) + [len(f) for f in asm.frames])
+  n = len(sizes)
   print(f"\n{n} frames in {el:.1f} s = {n / el:.1f} fps (asked {args.fps}), {asm.dropped} dropped")
   if sizes:
     print(f"frame size: median {sizes[len(sizes) // 2] / 1024:.0f} kB, max {sizes[-1] / 1024:.0f} kB, " +
@@ -312,6 +328,8 @@ def main():
   print(f"CPU: {100 * cpu / el:.1f}% of one core")
   for p in saved:
     print("saved", p)
+  if rec_dir:
+    print(f"recorded {recorded} frames to {rec_dir}")
 
 
 if __name__ == '__main__':
