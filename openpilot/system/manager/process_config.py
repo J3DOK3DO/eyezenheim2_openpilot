@@ -69,6 +69,10 @@ def honda_objects(started: bool, params: Params, CP: car.CarParams) -> bool:
   # decodes the car's own tracked-object list for the UI's top view; never feeds driving
   return started and CP is not None and CP.carFingerprint == "HONDA_ACCORD_11G"
 
+def blindspot_cam(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # USB blind-spot camera test (selfdrive/blindspot): records and feeds the screen's side view; never feeds driving
+  return started and params.get_bool("BlindspotCam")
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -157,6 +161,7 @@ procs = [
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),
   PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", honda_objects),
+  PythonProcess("blindspotd", "openpilot.selfdrive.blindspot.blindspotd", blindspot_cam),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", only_offroad, enabled=not PC),

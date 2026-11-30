@@ -344,7 +344,10 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
     {"WetRoads", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
-    {"WetRoadsAuto", {PERSISTENT | BACKUP, BOOL, "1"}},  // the wipers turn on WetRoads  // set when the wipers come on; earlier, gentler stops until the next reboot
+    {"WetRoadsAuto", {PERSISTENT | BACKUP, BOOL, "1"}},  // the wipers turn on WetRoads
+    {"BlindspotCam", {PERSISTENT | BACKUP, BOOL, "0"}},  // USB blind-spot camera test: run blindspotd while onroad
+    {"BlindspotCamRecord", {PERSISTENT | BACKUP, BOOL, "1"}},  // save 2 frames/s to /data/media/0/blindspot while onroad
+    {"BlindspotCamView", {PERSISTENT | BACKUP, INT, "1"}},  // 0 off, 1 while the left blinker is on, 2 always
     {"LaneCenteringE2EAuthority", {PERSISTENT | BACKUP, FLOAT, "1.0"}},
     {"LaneCenteringPauseOnSignal", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"LaneCenterOffset", {PERSISTENT | BACKUP, FLOAT, "0.0"}},

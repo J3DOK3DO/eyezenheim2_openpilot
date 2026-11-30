@@ -1,10 +1,15 @@
-"""Small camera icon by the speedometer while the blind-spot camera test (tools/blindspot/uvc_grab.py) is recording.
+"""Small camera icon by the speedometer while the blind-spot camera test (selfdrive/blindspot/blindspotd.py, or
+tools/blindspot/uvc_grab.py run by hand) is recording, and the camera's side view while the left blinker is on.
 
 The grabber writes /dev/shm/blindspot_status.json every half second. The icon blinks red while video is coming in;
 if the video stops (camera dropped off the bus, or the grabber died) it turns solid with a "no video" warning, so a
 test drive isn't wasted. Nothing shows when no recording has run since boot, and a finished one shows a short
 "saved" note.
+
+Side view: blindspotd writes a small mirrored RGBA frame to /dev/shm (decoded there, so the UI only uploads
+160x120 pixels a few times a second). BlindspotCamView: 0 off, 1 while the left blinker is on, 2 always.
 """
+import struct
 import json
 import os
 import time
@@ -17,6 +22,11 @@ from openpilot.system.ui.lib.polygon import draw_polygon
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 STATUS_PATH = '/dev/shm/blindspot_status.json'
+PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'
+PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter
+PREVIEW_STALE_S = 1.0  # no new preview frame for this long: don't show a frozen picture
+PREVIEW_SCALE = 1.0
+VIEW_PARAM_EVERY = 2.0
 CHECK_EVERY = 0.5  # s between status reads
 STALE_S = 3.0  # no status update for this long while recording: the grabber died
 NO_VIDEO_S = 3.0  # no frame for this long: the camera stopped
@@ -58,6 +68,58 @@ class BlindspotIndicator:
     self._checked = 0.0
     self._status: dict | None = None
     self._mtime = 0.0
+    self._view = 0
+    self._view_checked = -VIEW_PARAM_EVERY
+    self._tex: rl.Texture | None = None
+    self._tex_size = (0, 0)
+    self._preview_counter = -1
+    self._preview_new_at = -1e9
+    self._preview_checked = 0.0
+
+  def view_mode(self, params) -> int:
+    now = time.monotonic()
+    if now - self._view_checked >= VIEW_PARAM_EVERY:
+      self._view_checked = now
+      try:
+        self._view = int(params.get("BlindspotCamView", return_default=True) or 0)
+      except Exception:
+        self._view = 0
+    return self._view
+
+  def _update_preview(self) -> bool:
+    """Upload the newest preview frame if there is one. True while the picture is fresh."""
+    now = time.monotonic()
+    if now - self._preview_checked >= 1 / 15:
+      self._preview_checked = now
+      try:
+        with open(PREVIEW_PATH, 'rb') as f:
+          data = f.read()
+        w, h, counter = PREVIEW_HEADER.unpack_from(data)
+        pixels = data[PREVIEW_HEADER.size:]
+        if counter != self._preview_counter and len(pixels) == w * h * 4:
+          if self._tex is None or self._tex_size != (w, h):
+            if self._tex is not None:
+              rl.unload_texture(self._tex)
+            img = rl.gen_image_color(w, h, rl.BLACK)
+            self._tex = rl.load_texture_from_image(img)
+            rl.unload_image(img)
+            self._tex_size = (w, h)
+          rl.update_texture(self._tex, pixels)
+          self._preview_counter = counter
+          self._preview_new_at = now
+      except (OSError, struct.error, ValueError):
+        pass
+    return self._tex is not None and now - self._preview_new_at < PREVIEW_STALE_S
+
+  def render_view(self, content: rl.Rectangle, show: bool) -> None:
+    """The side camera's (mirrored) picture, in the left of the camera view."""
+    if not show or not self._update_preview():
+      return
+    w, h = self._tex_size[0] * PREVIEW_SCALE, self._tex_size[1] * PREVIEW_SCALE
+    x, y = content.x + 10, content.y + content.height - h - 12
+    rl.draw_rectangle_rec(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), rl.Color(0, 0, 0, 200))
+    rl.draw_texture_ex(self._tex, rl.Vector2(x, y), 0.0, PREVIEW_SCALE, rl.WHITE)
+    rl.draw_rectangle_lines_ex(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), 2, rl.Color(255, 176, 0, 230))
 
   def _read(self) -> None:
     now = time.monotonic()

@@ -2077,6 +2077,59 @@
           ]
         },
         {
+          "id": "blindspot_camera",
+          "title": "Blind-Spot Camera (test)",
+          "description": "A USB webcam on the hub looking back along the left side. Test only; never affects driving.",
+          "items": [
+            {
+              "key": "BlindspotCam",
+              "widget": "toggle",
+              "title": "Blind-Spot Camera",
+              "description": "While onroad, stream the USB webcam (Sonix 0c45:636b). A camera icon by the speed blinks red while video comes in, and a \"no video\" warning shows if it stops."
+            },
+            {
+              "key": "BlindspotCamRecord",
+              "widget": "toggle",
+              "title": "Record Frames",
+              "description": "Save 2 frames a second to /data/media/0/blindspot while driving, for testing a car detector. The oldest recordings are deleted past about 2 GB.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "BlindspotCam",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "BlindspotCamView",
+              "widget": "multiple_button",
+              "title": "Side View on Screen",
+              "description": "Show the camera's mirrored picture in the lower left of the driving screen.",
+              "options": [
+                {
+                  "value": 0,
+                  "label": "Off"
+                },
+                {
+                  "value": 1,
+                  "label": "Left Blinker"
+                },
+                {
+                  "value": 2,
+                  "label": "Always"
+                }
+              ],
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "BlindspotCam",
+                  "equals": true
+                }
+              ]
+            }
+          ]
+        },
+        {
           "id": "planted_steering",
           "title": "Planted Steering",
           "description": "Firmer, less floaty steering for cars that use PID lateral control.",
