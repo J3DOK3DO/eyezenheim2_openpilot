@@ -5,8 +5,10 @@ AGNOS has no uvcvideo driver (CONFIG_MEDIA_USB_SUPPORT is off), so this talks UV
 libusb, which openpilot already ships for the panda. It only reads from the camera; nothing else on the device
 is touched.
 
-  sudo chmod 666 /dev/bus/usb/<bus>/<device>   # the camera's node, from lsusb (Bus 003 Device 007 -> /dev/bus/usb/003/007)
-  cd /data/openpilot && python3 -m openpilot.tools.blindspot.uvc_grab --seconds 10
+  sudo /usr/local/venv/bin/python3 /data/uvc_grab.py --seconds 10
+
+Run with sudo: the camera's /dev/bus/usb node is root-only, and it gets a new node every time it reconnects.
+If the camera drops off the bus mid-run (a USB reset or a power dip), it reopens it and carries on.
 
 Saves a few frames to /data/media/0/blindspot/ and prints the frame rate, frame sizes and CPU use.
 """
@@ -161,6 +163,150 @@ def ensure_dht(jpeg: bytes) -> bytes:
 # ---------------------------------------------------------------- camera
 
 
+class Camera:
+  """One open session with the camera: descriptors, probe/commit, streaming transfers feeding a FrameAssembler."""
+  def __init__(self, usb1, ctx, vid: int, pid: int, size: tuple[int, int], fps: int, asm: FrameAssembler, verbose: bool):
+    self.usb1, self.ctx, self.asm = usb1, ctx, asm
+    self.handle = ctx.openByVendorIDAndProductID(vid, pid)
+    if self.handle is None:
+      raise LookupError(f"camera {vid:04x}:{pid:04x} not found or not accessible (run with sudo)")
+    self.transfers: list = []
+    self.claimed: list[int] = []
+    self.running = False
+    self.failed = False
+    self.vs_if = None
+    self.iso = False
+    try:
+      self._setup(size, fps, verbose)
+    except BaseException:
+      self.close()  # release what was claimed, so the retry can open it again
+      raise
+
+  def _setup(self, size: tuple[int, int], fps: int, verbose: bool):
+    usb1, asm = self.usb1, self.asm
+    vc_if, fmt_index, frames, alts, bulk_ep = None, None, {}, [], None
+    for st in self.handle.getDevice().iterSettings():
+      if st.getClass() != CC_VIDEO:
+        continue
+      if st.getSubClass() == SC_VIDEOCONTROL:
+        vc_if = st.getNumber()
+      elif st.getSubClass() == SC_VIDEOSTREAMING:
+        if self.vs_if is None:
+          self.vs_if = st.getNumber()
+        if st.getNumber() != self.vs_if:
+          continue
+        if st.getAlternateSetting() == 0:
+          fmt_index, frames = mjpeg_frames(b''.join(bytes(d) for d in st.getExtra()))  # one entry per descriptor
+        for ep in st.iterEndpoints():
+          kind = ep.getAttributes() & 0x3
+          if kind == 1 and ep.getAddress() & 0x80:
+            alts.append((st.getAlternateSetting(), ep.getAddress(), packet_bytes(ep.getMaxPacketSize())))
+          elif kind == 2 and ep.getAddress() & 0x80:
+            bulk_ep = ep.getAddress()
+    if self.vs_if is None or fmt_index is None or size not in frames:
+      raise ValueError(f"no MJPEG {size[0]}x{size[1]} on this camera; MJPEG sizes: {sorted(frames)}")
+    if verbose:
+      print(f"video control if {vc_if}, streaming if {self.vs_if}, MJPEG format {fmt_index}, {size[0]}x{size[1]} = frame {frames[size]}")
+      print("isochronous alt settings (alt, endpoint, bytes/packet):", alts or "none", "| bulk endpoint:", bulk_ep)
+
+    h = self.handle
+    for intf in (vc_if, self.vs_if):
+      if intf is not None:
+        if h.kernelDriverActive(intf):
+          h.detachKernelDriver(intf)
+        h.claimInterface(intf)
+        self.claimed.append(intf)
+    h.setInterfaceAltSetting(self.vs_if, 0)
+    cur = h.controlRead(REQ_IN, GET_CUR, VS_PROBE << 8, self.vs_if, 48, TIMEOUT_MS)
+    probe = build_probe(bytes(cur), fmt_index, frames[size], round(1e7 / fps))
+    h.controlWrite(REQ_OUT, SET_CUR, VS_PROBE << 8, self.vs_if, probe, TIMEOUT_MS)
+    probe = bytes(h.controlRead(REQ_IN, GET_CUR, VS_PROBE << 8, self.vs_if, len(probe), TIMEOUT_MS))
+    h.controlWrite(REQ_OUT, SET_CUR, VS_COMMIT << 8, self.vs_if, probe, TIMEOUT_MS)
+    max_frame, max_payload = probe_sizes(probe)
+    asm.max_frame = max(asm.max_frame, max_frame * 2)
+    if verbose:
+      print(f"negotiated: max frame {max_frame} B, max payload {max_payload} B per packet")
+
+    if alts:
+      # smallest alt setting that fits first, then the bigger ones: switching alt settings is where the USB host
+      # reserves bandwidth, and it can refuse one (-ENOSPC shows up as LIBUSB_ERROR_OTHER)
+      first = choose_alt(alts, max_payload)
+      chosen, errors = None, []
+      for alt, ep, pkt in sorted(alts, key=lambda a: (a[2] < first[2], a[2])):
+        try:
+          h.setInterfaceAltSetting(self.vs_if, alt)
+          chosen = (alt, ep, pkt)
+          break
+        except usb1.USBError as e:
+          errors.append(f"alt {alt} ({pkt} B/packet): {e}")
+      if chosen is None:
+        raise OSError("every alt setting was refused: " + "; ".join(errors))
+      alt, ep, pkt = chosen
+      if verbose:
+        print(f"using alt setting {alt}: {pkt} B/packet")
+      for _ in range(NUM_TRANSFERS):
+        t = h.getTransfer(iso_packets=ISO_PACKETS)
+        t.setIsochronous(ep, ISO_PACKETS * pkt, callback=self._on_transfer, timeout=TIMEOUT_MS)
+        self.transfers.append(t)
+    elif bulk_ep is not None:
+      for _ in range(NUM_TRANSFERS):
+        t = h.getTransfer()
+        t.setBulk(bulk_ep, max(max_payload, 512), callback=self._on_transfer, timeout=TIMEOUT_MS)
+        self.transfers.append(t)
+    else:
+      raise OSError("no streaming endpoint found")
+    self.iso = bool(alts)
+
+  def _on_transfer(self, t):
+    usb1 = self.usb1
+    st = t.getStatus()
+    if st == usb1.TRANSFER_COMPLETED:
+      if self.iso:
+        for status, buf in t.iterISO():
+          if status == usb1.TRANSFER_COMPLETED and buf:
+            self.asm.feed(bytes(buf))
+      else:
+        self.asm.feed(bytes(t.getBuffer()[:t.getActualLength()]))
+    elif st in (usb1.TRANSFER_NO_DEVICE, usb1.TRANSFER_ERROR):
+      self.failed = True  # camera dropped off the bus: the main loop reopens it
+      return
+    if self.running:
+      try:
+        t.submit()
+      except self.usb1.USBError:
+        self.failed = True
+
+  def start(self):
+    self.running = True
+    for t in self.transfers:
+      t.submit()
+
+  def close(self):
+    self.running = False
+    for t in self.transfers:
+      try:
+        t.cancel()
+      except self.usb1.USBError:
+        pass
+    deadline = time.monotonic() + 1.0
+    while any(t.isSubmitted() for t in self.transfers) and time.monotonic() < deadline:
+      try:
+        self.ctx.handleEventsTimeout(tv=0.05)
+      except self.usb1.USBError:
+        break
+    try:
+      if self.vs_if is not None:
+        self.handle.setInterfaceAltSetting(self.vs_if, 0)
+      for intf in self.claimed:
+        self.handle.releaseInterface(intf)
+    except self.usb1.USBError:
+      pass
+    try:
+      self.handle.close()
+    except self.usb1.USBError:
+      pass
+
+
 def main():
   import usb1
 
@@ -175,159 +321,87 @@ def main():
                   'for testing a detector offline, e.g. --record 2 --seconds 300')
   args = ap.parse_args()
   vid, pid = (int(x, 16) for x in args.vid_pid.split(':'))
-  want = tuple(int(x) for x in args.size.lower().split('x'))
-
-  ctx = usb1.USBContext()
-  handle = ctx.openByVendorIDAndProductID(vid, pid)
-  if handle is None:
-    sys.exit(f"camera {args.vid_pid} not found or not accessible: is it plugged in, and did you chmod its /dev/bus/usb node?")
-  dev = handle.getDevice()
-
-  vc_if = vs_if = None
-  fmt_index, frames, alts, bulk_ep = None, {}, [], None
-  for s in dev.iterSettings():
-    if s.getClass() != CC_VIDEO:
-      continue
-    if s.getSubClass() == SC_VIDEOCONTROL:
-      vc_if = s.getNumber()
-    elif s.getSubClass() == SC_VIDEOSTREAMING:
-      if vs_if is None:
-        vs_if = s.getNumber()
-      if s.getNumber() != vs_if:
-        continue
-      if s.getAlternateSetting() == 0:
-        fmt_index, frames = mjpeg_frames(b''.join(bytes(d) for d in s.getExtra()))  # one entry per descriptor
-      for ep in s.iterEndpoints():
-        kind = ep.getAttributes() & 0x3
-        if kind == 1 and ep.getAddress() & 0x80:
-          alts.append((s.getAlternateSetting(), ep.getAddress(), packet_bytes(ep.getMaxPacketSize())))
-        elif kind == 2 and ep.getAddress() & 0x80:
-          bulk_ep = ep.getAddress()
-  if vs_if is None or fmt_index is None or want not in frames:
-    sys.exit(f"no MJPEG {args.size} on this camera; MJPEG sizes: {sorted(frames)}")
-  print(f"video control if {vc_if}, streaming if {vs_if}, MJPEG format {fmt_index}, {args.size} = frame {frames[want]}")
-  print("isochronous alt settings (alt, endpoint, bytes/packet):", alts or "none", "| bulk endpoint:", bulk_ep)
-
-  for intf in (vc_if, vs_if):
-    if intf is not None:
-      if handle.kernelDriverActive(intf):
-        handle.detachKernelDriver(intf)
-      handle.claimInterface(intf)
-  handle.setInterfaceAltSetting(vs_if, 0)
-
-  cur = handle.controlRead(REQ_IN, GET_CUR, VS_PROBE << 8, vs_if, 48, TIMEOUT_MS)
-  probe = build_probe(bytes(cur), fmt_index, frames[want], round(1e7 / args.fps))
-  handle.controlWrite(REQ_OUT, SET_CUR, VS_PROBE << 8, vs_if, probe, TIMEOUT_MS)
-  probe = bytes(handle.controlRead(REQ_IN, GET_CUR, VS_PROBE << 8, vs_if, len(probe), TIMEOUT_MS))
-  handle.controlWrite(REQ_OUT, SET_CUR, VS_COMMIT << 8, vs_if, probe, TIMEOUT_MS)
-  max_frame, max_payload = probe_sizes(probe)
-  print(f"negotiated: max frame {max_frame} B, max payload {max_payload} B per packet")
-
-  asm = FrameAssembler(max(max_frame, 64 * 1024) * 2)
-  transfers = []
-
-  def on_transfer(t):
-    if t.getStatus() == usb1.TRANSFER_COMPLETED:
-      if alts:
-        for status, buf in t.iterISO():
-          if status == usb1.TRANSFER_COMPLETED and buf:
-            asm.feed(bytes(buf))
-      else:
-        asm.feed(bytes(t.getBuffer()[:t.getActualLength()]))
-    if running:
-      t.submit()
-
-  running = True
-  if alts:
-    # smallest alt setting that fits first, then the bigger ones: switching alt settings is where the USB host
-    # reserves bandwidth, and it can refuse one (-ENOSPC shows up as LIBUSB_ERROR_OTHER)
-    first = choose_alt(alts, max_payload)
-    order = sorted(alts, key=lambda a: (a[2] < first[2], a[2]))
-    chosen, errors = None, []
-    for alt, ep, pkt in order:
-      try:
-        handle.setInterfaceAltSetting(vs_if, alt)
-        chosen = (alt, ep, pkt)
-        break
-      except usb1.USBError as e:
-        errors.append(f"alt {alt} ({pkt} B/packet): {e}")
-    if chosen is None:
-      print("every alt setting was refused:\n  " + "\n  ".join(errors))
-      print("\nlast kernel messages:")
-      os.system("sudo -n dmesg 2>/dev/null | tail -n 25 || dmesg | tail -n 25")
-      sys.exit(1)
-    for e in errors:
-      print("refused:", e)
-    alt, ep, pkt = chosen
-    print(f"using alt setting {alt}: {pkt} B/packet")
-    for _ in range(NUM_TRANSFERS):
-      t = handle.getTransfer(iso_packets=ISO_PACKETS)
-      t.setIsochronous(ep, ISO_PACKETS * pkt, callback=on_transfer, timeout=TIMEOUT_MS)
-      transfers.append(t)
-  elif bulk_ep is not None:
-    for _ in range(NUM_TRANSFERS):
-      t = handle.getTransfer()
-      t.setBulk(bulk_ep, max(max_payload, 512), callback=on_transfer, timeout=TIMEOUT_MS)
-      transfers.append(t)
-  else:
-    sys.exit("no streaming endpoint found")
+  size = tuple(int(x) for x in args.size.lower().split('x'))
 
   os.makedirs(args.out, exist_ok=True)
-  r0, t0 = resource.getrusage(resource.RUSAGE_SELF), time.monotonic()
-  for t in transfers:
-    t.submit()
-  saved, next_save = [], 0.5
   rec_dir = os.path.join(args.out, time.strftime('rec_%Y%m%d_%H%M%S')) if args.record > 0 else None
   if rec_dir:
     os.makedirs(rec_dir)
-  recorded, next_rec, seen = 0, 0.0, 0
+
+  ctx = usb1.USBContext()
+  asm = FrameAssembler()
+  cam, reconnects, down_since, down_total, last_err = None, 0, None, 0.0, ""
+  saved, next_save, recorded, next_rec, seen, sizes = [], 0.5, 0, 0.0, 0, []
+  r0, t0 = resource.getrusage(resource.RUSAGE_SELF), time.monotonic()
   try:
     while time.monotonic() - t0 < args.seconds:
-      ctx.handleEventsTimeout(tv=0.1)
       el = time.monotonic() - t0
+      if cam is None:
+        try:
+          cam = Camera(usb1, ctx, vid, pid, size, args.fps, asm, verbose=(reconnects == 0 and down_since is None))
+          cam.start()
+          if down_since is not None:
+            down_total += time.monotonic() - down_since
+            reconnects += 1
+            print(f"  {el:6.1f} s: camera back ({reconnects} reconnects so far)")
+            down_since = None
+        except (usb1.USBError, LookupError, OSError) as e:
+          cam = None
+          if down_since is None:
+            down_since = time.monotonic()
+            print(f"  {el:6.1f} s: camera not available ({e}), retrying")
+          last_err = str(e)
+          time.sleep(0.5)
+          continue
+        except ValueError as e:
+          sys.exit(str(e))
+      try:
+        ctx.handleEventsTimeout(tv=0.1)
+      except usb1.USBError:
+        cam.failed = True
+      if cam.failed:
+        print(f"  {el:6.1f} s: camera dropped off the bus, reopening")
+        cam.close()
+        cam, down_since = None, time.monotonic()
+        asm.buf, asm.fid = bytearray(), None
+        continue
+
       if rec_dir and len(asm.frames) > seen and el >= next_rec:
         with open(os.path.join(rec_dir, f"{recorded:05d}_{el:08.2f}.jpg"), 'wb') as f:
           f.write(ensure_dht(asm.frames[-1]))
         recorded += 1
         next_rec = el + 1.0 / args.record
-      seen = len(asm.frames)
-      if len(asm.frames) > 200:  # keep memory flat on long runs; only the count and sizes matter afterwards
-        asm.sizes = getattr(asm, 'sizes', []) + [len(f) for f in asm.frames[:-1]]
-        asm.frames = asm.frames[-1:]
-        seen = 1
       if asm.frames and len(saved) < args.save and el >= next_save:
         path = os.path.join(args.out, f"frame_{len(saved)}.jpg")
         with open(path, 'wb') as f:
           f.write(ensure_dht(asm.frames[-1]))
         saved.append(path)
         next_save = el + args.seconds / max(args.save, 1)
+      if len(asm.frames) > 200:  # keep memory flat on long runs; only the sizes matter afterwards
+        sizes += [len(f) for f in asm.frames[:-1]]
+        asm.frames = asm.frames[-1:]
+      seen = len(asm.frames)
+  except KeyboardInterrupt:
+    print("stopped")
   finally:
-    running = False
-    for t in transfers:
-      try:
-        t.cancel()
-      except usb1.USBError:
-        pass
-    deadline = time.monotonic() + 1.0
-    while any(t.isSubmitted() for t in transfers) and time.monotonic() < deadline:
-      ctx.handleEventsTimeout(tv=0.05)
-    handle.setInterfaceAltSetting(vs_if, 0)
-    for intf in (vc_if, vs_if):
-      if intf is not None:
-        handle.releaseInterface(intf)
+    if cam is not None:
+      cam.close()
 
   el = time.monotonic() - t0
+  if down_since is not None:
+    down_total += time.monotonic() - down_since
   r1 = resource.getrusage(resource.RUSAGE_SELF)
   cpu = (r1.ru_utime - r0.ru_utime) + (r1.ru_stime - r0.ru_stime)
-  sizes = sorted(getattr(asm, 'sizes', []) + [len(f) for f in asm.frames])
+  sizes = sorted(sizes + [len(f) for f in asm.frames])
   n = len(sizes)
   print(f"\n{n} frames in {el:.1f} s = {n / el:.1f} fps (asked {args.fps}), {asm.dropped} dropped")
+  print(f"camera reconnects: {reconnects}, time without camera: {down_total:.1f} s" + (f" (last error: {last_err})" if last_err else ""))
   if sizes:
-    print(f"frame size: median {sizes[len(sizes) // 2] / 1024:.0f} kB, max {sizes[-1] / 1024:.0f} kB, " +
+    print(f"frame size: median {sizes[n // 2] / 1024:.0f} kB, max {sizes[-1] / 1024:.0f} kB, " +
           f"{sum(sizes) / el / 1024:.0f} kB/s over USB")
   print(f"CPU: {100 * cpu / el:.1f}% of one core")
-  for p in saved:
-    print("saved", p)
+  for path in saved:
+    print("saved", path)
   if rec_dir:
     print(f"recorded {recorded} frames to {rec_dir}")
 
