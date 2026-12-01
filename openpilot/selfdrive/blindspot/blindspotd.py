@@ -17,6 +17,7 @@ import signal
 import struct
 import subprocess
 import sys
+import threading
 import time
 from io import BytesIO
 from pathlib import Path
@@ -149,6 +150,20 @@ def main():
   params = Params()
   vid, pid = DEFAULT_VID_PID
   ctx = usb1.USBContext()
+  # USB events (the camera's frames) are handled on their own thread, so writing files, saving and the preview never
+  # keep the camera waiting: a stall longer than the queued transfers breaks the stream.
+  usb_stop = threading.Event()
+  usb_error = threading.Event()
+
+  def usb_events():
+    while not usb_stop.is_set():
+      try:
+        ctx.handleEventsTimeout(tv=0.05)
+      except usb1.USBError:
+        usb_error.set()
+        time.sleep(0.05)
+  usb_thread = threading.Thread(target=usb_events, name='blindspot_usb', daemon=True)
+  usb_thread.start()
   asm = FrameAssembler()
   cam = None
   record = params.get_bool("BlindspotCamRecord")
@@ -281,9 +296,9 @@ def main():
           next_open = now + reopen_delay(fail_streak)
           cloudlog.debug(f"blindspotd: camera not available: {e!r}")
           continue
-      try:
-        ctx.handleEventsTimeout(tv=0.1)
-      except usb1.USBError:
+      time.sleep(0.02)  # frames arrive on the USB thread
+      if usb_error.is_set():
+        usb_error.clear()
         cam.failed = True
       if not cam.failed and now - max(cam_opened_t, last_frame_t or 0.0) > NO_FRAME_REOPEN:
         # the camera can drop off and come back without libusb telling the open transfers (they just stop):
@@ -380,6 +395,8 @@ def main():
         cam.close()
       except Exception:
         pass
+    usb_stop.set()
+    usb_thread.join(timeout=1.0)
     if video is not None:
       try:
         video.close()  # writes the index, so the last file plays without repair

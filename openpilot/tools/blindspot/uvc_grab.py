@@ -28,7 +28,8 @@ REQ_OUT, REQ_IN = 0x21, 0xA1  # class request to an interface
 VS_FORMAT_MJPEG, VS_FRAME_MJPEG = 0x06, 0x07
 CS_INTERFACE = 0x24
 ISO_PACKETS = 128  # packets per isochronous transfer: 16 ms of microframes, ~60 Python callbacks a second
-NUM_TRANSFERS = 6
+NUM_TRANSFERS = 16  # 16 x 16 ms = 256 ms queued: the stream survives the reader stalling that long (a busy CPU at
+                    # startup, a slow write); 6 (96 ms) broke it
 TIMEOUT_MS = 1000
 STATUS_PATH = '/dev/shm/blindspot_status.json'  # read by the driving screen's camera icon (mici/onroad/blindspot_indicator.py)
 STATUS_EVERY = 0.5  # s
