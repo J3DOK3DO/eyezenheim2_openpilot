@@ -11,7 +11,7 @@ blindspotd to exit:
 - longer than MAX_FRAMES (1 hour) continues in drive_<time>_2.avi, ... (AVI files are limited to 1-2 GB)
 - the 1-minute files are deleted only after the joined file is complete, with every frame in it
 - a folder left half-done (the comma lost power mid-join) is joined again next time
-- with --unmount, unmounts the USB card at the end unless a new drive's blindspotd is already using it
+- with --unmount, unmounts the USB card at the end. While this runs (RUNNING_PATH), blindspotd leaves the card alone
 - STATUS_PATH tells the home screen it's saving, then saved (and whether the card can be pulled)
 """
 import argparse
@@ -29,7 +29,7 @@ from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 
 SEGMENT_RE = re.compile(r'^(\d{4})_(\d{6})\.avi$')
 MAX_FRAMES = 10 * 60 * 60  # 1 hour at 10 fps, ~450 MB
-PID_PATH = '/dev/shm/blindspotd.pid'
+RUNNING_PATH = '/dev/shm/blindspot_stitch.pid'
 STATUS_PATH = '/dev/shm/blindspot_stitch.json'
 
 
@@ -131,7 +131,7 @@ def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES, on_segment=None) -> 
   return outputs
 
 
-def blindspotd_running(pid_path: str = PID_PATH) -> bool:
+def stitch_running(pid_path: str = RUNNING_PATH) -> bool:
   try:
     pid = int(Path(pid_path).read_text())
     os.kill(pid, 0)
@@ -175,12 +175,22 @@ def main():
     os.nice(10)  # background work: stay out of the way of anything else
   except OSError:
     pass
-  card = args.unmount
-  result = stitch_all(args.out_dir, args.before, card=card)
-  removable = False
-  if args.unmount and not blindspotd_running():
-    storage.unmount_card()
-    removable = not storage.is_mounted()
+  try:
+    Path(RUNNING_PATH).write_text(str(os.getpid()))
+  except OSError:
+    pass
+  try:
+    card = args.unmount
+    result = stitch_all(args.out_dir, args.before, card=card)
+    removable = False
+    if args.unmount:
+      storage.unmount_card()
+      removable = not storage.is_mounted()
+  finally:
+    try:
+      os.remove(RUNNING_PATH)
+    except OSError:
+      pass
   if result is not None or removable:
     write_status('failed' if result is False else 'saved', 0, 0, card, card_removable=removable)
 

@@ -21,11 +21,13 @@ import time
 from io import BytesIO
 from pathlib import Path
 
+from opendbc.car.structs import car
+from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.blindspot import storage
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
-from openpilot.selfdrive.blindspot.stitch import PID_PATH
+from openpilot.selfdrive.blindspot import stitch
 from openpilot.tools.blindspot.uvc_grab import DEFAULT_VID_PID, Camera, FrameAssembler, ensure_dht, write_status
 
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
@@ -39,6 +41,8 @@ VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
 PREVIEW_FPS = 8.0
 STATUS_EVERY = 0.5
 PARAMS_EVERY = 2.0
+PARK_SAVE_AFTER = 2.0  # s in park before the drive's video is saved: many commas lose power when the car turns off,
+                       # so saving after offroad would never happen for them
 NO_FRAME_REOPEN = 3.0  # s without a frame from an open camera: treat it as gone and reopen it
 
 
@@ -89,15 +93,21 @@ def write_preview(rgba: bytes, counter: int, size: tuple[int, int] = PREVIEW_SIZ
     pass
 
 
-def start_stitch(out_dir: Path, unmount: bool) -> bool:
+def start_stitch(out_dir: Path, unmount: bool) -> subprocess.Popen | None:
+  """Join the finished drive's 1-minute videos into one file in the background (and unmount the card after)."""
   cmd = [sys.executable, '-m', 'openpilot.selfdrive.blindspot.stitch', str(out_dir),
-         '--before', time.strftime('rec_%Y%m%d_%H%M%S')] + (['--unmount'] if unmount else [])
+         '--before', time.strftime('rec_%Y%m%d_%H%M%S') + '~'] + (['--unmount'] if unmount else [])
   try:
-    subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return True
+    return subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
   except OSError as e:
     cloudlog.warning(f"blindspotd: couldn't start joining the videos: {e}")
-    return False
+    return None
+
+
+def card_busy(proc: subprocess.Popen | None) -> bool:
+  """A join (ours or one left from the last drive) still has the card: don't start recording to it."""
+  return (proc is not None and proc.poll() is None) or stitch.stitch_running()
 
 
 def main():
@@ -119,6 +129,11 @@ def main():
   next_card_check = 0.0
   total, last_frame_t, seen, recorded, previews, reconnects = 0, None, 0, 0, 0, 0
   cam_opened_t = 0.0
+  sm = messaging.SubMaster(['carState'])
+  park_since: float | None = None
+  paused = False  # in park and this drive's video saved: wait for the next drive
+  unsaved = False  # something recorded since the last save
+  stitch_proc: subprocess.Popen | None = None
   # The manager stops us with SIGINT when going offroad. Python raises KeyboardInterrupt wherever the main thread is,
   # and most of the time that's inside a libusb transfer callback, where ctypes prints and swallows it: we'd keep
   # running until the manager SIGKILLs us, without closing the video or writing "done". A flag is checked instead.
@@ -131,10 +146,7 @@ def main():
   t0 = time.monotonic()
   outcome = 'failed'
   cloudlog.info("blindspotd: started")
-  try:
-    Path(PID_PATH).write_text(str(os.getpid()))  # a join still running from the last drive leaves the card mounted
-  except OSError:
-    pass
+
   write_status('recording', 0, None, 0)
   try:
     while not stop:
@@ -149,7 +161,31 @@ def main():
             video.close()
             video = None
         next_params = now + PARAMS_EVERY
-      if record and not on_card and now >= next_card_check:
+      sm.update(0)
+      in_park = sm.seen['carState'] and sm['carState'].gearShifter == car.CarState.GearShifter.park
+      park_since = (park_since or now) if in_park else None
+      if paused and not in_park:
+        paused = False  # driving again: the next frame starts a new recording
+        cloudlog.info("blindspotd: out of park, recording again")
+      elif not paused and park_since is not None and now - park_since >= PARK_SAVE_AFTER and record:
+        paused = True
+        if video is not None:
+          try:
+            video.close()
+          except OSError:
+            pass
+          video = None
+        rec_dir = None
+        if unsaved and fmt == VIDEO:
+          stitch_proc = start_stitch(out_dir, on_card)  # joins, then unmounts the card
+          if stitch_proc is None and on_card:
+            storage.unmount_card()
+        elif on_card:
+          storage.unmount_card()
+          stitch.write_status('saved', 0, 0, True, card_removable=not storage.is_mounted())
+        out_dir, on_card, unsaved = storage.INTERNAL_DIR, False, False
+        cloudlog.info("blindspotd: parked, saving the video")
+      if record and not paused and not on_card and now >= next_card_check and not card_busy(stitch_proc):
         next_card_check = now + CARD_CHECK_EVERY
         if (card := storage.mount_card()) is not None:
           out_dir, on_card, rec_dir = card, True, None  # the next frame starts a new recording on the card
@@ -161,7 +197,7 @@ def main():
           next_card_check = now + 60.0  # a card is there but won't mount (exFAT/NTFS?): don't hammer it
           cloudlog.warning("blindspotd: USB card found but it won't mount, format it FAT32 or ext4")
       if now >= next_status:
-        write_status('reconnecting' if cam is None else 'recording', total,
+        write_status('parked' if paused else 'reconnecting' if cam is None else 'recording', total,
                      None if last_frame_t is None else now - last_frame_t, reconnects, storage='card' if on_card else 'internal')
         next_status = now + STATUS_EVERY
 
@@ -204,7 +240,7 @@ def main():
         last_frame_t = now
         frame = asm.frames[-1]
         video_frame = frame
-        if record and (fmt == VIDEO or now >= next_rec):
+        if record and not paused and (fmt == VIDEO or now >= next_rec):
           try:
             if rec_dir is None:
               out_dir.mkdir(parents=True, exist_ok=True)
@@ -227,11 +263,13 @@ def main():
               while next_video <= now:
                 video.write(ensure_dht(video_frame))
                 recorded_s += 1.0 / FPS
+                unsaved = True
                 next_video += 1.0 / FPS
             else:
               with open(rec_dir / f"{recorded:05d}_{now - t0:08.2f}.jpg", 'wb') as f:
                 f.write(ensure_dht(frame))
               recorded += 1
+              unsaved = True
               if recorded % 600 == 0:  # every ~5 min
                 storage.trim(out_dir, on_card, keep=rec_dir)
           except OSError as e:
@@ -271,13 +309,9 @@ def main():
         pass
     write_status(outcome, recorded if record else total, None, reconnects, storage='card' if on_card else 'internal',
                  video_s=recorded_s if (record and fmt == VIDEO) else None)
-    try:
-      os.remove(PID_PATH)
-    except OSError:
-      pass
     # join this drive's 1-minute videos into one file, in the background: it can take longer than the manager waits
     # for us. It unmounts the card when done.
-    if not (recorded_s > 0 and start_stitch(out_dir, on_card)) and on_card:
+    if not (unsaved and fmt == VIDEO and start_stitch(out_dir, on_card)) and on_card:
       storage.unmount_card()  # flush and release the card, so it can be pulled once parked
     for p in (PREVIEW_PATH,):
       try:

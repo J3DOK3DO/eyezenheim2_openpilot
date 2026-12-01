@@ -3,7 +3,9 @@
 Status: stage 1 done (capture, recording, side view, status icon, USB card storage). Stages 2+ are this plan.
 
 Recordings are video by default (BlindspotCamFormat 0: MJPEG .avi at 10 fps, written as 1-minute files while driving
-and joined into one drive_<time>.avi per drive after it (stitch.py, in the background; 1-hour max per file), the camera's JPEGs
+and joined into one drive_<time>.avi per drive (stitch.py, in the background; 1-hour max per file) as soon as the car
+is in park for 2 s, since many commas lose power when the car turns off. Recording pauses in park and starts a new
+folder when you drive off. The driving screen shows "Saving video" / "Video saved" / "Card safe to pull"), the camera's JPEGs
 stored as they are, ~450 MB/hour, play in VLC), or 2 JPEG frames a second for detector tests (format 1, ~200 MB/hour).
 They go to a USB card or flash drive on the hub when one is plugged in (FAT32 or ext4; the AGNOS kernel
 has no exFAT), mounted at /data/media/0/blindspot_card, kept until the card is 90% full. Without one they go to

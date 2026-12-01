@@ -1,6 +1,7 @@
 """Home screen status-bar icon while the blind-spot camera's video is being saved after a drive.
 
-After you park, stitch.py joins the drive's 1-minute videos into one file (and unmounts the USB card). This shows:
+The same messages show on the driving screen once you're in park (blindspot_indicator.py); this is for commas that
+stay powered after the car turns off. After you park, stitch.py joins the drive's 1-minute videos into one file (and unmounts the USB card). This shows:
 - "Saving video": a pulsing white camera, while it works
 - "Video saved": a green camera for a few seconds after
 - "Card safe to pull": green, for two minutes, when the USB card has been unmounted
@@ -14,38 +15,18 @@ import time
 import raylib_nb as rl
 
 from openpilot.selfdrive.blindspot.stitch import STATUS_PATH
-from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import camera_polygons
+from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import SAVE_HIDDEN as HIDDEN, SAVED, SAVING, camera_polygons
+from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import classify_save as classify
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.polygon import draw_polygon
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
-HIDDEN, SAVING, SAVED, FAILED = 'hidden', 'saving', 'saved', 'failed'
-STALE_S = 20.0  # stitch.py writes after every minute of video joined, well under a second each
-SAVED_SHOW_S = 10.0
-CARD_SHOW_S = 120.0
-FAILED_SHOW_S = 15.0
 READ_EVERY = 0.5
 ICON_H = 30
 FONT_SIZE = 26
 GREEN = rl.Color(80, 220, 120, 255)
 AMBER = rl.Color(255, 170, 40, 255)
-
-
-def classify(status: dict | None, now: float) -> tuple[str, str]:
-  if not status:
-    return HIDDEN, ""
-  age = now - float(status.get('time', 0))
-  state = status.get('state')
-  if state == 'saving':
-    return (SAVING, "Saving video") if age < STALE_S else (HIDDEN, "")
-  if state == 'saved':
-    if status.get('card_removable'):
-      return (SAVED, "Card safe to pull") if age < CARD_SHOW_S else (HIDDEN, "")
-    return (SAVED, "Video saved") if age < SAVED_SHOW_S else (HIDDEN, "")
-  if state == 'failed':
-    return (FAILED, "Video kept in pieces") if age < FAILED_SHOW_S else (HIDDEN, "")
-  return HIDDEN, ""
 
 
 class VideoSaveIcon(Widget):

@@ -6,6 +6,10 @@ if the video stops (camera dropped off the bus, or the grabber died) it turns so
 test drive isn't wasted. Nothing shows when no recording has run since boot, and a finished one shows a short
 "saved" note.
 
+Parked: after 2 s in park, blindspotd stops recording and the drive's video is joined into one file (stitch.py, status in
+/dev/shm/blindspot_stitch.json), since many commas lose power when the car turns off. The pill says "Saving video",
+then "Video saved", or "Card safe to pull" once the USB card is unmounted.
+
 Side view: blindspotd writes a small mirrored RGBA frame to /dev/shm (decoded there, so the UI only uploads
 160x120 pixels a few times a second). BlindspotCamView: 0 off, 1 while the left blinker is on, 2 always.
 """
@@ -22,6 +26,7 @@ from openpilot.system.ui.lib.polygon import draw_polygon
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 STATUS_PATH = '/dev/shm/blindspot_status.json'
+SAVE_STATUS_PATH = '/dev/shm/blindspot_stitch.json'  # stitch.STATUS_PATH
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter
 PREVIEW_STALE_S = 1.0  # no new preview frame for this long: don't show a frozen picture
@@ -33,9 +38,32 @@ NO_VIDEO_S = 3.0  # no frame for this long: the camera stopped
 DONE_SHOW_S = 8.0  # how long "saved" stays up after a recording ends
 ICON_H = 22
 
-OFF, RECORDING, NO_VIDEO, DONE = 'off', 'recording', 'no_video', 'done'
+OFF, RECORDING, NO_VIDEO, DONE, PARKED = 'off', 'recording', 'no_video', 'done', 'parked'
+SAVE_HIDDEN, SAVING, SAVED, SAVE_FAILED = 'hidden', 'saving', 'saved', 'failed'
+SAVE_STALE_S = 20.0  # stitch.py writes after every minute of video joined, well under a second each
+SAVED_SHOW_S = 10.0
+CARD_SHOW_S = 120.0
+SAVE_FAILED_SHOW_S = 15.0
+GREEN = rl.Color(80, 220, 120, 255)
 RED = rl.Color(255, 50, 50, 255)
 WARN = rl.Color(255, 176, 0, 255)
+
+
+def classify_save(status: dict | None, now: float) -> tuple[str, str]:
+  """(state, message) for saving the drive's video after parking, from stitch.py's status."""
+  if not status:
+    return SAVE_HIDDEN, ""
+  age = now - float(status.get('time', 0))
+  state = status.get('state')
+  if state == 'saving':
+    return (SAVING, "Saving video") if age < SAVE_STALE_S else (SAVE_HIDDEN, "")
+  if state == 'saved':
+    if status.get('card_removable'):
+      return (SAVED, "Card safe to pull") if age < CARD_SHOW_S else (SAVE_HIDDEN, "")
+    return (SAVED, "Video saved") if age < SAVED_SHOW_S else (SAVE_HIDDEN, "")
+  if state == 'failed':
+    return (SAVE_FAILED, "Video kept in pieces") if age < SAVE_FAILED_SHOW_S else (SAVE_HIDDEN, "")
+  return SAVE_HIDDEN, ""
 
 
 def classify(status: dict | None, now: float) -> tuple[str, str]:
@@ -56,6 +84,8 @@ def classify(status: dict | None, now: float) -> tuple[str, str]:
     return (NO_VIDEO, "Blind-spot cam: recording stopped") if age < 600 else (OFF, "")
   if age > STALE_S:
     return (NO_VIDEO, "Blind-spot cam: recorder not running") if age < 600 else (OFF, "")
+  if state == 'parked':
+    return PARKED, ""  # not recording while in park
   last = status.get('last_frame_age')
   if state == 'reconnecting' or last is None or last > NO_VIDEO_S:
     return NO_VIDEO, "Blind-spot cam: no video"
@@ -73,6 +103,7 @@ class BlindspotIndicator:
   def __init__(self):
     self._checked = 0.0
     self._status: dict | None = None
+    self._save_status: dict | None = None
     self._mtime = 0.0
     self._view = 0
     self._view_checked = -VIEW_PARAM_EVERY
@@ -133,6 +164,11 @@ class BlindspotIndicator:
       return
     self._checked = now
     try:
+      with open(SAVE_STATUS_PATH) as f:
+        self._save_status = json.load(f)
+    except (OSError, ValueError):
+      self._save_status = None
+    try:
       mtime = os.stat(STATUS_PATH).st_mtime
       if mtime != self._mtime:
         with open(STATUS_PATH) as f:
@@ -143,8 +179,13 @@ class BlindspotIndicator:
 
   def render(self, icon_pos: rl.Vector2, content: rl.Rectangle) -> None:
     self._read()
-    state, message = classify(self._status, time.monotonic())  # CLOCK_MONOTONIC is shared by all processes
-    if state == OFF:
+    now = time.monotonic()  # CLOCK_MONOTONIC is shared by all processes
+    state, message = classify(self._status, now)
+    save, save_message = classify_save(self._save_status, now)
+    if save != SAVE_HIDDEN:
+      self._draw_pill(content, save_message, {SAVING: rl.Color(40, 40, 40, 225), SAVED: rl.Color(0, 90, 30, 215)}.get(
+        save, rl.Color(150, 90, 0, 225)))
+    if state in (OFF, PARKED):
       return
     screen = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
     x, y = icon_pos.x, icon_pos.y + 2
@@ -166,12 +207,15 @@ class BlindspotIndicator:
       rl.draw_text_ex(tag_font, "SD", rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
       rl.draw_text_ex(tag_font, "SD", rl.Vector2(tx, y), 18, 0, rl.WHITE)
 
-    if message:
-      font = gui_app.font(FontWeight.SEMI_BOLD)
-      size = 22
-      ext = measure_text_cached(font, message, size, 0)
-      w, h = ext.x + 28, ext.y + 10
-      box = rl.Rectangle(content.x + (content.width - w) / 2, content.y + 70, w, h)
-      fill = rl.Color(0, 90, 30, 215) if state == DONE else rl.Color(150, 20, 20, 225)
-      rl.draw_rectangle_rounded(box, 0.5, 8, fill)
-      rl.draw_text_ex(font, message, rl.Vector2(box.x + 14, box.y + 5), size, 0, rl.WHITE)
+    if message and save == SAVE_HIDDEN:
+      self._draw_pill(content, message, rl.Color(0, 90, 30, 215) if state == DONE else rl.Color(150, 20, 20, 225))
+
+  @staticmethod
+  def _draw_pill(content: rl.Rectangle, message: str, fill: rl.Color) -> None:
+    font = gui_app.font(FontWeight.SEMI_BOLD)
+    size = 22
+    ext = measure_text_cached(font, message, size, 0)
+    w, h = ext.x + 28, ext.y + 10
+    box = rl.Rectangle(content.x + (content.width - w) / 2, content.y + 70, w, h)
+    rl.draw_rectangle_rounded(box, 0.5, 8, fill)
+    rl.draw_text_ex(font, message, rl.Vector2(box.x + 14, box.y + 5), size, 0, rl.WHITE)

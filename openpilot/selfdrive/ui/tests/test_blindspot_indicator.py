@@ -29,3 +29,9 @@ def test_done_message_names_the_card():
 def test_done_message_video():
   st = {'state': 'done', 'time': 100.0, 'frames': 0, 'storage': 'internal', 'video_s': 330.0}
   assert classify(st, 101.0) == (DONE, "Blind-spot cam saved 6 min of video")
+
+
+def test_parked_shows_no_icon():
+  from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import PARKED
+  st = {'state': 'parked', 'time': 100.0, 'frames': 10, 'last_frame_age': 0.1}
+  assert classify(st, 100.5) == (PARKED, "")

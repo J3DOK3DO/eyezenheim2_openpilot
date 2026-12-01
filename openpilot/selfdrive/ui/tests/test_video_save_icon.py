@@ -1,4 +1,5 @@
-from openpilot.selfdrive.ui.mici.layouts.video_save_icon import FAILED, HIDDEN, SAVED, SAVING, classify
+from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import SAVE_FAILED as FAILED, SAVE_HIDDEN as HIDDEN, SAVED, SAVING
+from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import classify_save as classify
 
 
 def test_classify():
