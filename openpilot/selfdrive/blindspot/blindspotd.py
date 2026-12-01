@@ -276,6 +276,8 @@ def main():
         except Exception as e:  # anything from a camera half on the bus: retry, never crash the recorder
           cam = None
           fail_streak += 1
+          if fail_streak <= 3 or fail_streak % 10 == 0:
+            cloudlog.warning(f"blindspotd: camera not available ({fail_streak} in a row): {e!r}")
           next_open = now + reopen_delay(fail_streak)
           cloudlog.debug(f"blindspotd: camera not available: {e!r}")
           continue
@@ -294,8 +296,13 @@ def main():
         next_open = now + reopen_delay(fail_streak)
         if fail_streak <= 3 or fail_streak % 10 == 0:
           delay = reopen_delay(fail_streak)
-          cloudlog.warning(f"blindspotd: camera dropped off the bus, reopening in {delay:.1f} s ({fail_streak} in a row)")
+          why = getattr(cam, "fail_reason", "") or "no frames"
+          cloudlog.warning(f"blindspotd: camera dropped ({why}), reopening in {delay:.1f} s ({fail_streak} in a row)")
         try:
+          if fail_streak in (3, 6) and hasattr(cam, "reset"):
+            # sessions keep dying right away: reset the camera, which also frees any USB bandwidth left reserved
+            cloudlog.warning("blindspotd: resetting the camera")
+            cam.reset()
           cam.close()
         except Exception:
           pass

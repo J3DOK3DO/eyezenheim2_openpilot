@@ -195,6 +195,7 @@ class Camera:
     self.claimed: list[int] = []
     self.running = False
     self.failed = False
+    self.fail_reason = ""  # why the session failed, for the log
     self.vs_if = None
     self.iso = False
     try:
@@ -290,17 +291,24 @@ class Camera:
         self.asm.feed(bytes(t.getBuffer()[:t.getActualLength()]))
     elif st in (usb1.TRANSFER_NO_DEVICE, usb1.TRANSFER_ERROR):
       self.failed = True  # camera dropped off the bus: the main loop reopens it
+      self.fail_reason = self.fail_reason or ("transfer: no device" if st == usb1.TRANSFER_NO_DEVICE else "transfer error")
       return
     if self.running:
       try:
         t.submit()
-      except self.usb1.USBError:
+      except self.usb1.USBError as e:
         self.failed = True
+        self.fail_reason = self.fail_reason or f"resubmit: {e}"
 
   def start(self):
     self.running = True
-    for t in self.transfers:
-      t.submit()
+    try:
+      for t in self.transfers:
+        t.submit()
+    except self.usb1.USBError as e:
+      # e.g. the host has no isochronous bandwidth left for it: fail this session, the caller reopens later
+      self.failed = True
+      self.fail_reason = f"submit: {e}"
 
   def close(self):
     self.running = False
@@ -316,7 +324,7 @@ class Camera:
       except self.usb1.USBError:
         break
     try:
-      if self.vs_if is not None and not self.failed:  # a camera that dropped off can't answer: just let go of it
+      if self.vs_if is not None:  # alt 0 hands the isochronous bandwidth back to the host
         self.handle.setInterfaceAltSetting(self.vs_if, 0)
       for intf in self.claimed:
         self.handle.releaseInterface(intf)
@@ -324,6 +332,13 @@ class Camera:
       pass
     try:
       self.handle.close()
+    except self.usb1.USBError:
+      pass
+
+  def reset(self):
+    """USB-reset the camera: it re-enumerates with nothing reserved, for when sessions keep failing."""
+    try:
+      self.handle.resetDevice()
     except self.usb1.USBError:
       pass
 

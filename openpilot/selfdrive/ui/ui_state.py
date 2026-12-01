@@ -13,7 +13,8 @@ from openpilot.selfdrive.ui.lib.prime_state import PrimeState
 from openpilot.selfdrive.ui.lib.notifications import Notifications
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.hardware import HARDWARE, PC
-from openpilot.common.hardware.usb import cable_connected, get_usb_state, is_chestnut_usb_id, usb_host_connected, usb_speaker_present
+from openpilot.common.hardware.usb import (cable_connected, get_usb_state, is_chestnut_usb_id, port_peripherals, usb_host_connected,
+                                           usb_speaker_present)
 from openpilot.selfdrive.modeld.helpers import chestnut_compiled
 from openpilot.selfdrive.selfdrived.alertmanager import OFFROAD_ALERTS
 
@@ -234,8 +235,10 @@ class UIState(UIStateSP):
         self._started_frame = self.sm.frame
         self.started_time = time.monotonic()
         self.chestnut_present = self.sm["deviceState"].chestnutPresent or (self.chestnut_compiled and self.usb_connected and not usb_host_connected())
-        if usb_speaker_present() and not self.sm["deviceState"].chestnutPresent:  # speaker alone on the port: modeld
-          self.chestnut_present = False  # skips the chestnut, no chestnut icon (on a hub with the speaker it has priority)
+        if (usb_speaker_present() or port_peripherals()) and not self.sm["deviceState"].chestnutPresent:
+          # other USB devices on the port (speaker, hub with a webcam or card reader) and no chestnut: modeld skips it,
+          # so no "Chestnut connecting" / "Chestnut disconnected". A chestnut that shows up late still counts (below).
+          self.chestnut_present = False
 
       for callback in self._offroad_transition_callbacks:
         callback()
@@ -252,6 +255,8 @@ class UIState(UIStateSP):
       return
 
     model_seen = self.received_since_started("modelV2")
+    if not self.chestnut_present and detected and time.monotonic() - self.started_time < 30.:
+      self.chestnut_present = True  # a chestnut on a hub can enumerate a few seconds after the start (modeld waits for it)
     if not self.chestnut_present:
       self.chestnut_state = ChestnutState.DISCONNECTED
     elif not self.chestnut_compiled:
