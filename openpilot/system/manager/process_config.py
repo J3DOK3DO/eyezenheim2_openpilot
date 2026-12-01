@@ -59,6 +59,9 @@ def qcomgps(started: bool, params: Params, CP: car.CarParams) -> bool:
 def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
   return True
 
+def map_stop_signs(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return started and params.get_bool("MapStopSigns")
+
 def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
 
@@ -164,6 +167,7 @@ procs = [
   PythonProcess("lateral_maneuversd", "openpilot.tools.lateral_maneuvers.lateral_maneuversd", lat_maneuver),
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),
   PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", honda_objects),
+  PythonProcess("map_stopsd", "openpilot.selfdrive.controls.map_stopsd", map_stop_signs),
   PythonProcess("blindspotd", "openpilot.selfdrive.blindspot.blindspotd", blindspot_cam),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),

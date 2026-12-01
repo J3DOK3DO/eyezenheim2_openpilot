@@ -10,6 +10,8 @@ Two triggers, both only with no lead car at or before the stop:
   - rolling stop (unless CaliforniaStop is on): the model plans to slow below ROLL_V close ahead while we are at moderate speed,
     AND the car's own Traffic Sign Recognition reported a stop sign within SIGN_MEMORY (fresh messages only).
     Without that confirmation (other cars, decoder not running, stale data) no stop-sign stop happens.
+    With MapStopSigns on, a stop sign on our road in OpenStreetMap (map_stopsd) confirms it too, and starts a gentle
+    slowdown earlier (see MAP_* below).
     Once committed, the stop point is latched by odometry and held until standstill + HOLD_TIME, because the
     model plans to accelerate through and would otherwise pull the car along. The braking tapers off over the last
     ~7 mph (TAIL_V) so the stop settles gently instead of ending with a dip-and-rebound.
@@ -20,10 +22,13 @@ Only ever adds braking, never throttle: the output is min(model accel, assist co
 (speed-dependent, -3.0 m/s2 at speed easing to -1.8 near standstill) and jerk-limited. Gas, a lead appearing before the
 stop, leaving Experimental Mode or disengaging cancels it. Any internal error disables it for the drive.
 """
+import time
+
 import numpy as np
 
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.controls.lib.map_stops import read_status as read_map_stop
 
 STOP_V = 0.3  # m/s: model speed treated as a planned full stop
 STOP_FRACTION = 0.90  # aim for 90% of the model's stopping distance ...
@@ -82,6 +87,19 @@ LEAD_CLEARANCE = 5.0  # m: a lead within stop point + this means the stop is for
 TSR_SERVICE = 'customReservedRawData1'  # honda_objectd: header (version=2, tsr_code) + tracked objects
 TSR_VERSION, TSR_STOP = 2, 121  # car's Traffic Sign Recognition code for a stop sign
 SIGN_MEMORY = 3.0  # s: a stop sign recognised this recently confirms a rolling stop as a stop sign
+# Map stop signs (MapStopSigns, map_stopsd): a stop sign on our road ahead in OpenStreetMap. Drive 0000002d (11:31-11:33):
+# the car's TSR never reported the two stop signs, the model planned rolling stops, and the driver braked at -4.1 m/s2.
+# - it confirms the model's rolling stop like a TSR stop sign does, when it's within the rolling-stop range (+ slack)
+# - and, coming in faster, it starts a gentle slowdown early, down to MAP_TARGET_V by MAP_MARGIN before the mapped
+#   stop. The full stop itself is still only made where the model plans its rolling stop (map positions are only as
+#   good as GPS, a few metres), so a stale map at worst slows us to ~7 mph; gas cancels.
+MAP_CONFIRM_SLACK = 40.0  # m beyond ROLL_MAX_DIST
+MAP_TARGET_V = 3.0  # m/s (~7 mph): where the early slowdown hands over to the model's stop
+MAP_MARGIN = 12.0  # m before the mapped stop to be down to MAP_TARGET_V
+MAP_ENGAGE = -0.5  # m/s2: start once the slowdown needs at least this much
+MAP_MAX_DECEL = 1.5  # m/s2
+MAP_MAX_DIST = 250.0  # m
+MAP_READ_EVERY = 0.25  # s
 SIGN_COMFORT_DECEL = 2.2  # m/s2: if the sign is confirmed late, stop a little closer (never past the slow point) rather than brake harder
 SIGN_SLOW_POINT_GAP = 1.0  # m: the stop is always at least this far before the model's slow point
 # stop signs aim half as far short of the model's slow point as lights do (lights: 90% - 4.5 m, ~8 m short at 35 m).
@@ -148,6 +166,10 @@ class StopLineAssist:
     self.t = 0.0
     self.sign_seen_t = -1e9
     self.tsr_mono = 0
+    self.map_enabled = self.params.get_bool("MapStopSigns")
+    self.map_stop_at: float | None = None  # odometer position of the mapped stop sign ahead
+    self.map_time = 0.0
+    self.map_next_read = 0.0
 
   # ------------------------------------------------------------ triggers
   @staticmethod
@@ -239,7 +261,48 @@ class StopLineAssist:
       self.sign_seen_t = self.t
 
   def _sign_confirmed(self) -> bool:
-    return self.t - self.sign_seen_t < SIGN_MEMORY
+    return self.t - self.sign_seen_t < SIGN_MEMORY or self._map_confirms()
+
+  # ------------------------------------------------------------ map stop signs
+  def _update_map(self, v_ego: float, now: float | None = None) -> None:
+    """Take the latest map stop as an odometer position, so it moves smoothly between the once-a-second updates."""
+    if not self.map_enabled:
+      self.map_stop_at = None
+      return
+    now = time.monotonic() if now is None else now
+    if now < self.map_next_read:
+      return
+    self.map_next_read = now + MAP_READ_EVERY
+    d = read_map_stop(now)
+    if d is None:
+      self.map_stop_at = None
+      return
+    if d['time'] == self.map_time:
+      return
+    self.map_time = d['time']
+    if d.get('stop_dist') is not None and d.get('stop_sure'):
+      self.map_stop_at = self.odo + float(d['stop_dist']) - max(v_ego, 0.0) * max(now - float(d['time']), 0.0)
+    else:
+      self.map_stop_at = None
+
+  def _map_remaining(self) -> float | None:
+    return None if self.map_stop_at is None else self.map_stop_at - self.odo
+
+  def _map_confirms(self) -> bool:
+    rem = self._map_remaining()
+    return rem is not None and 0.0 < rem < ROLL_MAX_DIST + MAP_CONFIRM_SLACK
+
+  def _map_slowdown(self, sm, v_ego: float) -> float | None:
+    """Gentle early slowdown toward a mapped stop sign on our road."""
+    rem = self._map_remaining()
+    if rem is None or not (MAP_MARGIN < rem < MAP_MAX_DIST) or v_ego <= MAP_TARGET_V or not self.sign_enabled:
+      return None
+    if self._lead_before(sm, rem):
+      return None
+    a = -(v_ego * v_ego - MAP_TARGET_V * MAP_TARGET_V) / (2.0 * max(rem - MAP_MARGIN, 1.0))
+    if a > MAP_ENGAGE:
+      return None
+    return max(a, -MAP_MAX_DECEL)
 
   # ------------------------------------------------------------ update
   def _target(self, sm, v_ego: float) -> float | None:
@@ -280,7 +343,7 @@ class StopLineAssist:
         self.sign_stop_at = self.odo + dist
         self.hold_t = self.latch_t = 0.0
         return _sign_decel(v_ego, dist)
-    return None
+    return self._map_slowdown(sm, v_ego)
 
   def update(self, sm, v_ego: float, a_e2e: float) -> float:
     """Returns the e2e acceleration with the assist applied (never higher than a_e2e)."""
@@ -288,6 +351,7 @@ class StopLineAssist:
       self.enabled = self.params.get_bool("StopLineAssist")
       self.sign_enabled = not self.params.get_bool("CaliforniaStop")
       self.wet = self.params.get_bool("WetRoads") and self.params.get_bool("WetRoadsAuto")
+      self.map_enabled = self.params.get_bool("MapStopSigns")
     self.counter += 1
     self.t += self.dt
     self.odo += max(v_ego, 0.0) * self.dt
@@ -296,6 +360,7 @@ class StopLineAssist:
     if self.enabled and not self.failed:
       try:
         self._update_sign(sm)
+        self._update_map(v_ego)
         target = self._target(sm, v_ego)
       except Exception:
         cloudlog.exception("stop_line_assist: disabled after an error")

@@ -157,6 +157,12 @@ sections:
     description: 'On: at stop signs the car does the model''s rolling stop (slows to ~5 mph and goes). Off (default): when the
       car''s own camera recognises a stop sign, the car makes a full stop a few metres before the line, holds ~1 s, then the
       model drives on. Needs Stop-Line Assist.'
+  - key: MapStopSigns
+    widget: toggle
+    title: Map Stop Signs
+    description: "Use OpenStreetMap's stop signs too: a stop sign on your road confirms the stop even when the car's camera
+      misses it, and the car starts slowing gently earlier, to about 7 mph before the sign. The full stop is still made
+      where the driving model plans it. Downloads small map tiles for the roads you drive (needs internet the first time)."
   - key: WetRoadsAuto
     widget: toggle
     title: Wet Roads Mode

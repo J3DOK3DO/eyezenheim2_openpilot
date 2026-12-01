@@ -1,0 +1,282 @@
+"""Stop signs (and traffic signals) ahead on our road, from OpenStreetMap.
+
+Why: in Experimental Mode the driving model often plans a rolling stop at a stop sign, and stop_line_assist only turns
+that into a full stop when the car's Traffic Sign Recognition confirms a stop sign. On 2026-12-01 (route 0000002d,
+11:31-11:33) the car's TSR never reported one (5,014 messages, all other codes) and the driver had to brake at two stop
+signs, at up to -4.1 m/s2. A mapped stop sign on our road confirms it instead, and lets us start slowing earlier.
+
+Data: OSM nodes highway=stop / highway=traffic_signals and the roads (ways) they sit on, fetched per tile (0.02 deg,
+~2 km) from the Overpass API by map_stopsd and cached on disk; a tile is fetched once (refreshed after a month), so
+known roads work offline.
+
+Which stops are ours ("sure"); anything unclear is left out, since a wrong stop would brake for nothing:
+- the node has stop=all (all-way stop), or a direction=forward/backward tag that matches our direction on that way
+- or it's an approach node (on one road only) with an intersection just after it in our direction
+- or it's on the intersection node itself, with no direction, and every crossing road is a bigger road class than ours
+  (a side street meeting a main road: the stop is the side street's). Otherwise (we might be the main road) it's
+  ambiguous and ignored.
+Signals are reported (distance only), never braked for here: the map can't say whether the light is red.
+"""
+import json
+import math
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+TILE_DEG = 0.02
+TILE_MAX_AGE = 30 * 86400  # s: refetch a tile after a month
+CACHE_DIR = Path('/data/media/0/osm_stops')
+MAP_STOP_PATH = '/dev/shm/map_stop.json'  # map_stopsd -> stop_line_assist
+OVERPASS_URL = 'https://overpass-api.de/api/interpreter'
+ROAD_RANK = {  # bigger number: bigger road
+  'motorway': 9, 'trunk': 8, 'primary': 7, 'secondary': 6, 'tertiary': 5, 'unclassified': 3, 'residential': 3,
+  'living_street': 2, 'service': 1,
+  'motorway_link': 8, 'trunk_link': 7, 'primary_link': 6, 'secondary_link': 5, 'tertiary_link': 4,
+}
+MATCH_DIST = 20.0  # m: our position must be this close to the road
+MATCH_ANGLE = 35.0  # deg: our heading within this of the road's
+CONTINUE_ANGLE = 35.0  # deg: at the end of a road, continue onto one going this straight
+LOOKAHEAD = 300.0  # m
+APPROACH_GAP = 35.0  # m: an approach stop node is ours if an intersection follows within this
+M_PER_DEG_LAT = 110_540.0
+M_PER_DEG_LON = 111_320.0
+
+
+def tile_of(lat: float, lon: float) -> tuple[int, int]:
+  return math.floor(lat / TILE_DEG), math.floor(lon / TILE_DEG)
+
+
+def tile_bbox(tile: tuple[int, int]) -> tuple[float, float, float, float]:
+  """(south, west, north, east)"""
+  return tile[0] * TILE_DEG, tile[1] * TILE_DEG, (tile[0] + 1) * TILE_DEG, (tile[1] + 1) * TILE_DEG
+
+
+def overpass_query(tile: tuple[int, int]) -> str:
+  s, w, n, e = tile_bbox(tile)
+  roads = '|'.join(ROAD_RANK)
+  return (f'[out:json][timeout:60];way["highway"~"^({roads})$"]({s:.5f},{w:.5f},{n:.5f},{e:.5f});'
+          '(._;>;);out body qt;')
+
+
+def compact_tile(osm: dict) -> dict:
+  """Overpass JSON -> what we keep: node coords, roads (rank, oneway, node ids) and the stop/signal nodes."""
+  nodes, ways, stops = {}, [], {}
+  for el in osm.get('elements', []):
+    tags = el.get('tags', {})
+    if el['type'] == 'node':
+      nodes[str(el['id'])] = [round(el['lat'], 7), round(el['lon'], 7)]
+      hw = tags.get('highway')
+      if hw in ('stop', 'traffic_signals'):
+        d = tags.get('direction') or tags.get('traffic_signals:direction')
+        stops[str(el['id'])] = {'k': 'stop' if hw == 'stop' else 'signal',
+                                'dir': d if d in ('forward', 'backward') else None,
+                                'all': tags.get('stop') == 'all'}
+    elif el['type'] == 'way':
+      oneway = tags.get('oneway') in ('yes', 'true', '1') or tags.get('highway') == 'motorway' or \
+        tags.get('junction') == 'roundabout'
+      ways.append([ROAD_RANK.get(tags.get('highway'), 0), oneway, [str(n) for n in el.get('nodes', [])]])
+  return {'fetched': time.time(), 'nodes': nodes, 'ways': ways, 'stops': stops}
+
+
+def load_tile(tile: tuple[int, int], cache_dir: Path = CACHE_DIR) -> dict | None:
+  try:
+    return json.loads((cache_dir / f"{tile[0]}_{tile[1]}.json").read_text())
+  except (OSError, ValueError):
+    return None
+
+
+def save_tile(tile: tuple[int, int], data: dict, cache_dir: Path = CACHE_DIR) -> None:
+  cache_dir.mkdir(parents=True, exist_ok=True)
+  tmp = cache_dir / f"{tile[0]}_{tile[1]}.json.tmp"
+  tmp.write_text(json.dumps(data, separators=(',', ':')))
+  tmp.replace(cache_dir / f"{tile[0]}_{tile[1]}.json")
+
+
+def tile_stale(data: dict | None, now: float | None = None) -> bool:
+  return data is None or (now or time.time()) - float(data.get('fetched', 0)) > TILE_MAX_AGE
+
+
+@dataclass
+class StopAhead:
+  dist: float  # m along our road
+  node: str
+  sure: bool
+
+
+class RoadMap:
+  """The roads and stops of the loaded tiles, merged."""
+
+  def __init__(self, tiles: list[dict]):
+    self.nodes: dict[str, list] = {}
+    self.stops: dict[str, dict] = {}
+    self.ways: list = []
+    seen = set()
+    for t in tiles:
+      self.nodes.update(t['nodes'])
+      self.stops.update(t['stops'])
+      for w in t['ways']:
+        key = (w[0], tuple(w[2]))
+        if key not in seen:  # a road crossing a tile edge comes in both tiles
+          seen.add(key)
+          self.ways.append(w)
+    self.node_ways: dict[str, list[int]] = {}
+    for wi, w in enumerate(self.ways):
+      for n in w[2]:
+        self.node_ways.setdefault(n, []).append(wi)
+    seg_a, seg_b, seg_w, seg_i = [], [], [], []
+    for wi, w in enumerate(self.ways):
+      ids = [n for n in w[2] if n in self.nodes]
+      for i in range(len(ids) - 1):
+        seg_a.append(self.nodes[ids[i]])
+        seg_b.append(self.nodes[ids[i + 1]])
+        seg_w.append(wi)
+        seg_i.append(w[2].index(ids[i]))
+    self.seg_a = np.array(seg_a, dtype=np.float64).reshape(-1, 2)
+    self.seg_b = np.array(seg_b, dtype=np.float64).reshape(-1, 2)
+    self.seg_w = np.array(seg_w, dtype=np.int64)
+    self.seg_i = np.array(seg_i, dtype=np.int64)
+
+  # local metres around a point
+  @staticmethod
+  def _xy(latlon, lat0: float, lon0: float) -> np.ndarray:
+    ll = np.asarray(latlon, dtype=np.float64)
+    return np.stack([(ll[..., 1] - lon0) * M_PER_DEG_LON * math.cos(math.radians(lat0)),
+                     (ll[..., 0] - lat0) * M_PER_DEG_LAT], axis=-1)
+
+  def _heading(self, a: str, b: str) -> float:
+    """deg clockwise from north, node a -> b"""
+    (la, lo), (lb, lob) = self.nodes[a], self.nodes[b]
+    dx = (lob - lo) * M_PER_DEG_LON * math.cos(math.radians(la))
+    dy = (lb - la) * M_PER_DEG_LAT
+    return math.degrees(math.atan2(dx, dy)) % 360
+
+  def _dist(self, a: str, b: str) -> float:
+    (la, lo), (lb, lob) = self.nodes[a], self.nodes[b]
+    return math.hypot((lob - lo) * M_PER_DEG_LON * math.cos(math.radians(la)), (lb - la) * M_PER_DEG_LAT)
+
+  def match(self, lat: float, lon: float, bearing: float):
+    """(way index, index of the segment's first node in that way, +1/-1 our direction along the way, metres from our
+    position to the next node in our direction), or None."""
+    if not len(self.seg_a):
+      return None
+    a, b = self._xy(self.seg_a, lat, lon), self._xy(self.seg_b, lat, lon)
+    ab = b - a
+    L2 = np.maximum((ab ** 2).sum(1), 1e-6)
+    u = np.clip(-(a * ab).sum(1) / L2, 0.0, 1.0)  # projection of our position (the origin)
+    proj = a + ab * u[:, None]
+    d = np.hypot(proj[:, 0], proj[:, 1])
+    head = np.degrees(np.arctan2(ab[:, 0], ab[:, 1])) % 360
+    diff_fwd = np.abs((head - bearing + 180) % 360 - 180)
+    diff_rev = 180 - diff_fwd
+    best = None
+    for k in np.nonzero(d < MATCH_DIST)[0]:
+      oneway = self.ways[self.seg_w[k]][1]
+      for direction, diff in ((1, diff_fwd[k]), (-1, diff_rev[k])):
+        if diff > MATCH_ANGLE or (oneway and direction < 0):
+          continue
+        score = d[k] + 0.3 * diff
+        if best is None or score < best[0]:
+          L = math.sqrt(L2[k])
+          to_next = L * (1 - u[k]) if direction > 0 else L * u[k]
+          best = (score, int(self.seg_w[k]), int(self.seg_i[k]), direction, float(to_next))
+    return None if best is None else best[1:]
+
+  def _ours(self, node: str, wi: int, direction: int, rest: list[str]) -> bool:
+    """Does the stop at `node` (met going `direction` along way `wi`) apply to us? `rest`: the next nodes ahead."""
+    s = self.stops[node]
+    if s['all']:
+      return True
+    if s['dir'] is not None:
+      return (s['dir'] == 'forward') == (direction > 0)
+    ways_here = self.node_ways.get(node, [])
+    if len(ways_here) <= 1:  # approach node: ours if an intersection follows shortly
+      d = 0.0
+      prev = node
+      for n in rest:
+        if n not in self.nodes:
+          break
+        d += self._dist(prev, n)
+        if d > APPROACH_GAP:
+          break
+        if len(self.node_ways.get(n, [])) > 1:
+          return True
+        prev = n
+      return False
+    ours = self.ways[wi][0]
+    return all(self.ways[o][0] > ours for o in ways_here if o != wi)
+
+  def stops_ahead(self, lat: float, lon: float, bearing: float, lookahead: float = LOOKAHEAD):
+    """(first sure stop sign ahead, distance to the first traffic signal ahead) on our road, following it straight on
+    through intersections. (None, None) when we can't place ourselves on a road."""
+    m = self.match(lat, lon, bearing)
+    if m is None:
+      return None, None
+    wi, i, direction, dist = m
+    k = i if direction > 0 else i + 1  # we're heading from node k of way wi toward k + direction
+    stop: StopAhead | None = None
+    signal: float | None = None
+    visited = set()
+    for road in range(8):  # roads followed
+      visited.add(wi)
+      ids = self.ways[wi][2]
+      seq = ids[k + 1:] if direction > 0 else ids[:k][::-1]
+      walked = [ids[k]]
+      for j, n in enumerate(seq):
+        if n not in self.nodes:
+          break
+        if len(walked) > 1 or road > 0:  # on the first road, `dist` already reaches the first node ahead
+          dist += self._dist(walked[-1], n)
+        walked.append(n)
+        if dist > lookahead:
+          return stop, signal
+        if n in self.stops:
+          if self.stops[n]['k'] == 'signal':
+            signal = dist if signal is None else signal
+          elif stop is None and self._ours(n, wi, direction, seq[j + 1:]):
+            stop = StopAhead(dist, n, True)
+        if stop is not None and signal is not None:
+          return stop, signal
+      if len(walked) < 2 or walked[-1] not in self.nodes or walked[-2] not in self.nodes:
+        break
+      # end of this road: carry on along the one going straightest
+      end, heading = walked[-1], self._heading(walked[-2], walked[-1])
+      nxt = None
+      for wj in self.node_ways.get(end, []):
+        if wj in visited:
+          continue
+        w_ids = self.ways[wj][2]
+        ke = w_ids.index(end)
+        for step in (1, -1):
+          nb = ke + step
+          if 0 <= nb < len(w_ids) and w_ids[nb] in self.nodes and not (self.ways[wj][1] and step < 0):
+            diff = abs((self._heading(end, w_ids[nb]) - heading + 180) % 360 - 180)
+            if diff < CONTINUE_ANGLE and (nxt is None or diff < nxt[0]):
+              nxt = (diff, wj, ke, step)
+      if nxt is None:
+        break
+      _, wi, k, direction = nxt
+    return stop, signal
+
+
+def write_status(stop: StopAhead | None, signal: float | None, path: str = MAP_STOP_PATH) -> None:
+  data = {'time': time.monotonic(), 'stop_dist': None if stop is None else round(stop.dist, 1),
+          'stop_sure': bool(stop and stop.sure), 'node': None if stop is None else stop.node,
+          'signal_dist': None if signal is None else round(signal, 1)}
+  tmp = f"{path}.tmp"
+  try:
+    with open(tmp, 'w') as f:
+      json.dump(data, f)
+    Path(tmp).replace(path)
+  except OSError:
+    pass
+
+
+def read_status(now: float, path: str = MAP_STOP_PATH, stale: float = 2.5) -> dict | None:
+  try:
+    with open(path) as f:
+      d = json.load(f)
+    return d if now - float(d.get('time', 0)) < stale else None
+  except (OSError, ValueError, TypeError):
+    return None

@@ -1,0 +1,170 @@
+"""Map stop signs: which OSM stops are ours, how far ahead, and how the stop-line assist uses them."""
+import math
+from types import SimpleNamespace
+
+import numpy as np
+
+import openpilot.selfdrive.controls.lib.map_stops as ms
+import openpilot.selfdrive.controls.lib.stop_line_assist as sla
+
+LAT0, LON0 = 45.0, -93.0
+RES, SEC = ms.ROAD_RANK['residential'], ms.ROAD_RANK['secondary']
+
+
+def ll(x, y):
+  """metres east/north of the origin -> [lat, lon]"""
+  return [LAT0 + y / ms.M_PER_DEG_LAT, LON0 + x / (ms.M_PER_DEG_LON * math.cos(math.radians(LAT0)))]
+
+
+def town(stops, main_split=False):
+  """A main road (secondary) west-east along y=0 crossing a side street (residential) south-north at x=0 (node X)."""
+  pts = {'A': (-300, 0), 'B': (-100, 0), 'X': (0, 0), 'S': (80, 0), 'C': (200, 0),
+         'D': (0, -200), 'G': (0, -50), 'E': (0, -15), 'F': (0, 200)}
+  nodes = {k: ll(*v) for k, v in pts.items()}
+  main = [[SEC, False, ['A', 'B', 'X']], [SEC, False, ['X', 'S', 'C']]] if main_split else [[SEC, False, ['A', 'B', 'X', 'S', 'C']]]
+  side = [[RES, False, ['D', 'G', 'E', 'X', 'F']]]
+  return ms.RoadMap([{'fetched': 0, 'nodes': nodes, 'ways': main + side, 'stops': stops}])
+
+
+def stop(k='stop', d=None, all_way=False):
+  return {'k': k, 'dir': d, 'all': all_way}
+
+
+def ahead(m, x, y, bearing):
+  s, sig = m.stops_ahead(*ll(x, y), bearing)
+  return (None if s is None else round(s.dist)), (None if sig is None else round(sig))
+
+
+def test_approach_stop_on_the_side_street():
+  m = town({'E': stop()})
+  assert ahead(m, 0, -100, 0) == (85, None)  # northbound: the stop is just before the main road
+  assert ahead(m, 0, 100, 180) == (None, None)  # southbound: E comes after the intersection, not ours
+
+
+def test_stop_at_the_intersection_node():
+  m = town({'X': stop()})
+  assert ahead(m, 0, -100, 0) == (100, None)  # side street meets a bigger road: ours
+  assert ahead(m, -200, 0, 90) == (None, None)  # on the main road we might have the right of way: left out
+
+
+def test_all_way_stop_applies_to_everyone():
+  m = town({'X': stop(all_way=True)})
+  assert ahead(m, -200, 0, 90) == (200, None)
+  assert ahead(m, 0, -100, 0) == (100, None)
+
+
+def test_direction_tags():
+  m = town({'G': stop(d='forward')})  # forward = the side street's node order, south to north
+  assert ahead(m, 0, -100, 0) == (50, None)
+  assert ahead(m, 0, 100, 180) == (None, None)
+
+
+def test_signals_are_reported_not_stopped_for_and_roads_are_followed():
+  m = town({'S': stop('signal')}, main_split=True)  # the main road is two OSM ways, split at the intersection
+  assert ahead(m, -200, 0, 90) == (None, 280)
+
+
+def test_needs_a_road_heading_our_way():
+  m = town({'E': stop()})
+  assert m.match(*ll(0, -100), 45) is None  # 45 deg off the road
+  assert m.match(*ll(60, -100), 0) is None  # 60 m off any road
+  one = ms.RoadMap([{'fetched': 0, 'nodes': {'a': ll(0, 0), 'b': ll(0, 100)}, 'ways': [[RES, True, ['a', 'b']]], 'stops': {}}])
+  assert one.match(*ll(0, 50), 0) is not None and one.match(*ll(0, 50), 180) is None  # one-way
+
+
+def test_lookahead_limit():
+  m = town({'E': stop()})
+  assert ahead(m, 0, -199, 0)[0] == 184
+  assert m.stops_ahead(*ll(0, -199), 0, lookahead=100.0)[0] is None
+
+
+def test_compact_tile_and_cache(tmp_path):
+  osm = {'elements': [
+    {'type': 'node', 'id': 1, 'lat': 45.0, 'lon': -93.0, 'tags': {'highway': 'stop', 'direction': 'backward'}},
+    {'type': 'node', 'id': 2, 'lat': 45.001, 'lon': -93.0},
+    {'type': 'node', 'id': 3, 'lat': 45.002, 'lon': -93.0, 'tags': {'highway': 'traffic_signals'}},
+    {'type': 'node', 'id': 4, 'lat': 45.003, 'lon': -93.0, 'tags': {'highway': 'stop', 'stop': 'all'}},
+    {'type': 'way', 'id': 9, 'nodes': [1, 2, 3, 4], 'tags': {'highway': 'residential', 'oneway': 'yes'}},
+  ]}
+  t = ms.compact_tile(osm)
+  assert t['stops'] == {'1': stop(d='backward'), '3': stop('signal'), '4': stop(all_way=True)}
+  assert t['ways'] == [[RES, True, ['1', '2', '3', '4']]]
+  tile = ms.tile_of(45.0005, -92.9999)
+  ms.save_tile(tile, t, tmp_path)
+  assert ms.load_tile(tile, tmp_path)['stops'] == t['stops'] and not ms.tile_stale(ms.load_tile(tile, tmp_path))
+  assert ms.tile_stale(None) and ms.tile_stale({'fetched': 0})
+  assert '"highway"~"^(motorway|' in ms.overpass_query(tile)
+
+
+def test_status_file_roundtrip(tmp_path):
+  p = str(tmp_path / 'm.json')
+  ms.write_status(ms.StopAhead(84.96, 'E', True), 210.0, path=p)
+  d = ms.read_status(d_now := __import__('time').monotonic(), path=p)
+  assert d['stop_dist'] == 85.0 and d['stop_sure'] and d['signal_dist'] == 210.0
+  assert ms.read_status(d_now + 10, path=p) is None  # stale
+
+
+# ------------------------------------------------------------ stop-line assist
+def _sm(v, x, t, lead=None):
+  model = SimpleNamespace(velocity=SimpleNamespace(x=list(v), t=list(t)), position=SimpleNamespace(x=list(x)))
+  return {'modelV2': model,
+          'radarState': SimpleNamespace(leadOne=SimpleNamespace(present=lead is not None, dRel=lead or 0.0)),
+          'selfdriveState': SimpleNamespace(experimentalMode=True, enabled=True),
+          'carState': SimpleNamespace(gasPressed=False)}
+
+
+def _assist(monkeypatch, status, map_on=True):
+  monkeypatch.setattr(sla, "Params", lambda: SimpleNamespace(get_bool=lambda k: k == "StopLineAssist" or (map_on and k == "MapStopSigns")))
+  clock = [1000.0]
+  # like map_stopsd's file between its once-a-second updates: one reading, getting older
+  monkeypatch.setattr(sla, "read_map_stop", lambda now: None if status is None else dict(status, time=1000.0))
+  a = sla.StopLineAssist(0.05)
+  return a, clock
+
+
+T = np.linspace(0.0, 10.0, 33)
+
+
+def _cruise(v0):
+  v = np.full_like(T, v0)
+  return v, v0 * T, T
+
+
+def _run(a, clock, sm, v_ego, a_e2e, steps):
+  out = a_e2e
+  for _ in range(steps):
+    clock[0] += 0.05
+    a._update_map(v_ego, now=clock[0])
+    out = a.update(sm, v_ego, a_e2e)
+  return out
+
+
+def test_mapped_stop_starts_a_gentle_early_slowdown(monkeypatch):
+  a, clock = _assist(monkeypatch, {'stop_dist': 120.0, 'stop_sure': True})
+  out = _run(a, clock, _sm(*_cruise(13.0)), 13.0, 0.0, 40)  # model plans no slowdown at all
+  want = -(13.0 ** 2 - sla.MAP_TARGET_V ** 2) / (2 * (120.0 - 13.0 * 2.0 - sla.MAP_MARGIN))  # ~2 s of driving later
+  assert -sla.MAP_MAX_DECEL <= out < -0.5 and abs(out - want) < 0.2
+
+
+def test_no_early_slowdown_when_far_slow_lead_or_off(monkeypatch):
+  a, clock = _assist(monkeypatch, {'stop_dist': 240.0, 'stop_sure': True})
+  assert _run(a, clock, _sm(*_cruise(13.0)), 13.0, 0.0, 10) == 0.0  # needs less than MAP_ENGAGE yet
+  a, clock = _assist(monkeypatch, {'stop_dist': 120.0, 'stop_sure': True})
+  assert _run(a, clock, _sm(*_cruise(13.0), lead=60.0), 13.0, 0.0, 40) == 0.0  # a car before the stop
+  a, clock = _assist(monkeypatch, {'stop_dist': 120.0, 'stop_sure': True}, map_on=False)
+  assert _run(a, clock, _sm(*_cruise(13.0)), 13.0, 0.0, 40) == 0.0
+  a, clock = _assist(monkeypatch, {'stop_dist': 120.0, 'stop_sure': False})
+  assert _run(a, clock, _sm(*_cruise(13.0)), 13.0, 0.0, 40) == 0.0
+
+
+def test_mapped_stop_confirms_the_models_rolling_stop(monkeypatch):
+  # like 11:32:10 on 2026-12-01: the model slows to ~2 m/s about 25 m ahead and speeds up again; no TSR stop sign
+  v = np.concatenate([np.linspace(8.0, 2.0, 12), np.linspace(2.0, 8.0, 21)])
+  x = np.concatenate([[0.0], np.cumsum(np.diff(T) * (v[1:] + v[:-1]) / 2)])
+  slow_x = float(x[int(np.argmin(v))])
+  a, clock = _assist(monkeypatch, None)
+  _run(a, clock, _sm(v, x, T), 8.0, -0.5, 5)
+  assert a.sign_stop_at is None  # without a map stop: the rolling stop stays rolling
+  a, clock = _assist(monkeypatch, {'stop_dist': slow_x + 3.0, 'stop_sure': True})
+  _run(a, clock, _sm(v, x, T), 8.0, -0.5, 5)
+  assert a.sign_stop_at is not None  # with one: a full stop at the sign
