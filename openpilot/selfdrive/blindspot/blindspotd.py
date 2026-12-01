@@ -217,6 +217,7 @@ def main():
   off_since: float | None = None  # car turned off with sentry mode on
   low_since: float | None = None
   volt_filter = VoltageFilter()
+  sentry_rearmed = False  # BlindspotSentryStopped cleared for this drive
   rec_started = 0.0
   park_since: float | None = None
   paused = False  # in park and this drive's video saved: wait for the next drive
@@ -268,7 +269,7 @@ def main():
           low_since = update_low_since(low_since, smooth, now)
         if stop_why:
           cloudlog.warning(f"blindspotd: sentry mode stopped: {stop_why}")
-          params.put_bool("BlindspotSentryStopped", True)  # the manager stops us; next drive clears it
+          params.put_bool("BlindspotSentryStopped", True)  # the manager stops us; the next time the car is on clears it
           break
         if video is not None and rec_dir is not None and now - rec_started > SENTRY_FOLDER_S:
           video.close()  # an hour of sentry video: start a new one, join this one now in case power goes
@@ -276,6 +277,13 @@ def main():
           video, rec_dir = None, None
       else:
         off_since, low_since = None, None
+        # the car is on (charging the 12 V battery): sentry mode may run again after it turns off. Nothing used to
+        # clear this, so one low-battery stop turned sentry mode off for good.
+        if not sentry_rearmed and sm.seen['deviceState'] and sm['deviceState'].started:
+          sentry_rearmed = True
+          if params.get_bool("BlindspotSentryStopped"):
+            params.put_bool("BlindspotSentryStopped", False)
+            cloudlog.info("blindspotd: car on, sentry mode ready again for when it turns off")
       if paused and not in_park:
         paused = False  # driving again: the next frame starts a new recording
         cloudlog.info("blindspotd: out of park, recording again")
