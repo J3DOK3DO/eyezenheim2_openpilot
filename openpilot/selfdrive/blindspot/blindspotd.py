@@ -394,7 +394,7 @@ def main():
                 if video is not None:
                   video.close()
                   storage.trim(out_dir, on_card, keep=rec_dir)
-                video = MjpegAviWriter(rec_dir / f"{video_seg:04d}_{time.strftime('%H%M%S')}.avi", SIZE[0], SIZE[1], FPS)
+                video = MjpegAviWriter(rec_dir / f"{video_seg:04d}_{time.strftime('%H%M%S')}.avi", SIZE[0], SIZE[1], FPS, measure=True)
                 video_seg += 1
                 video_end = now + VIDEO_SEGMENT
               # constant frame rate, so the video plays at real speed: the camera gives ~8-10 fps, so repeat the

@@ -52,15 +52,21 @@ def segments(rec_dir: Path) -> list[Path]:
   return sorted(p for p in rec_dir.iterdir() if SEGMENT_RE.match(p.name))
 
 
-def read_avi(path: Path) -> tuple[tuple[int, int, int], Iterator[bytes]]:
-  """((width, height, fps), the JPEG frames) of one of our MJPEG AVIs, read in order from the movi list."""
+def read_avi(path: Path) -> tuple[tuple[int, int, float], Iterator[bytes]]:
+  """((width, height, fps), the JPEG frames) of one of our MJPEG AVIs, read in order from the movi list.
+  fps from the stream header's rate/scale (exact, can be 9.3), else the main header's microseconds per frame."""
   f = open(path, 'rb')
   try:
     head = f.read(4096)
     i = head.index(b'avih')
     usec, = struct.unpack_from('<I', head, i + 8)
     width, height = struct.unpack_from('<2I', head, i + 8 + 32)
-    fps = round(1_000_000 / usec) if usec else 10
+    fps = 1_000_000 / usec if usec else 10.0
+    j = head.find(b'vidsMJPG')
+    if j >= 0:
+      scale, rate = struct.unpack_from('<2I', head, j + 8 + 12)
+      if scale and rate:
+        fps = rate / scale
     movi = head.index(b'movi')
   except BaseException:
     f.close()
@@ -97,6 +103,13 @@ def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES, on_segment=None) -> 
   outputs: list[Path] = []
   writer: MjpegAviWriter | None = None
   total = 0
+  seconds = 0.0  # of video in the current output, from each 1-minute file's own (measured) rate
+
+  def close_writer() -> None:
+    if writer.frames and seconds > 0:
+      writer.set_fps(writer.frames / seconds)  # the joined file keeps the real rate, not the 10 fps asked for
+    writer.close()
+
   for seg in segs:
     try:
       (w, h, fps), frames = read_avi(seg)
@@ -106,16 +119,18 @@ def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES, on_segment=None) -> 
     for frame in frames:
       if writer is None or writer.frames >= max_frames:
         if writer is not None:
-          writer.close()
+          close_writer()
+          seconds = 0.0
         name = f"drive_{start}.avi" if not outputs else f"drive_{start}_{len(outputs) + 1}.avi"
         outputs.append(rec_dir / name)
         writer = MjpegAviWriter(rec_dir / (name + '.partial'), w, h, fps)
       writer.write(frame)
+      seconds += 1.0 / fps
       total += 1
     if on_segment is not None:
       on_segment()
   if writer is not None:
-    writer.close()
+    close_writer()
   # check before deleting anything: every frame made it into the joined files
   joined = 0
   for out in outputs:

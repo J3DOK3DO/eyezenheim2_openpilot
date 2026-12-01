@@ -115,3 +115,17 @@ def test_skips_only_the_folder_still_recording(tmp_path):
   assert [p.name for p in done.iterdir()] == ["drive_000000.avi"]
   assert [p.name for p in live.iterdir()] == ["0000_000000.avi"]  # still recording: left alone
   assert stitch.being_recorded(live, 10) and not stitch.being_recorded(done, 10)
+
+
+def test_joined_file_keeps_the_real_frame_rate(tmp_path):
+  rec = tmp_path / "rec_00000001--20261201_111812"
+  rec.mkdir()
+  for name, fps, n in (("0000_111812.avi", 9.3, 6), ("0001_111912.avi", 9.5, 4)):
+    w = MjpegAviWriter(rec / name, 32, 24, fps)
+    for i in range(n):
+      w.write(_jpeg(i))
+    w.close()
+  stitch.stitch_dir(rec)
+  (_, _, fps), frames = stitch.read_avi(rec / "drive_111812.avi")
+  assert len(list(frames)) == 10
+  assert abs(fps - 10 / (6 / 9.3 + 4 / 9.5)) < 0.002  # frames over total seconds: ~9.38, not 10

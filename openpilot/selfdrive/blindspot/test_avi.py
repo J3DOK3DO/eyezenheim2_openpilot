@@ -65,3 +65,43 @@ def test_sync_then_cut_keeps_frames(tmp_path):
   cut.write_bytes(p.read_bytes())
   assert list(stitch.read_avi(cut)[1]) == frames
   w.close()
+
+
+def _rates(path):
+  head = open(path, 'rb').read(4096)
+  i = head.index(b'avih')
+  usec, = struct.unpack_from('<I', head, i + 8)
+  j = head.index(b'vidsMJPG')
+  scale, rate = struct.unpack_from('<2I', head, j + 8 + 12)
+  return usec, rate / scale
+
+
+def test_fractional_fps(tmp_path):
+  p = tmp_path / "a.avi"
+  w = MjpegAviWriter(p, 64, 48, 9.3)
+  w.write(b'\xff\xd8x\xff\xd9')
+  w.close()
+  assert _rates(p) == (107527, 9.3)
+
+
+def test_measured_fps_is_written(tmp_path, monkeypatch):
+  import openpilot.selfdrive.blindspot.avi as avi
+  clock = [100.0]
+  monkeypatch.setattr(avi.time, 'monotonic', lambda: clock[0])
+  p = tmp_path / "m.avi"
+  w = MjpegAviWriter(p, 64, 48, 10, measure=True)
+  for _ in range(94):  # the camera's real rate: 94 frames in 10 s, though 10 fps was asked for
+    w.write(b'\xff\xd8x\xff\xd9')
+    clock[0] += 10 / 93
+  w.close()
+  usec, fps = _rates(p)
+  assert abs(fps - 9.3) < 0.01 and abs(usec - 107527) < 20
+
+
+def test_too_short_to_measure_keeps_the_asked_rate(tmp_path):
+  p = tmp_path / "s.avi"
+  w = MjpegAviWriter(p, 64, 48, 10, measure=True)
+  for _ in range(3):
+    w.write(b'\xff\xd8x\xff\xd9')
+  w.close()
+  assert _rates(p) == (100_000, 10.0)
