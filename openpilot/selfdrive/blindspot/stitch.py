@@ -140,10 +140,35 @@ def stitch_running(pid_path: str = RUNNING_PATH) -> bool:
     return False
 
 
-def stitch_all(out_dir: Path, before: str | None = None, card: bool = False, status_path: str = STATUS_PATH) -> bool | None:
-  """Every recording folder with 1-minute files, except ones named `before` or later (a drive in progress).
+def being_recorded(rec_dir: Path, active_s: float, now: float | None = None) -> bool:
+  """A 1-minute file written to in the last `active_s` seconds: blindspotd is still recording into this folder."""
+  now = time.time() if now is None else now
+  try:
+    newest = max(p.stat().st_mtime for p in segments(rec_dir))
+  except (OSError, ValueError):
+    return False
+  return now - newest < active_s
+
+
+def stitch_all(out_dir: Path, before: str | None = None, card: bool = False, status_path: str = STATUS_PATH,
+               finished: list[str] | None = None, active_s: float | None = None) -> bool | None:
+  """Every recording folder with 1-minute files, except a drive in progress: one named `before` or later (by hand),
+  or, with `active_s`, one still being written to. Folders in `finished` (the recording blindspotd just closed) are
+  always joined. Folder names come from the clock, which can be months off right after a reboot (rec_20261012_...
+  for a December drive), so blindspotd uses `finished`/`active_s`, never name order.
   Returns True when all joined, False when one failed, None when there was nothing to join."""
-  dirs = [d for d in storage.recording_dirs(out_dir) if (before is None or d.name < before) and segments(d)]
+  finished = finished or []
+
+  def wanted(d: Path) -> bool:
+    if not segments(d):
+      return False
+    if d.name in finished:
+      return True
+    if before is not None and d.name >= before:
+      return False
+    return active_s is None or not being_recorded(d, active_s)
+
+  dirs = [d for d in storage.recording_dirs(out_dir) if wanted(d)]
   if not dirs:
     return None
   total = sum(len(segments(d)) for d in dirs)
@@ -169,6 +194,8 @@ def main():
   ap = argparse.ArgumentParser()
   ap.add_argument('out_dir', type=Path)
   ap.add_argument('--before', help="skip recording folders named this or later")
+  ap.add_argument('--finished', action='append', default=[], help="a folder to join even if just written (repeatable)")
+  ap.add_argument('--skip-active', type=float, metavar='S', help="skip folders with a file written in the last S seconds")
   ap.add_argument('--unmount', action='store_true', help="unmount the USB card when done")
   args = ap.parse_args()
   try:
@@ -181,7 +208,7 @@ def main():
     pass
   try:
     card = args.unmount
-    result = stitch_all(args.out_dir, args.before, card=card)
+    result = stitch_all(args.out_dir, args.before, card=card, finished=args.finished, active_s=args.skip_active)
     removable = False
     if args.unmount:
       storage.unmount_card()

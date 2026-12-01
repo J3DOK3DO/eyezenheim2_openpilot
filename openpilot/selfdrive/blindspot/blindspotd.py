@@ -33,6 +33,7 @@ from openpilot.tools.blindspot.uvc_grab import DEFAULT_VID_PID, Camera, FrameAss
 
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'
+ACTIVE_S = 10.0  # joining skips a folder with a file written this recently: a recording still going (10 fps = 0.1 s)
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
 PREVIEW_SIZE = (320, 240)  # big enough to fill the driving screen on the blinker
 SIZE, FPS = (640, 480), 10
@@ -113,10 +114,11 @@ def write_preview(rgba: bytes, counter: int, size: tuple[int, int] = PREVIEW_SIZ
 
 def start_stitch(out_dir: Path, unmount: bool, upto: Path | None) -> subprocess.Popen | None:
   """Join finished recordings' 1-minute videos into one file each, in the background (and unmount the card after).
-  `upto`: the recording just finished; anything newer (one starting now) is left alone."""
-  before = upto.name + '~' if upto is not None else time.strftime('rec_%Y%m%d_%H%M%S')  # '~' sorts after digits
-  cmd = [sys.executable, '-m', 'openpilot.selfdrive.blindspot.stitch', str(out_dir),
-         '--before', before] + (['--unmount'] if unmount else [])
+  `upto`: the recording just finished, joined even though it was just written. Any other folder still being written
+  (one starting now) is left alone. Not by folder name: after a reboot the clock can be months off for a while, so
+  a December drive can sort after a new rec_20261012_... folder and was skipped."""
+  cmd = [sys.executable, '-m', 'openpilot.selfdrive.blindspot.stitch', str(out_dir), '--skip-active', str(ACTIVE_S)]
+  cmd += (['--finished', upto.name] if upto is not None else []) + (['--unmount'] if unmount else [])
   try:
     return subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)

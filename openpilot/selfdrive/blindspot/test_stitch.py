@@ -78,3 +78,40 @@ def test_status_progress(tmp_path):
   st.unlink()
   assert stitch.stitch_all(out, status_path=str(st)) is None  # nothing left: no status written
   assert not st.exists()
+
+
+def test_clock_off_after_reboot_still_joins_the_drive(tmp_path):
+  """The comma rebooted with its clock months behind: the new folder (rec_20261012_...) sorts before the drive
+  (rec_20261201_...). Joining what blindspotd just finished must still pick up the December drive."""
+  import os
+  import time
+  drive = tmp_path / "rec_20261201_070705"
+  after_reboot = tmp_path / "rec_20261012_003632"
+  for d in (drive, after_reboot):
+    d.mkdir()
+  _segment(drive / "0000_070705.avi", [_jpeg(1), _jpeg(2)])
+  _segment(drive / "0001_070805.avi", [_jpeg(3)], close=False)  # power cut mid-file
+  old = time.time() - 600
+  for p in drive.iterdir():
+    os.utime(p, (old, old))
+  _segment(after_reboot / "0000_003632.avi", [_jpeg(4)])
+  assert stitch.stitch_all(tmp_path, finished=[after_reboot.name], active_s=10) is True
+  assert sorted(p.name for p in drive.iterdir()) == ["drive_070705.avi"]
+  assert sorted(p.name for p in after_reboot.iterdir()) == ["drive_003632.avi"]
+  assert len(_frames(drive / "drive_070705.avi")) == 3
+
+
+def test_skips_only_the_folder_still_recording(tmp_path):
+  import os
+  import time
+  done = tmp_path / "rec_20261201_090000"
+  live = tmp_path / "rec_20261012_000000"  # sorts first, but it's the one being written
+  for d in (done, live):
+    d.mkdir()
+    _segment(d / "0000_000000.avi", [_jpeg(1)])
+  old = time.time() - 600
+  os.utime(done / "0000_000000.avi", (old, old))
+  assert stitch.stitch_all(tmp_path, active_s=10) is True
+  assert [p.name for p in done.iterdir()] == ["drive_000000.avi"]
+  assert [p.name for p in live.iterdir()] == ["0000_000000.avi"]  # still recording: left alone
+  assert stitch.being_recorded(live, 10) and not stitch.being_recorded(done, 10)
