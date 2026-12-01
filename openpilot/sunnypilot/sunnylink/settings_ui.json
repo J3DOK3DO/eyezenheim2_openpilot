@@ -2140,7 +2140,7 @@
               "key": "BlindspotCamView",
               "widget": "multiple_button",
               "title": "Side View on Screen",
-              "description": "Show the camera's mirrored picture in the lower left of the driving screen.",
+              "description": "Show the camera's mirrored picture on the driving screen. Left Blinker: full screen while you signal left. Always: a small picture in the lower left. openpilot's alerts stay on top.",
               "options": [
                 {
                   "value": 0,

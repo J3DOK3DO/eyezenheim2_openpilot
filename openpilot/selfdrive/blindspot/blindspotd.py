@@ -7,7 +7,7 @@
   detector tests (BlindspotCamFormat 1). On a USB
   card or flash drive on the hub if there is one (FAT32 or ext4, see storage.py), else /data/media/0/blindspot,
   deleting the oldest recordings to stay under the cap (card: 90% full, internal: 2 GB)
-- with BlindspotCamView on, writes a small mirrored preview (160x120 RGBA) to /dev/shm for the driving screen
+- with BlindspotCamView on, writes a mirrored preview (320x240 RGBA) to /dev/shm for the driving screen
 - publishes its state for the screen's camera icon (/dev/shm/blindspot_status.json)
 
 It only reads from the camera and never feeds anything that drives the car.
@@ -34,7 +34,7 @@ from openpilot.tools.blindspot.uvc_grab import DEFAULT_VID_PID, Camera, FrameAss
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
-PREVIEW_SIZE = (160, 120)
+PREVIEW_SIZE = (320, 240)  # big enough to fill the driving screen on the blinker
 SIZE, FPS = (640, 480), 10
 RECORD_FPS = 2.0  # frames mode
 VIDEO_SEGMENT = 60.0  # s per .avi file: a power cut loses at most the end of one file's index
@@ -89,7 +89,7 @@ def open_camera_node(vid: int, pid: int) -> bool:
 
 
 def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE) -> bytes | None:
-  """Small mirrored RGBA preview. JPEG draft mode decodes straight at 1/4 scale, so this is a few ms."""
+  """Mirrored RGBA preview. JPEG draft mode decodes straight at 1/2 scale, so this is a few ms."""
   from PIL import Image, ImageOps
   try:
     im = Image.open(BytesIO(jpeg))

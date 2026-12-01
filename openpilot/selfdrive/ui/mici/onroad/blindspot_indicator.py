@@ -11,7 +11,8 @@ Parked: after 2 s in park, blindspotd stops recording and the drive's video is j
 then "Video saved", or "Card safe to pull" once the USB card is unmounted.
 
 Side view: blindspotd writes a small mirrored RGBA frame to /dev/shm (decoded there, so the UI only uploads
-160x120 pixels a few times a second). BlindspotCamView: 0 off, 1 while the left blinker is on, 2 always.
+320x240 pixels a few times a second). BlindspotCamView: 0 off, 1 full screen while the left blinker is on,
+2 always, small in the lower left. Either way it's drawn under the narrator captions and openpilot's alerts.
 """
 import struct
 import json
@@ -148,15 +149,27 @@ class BlindspotIndicator:
         pass
     return self._tex is not None and now - self._preview_new_at < PREVIEW_STALE_S
 
-  def render_view(self, content: rl.Rectangle, show: bool) -> None:
-    """The side camera's (mirrored) picture, in the left of the camera view."""
+  def render_view(self, content: rl.Rectangle, show: bool, full: bool = False) -> None:
+    """The side camera's (mirrored) picture: small in the left of the camera view, or filling it (`full`)."""
     if not show or not self._update_preview():
+      return
+    if full:
+      self._render_full(content)
       return
     w, h = self._tex_size[0] * PREVIEW_SCALE, self._tex_size[1] * PREVIEW_SCALE
     x, y = content.x + 8, content.y + content.height - h - 10
     rl.draw_rectangle_rec(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), rl.Color(0, 0, 0, 200))
     rl.draw_texture_ex(self._tex, rl.Vector2(x, y), 0.0, PREVIEW_SCALE, rl.WHITE)
     rl.draw_rectangle_lines_ex(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), 2, rl.Color(255, 176, 0, 230))
+
+  def _render_full(self, content: rl.Rectangle) -> None:
+    """Fill the camera view, keeping the picture's shape: scaled to cover, the overflow cropped evenly."""
+    tw, th = self._tex_size
+    scale = max(content.width / tw, content.height / th)
+    sw, sh = content.width / scale, content.height / scale  # the part of the picture that fits
+    src = rl.Rectangle((tw - sw) / 2, (th - sh) / 2, sw, sh)
+    rl.draw_texture_pro(self._tex, src, content, rl.Vector2(0, 0), 0.0, rl.WHITE)
+    rl.draw_rectangle_lines_ex(content, 4, rl.Color(255, 176, 0, 230))
 
   def _read(self) -> None:
     now = time.monotonic()

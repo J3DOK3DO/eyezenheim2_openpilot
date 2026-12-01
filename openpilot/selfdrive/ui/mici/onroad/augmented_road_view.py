@@ -454,7 +454,8 @@ class AugmentedRoadView(CameraView):
     self._blindspot_indicator.render_save(self._content_rect)  # after parking: saving the camera's video
     # blind-spot camera side view: over the clock it covers, under the narrator captions and openpilot's alerts
     view = self._blindspot_indicator.view_mode(ui_state.params)
-    self._blindspot_indicator.render_view(self._content_rect, view == 2 or (view == 1 and ui_state.sm['carState'].leftBlinker))
+    left = view == 1 and ui_state.sm['carState'].leftBlinker  # full screen while signaling left
+    self._blindspot_indicator.render_view(self._content_rect, view == 2 or left, full=left)
     self._drive_narrator.render(self._content_rect)
     # Keep alert popups above the HUD text and background.
     self._alert_renderer.render(self._content_rect)

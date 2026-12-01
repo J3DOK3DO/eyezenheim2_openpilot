@@ -17,19 +17,20 @@ def test_find_usb_node(tmp_path):
   assert b.find_usb_node(0x1234, 0x5678, tmp_path) is None
 
 
-def test_preview_is_small_and_mirrored(tmp_path):
+def test_preview_size_and_mirrored(tmp_path):
   im = Image.new('RGB', (640, 480), (0, 0, 255))
   im.paste((255, 0, 0), (0, 0, 320, 480))  # left half red
   buf = io.BytesIO()
   im.save(buf, 'JPEG', quality=90)
   rgba = b.preview_rgba(buf.getvalue())
-  assert len(rgba) == 160 * 120 * 4
+  pw, ph = b.PREVIEW_SIZE
+  assert len(rgba) == pw * ph * 4
   first = rgba[:4]
   assert first[2] > 200 and first[0] < 60  # mirrored: the left edge is now blue
   p = tmp_path / "prev.rgba"
   b.write_preview(rgba, 7, path=str(p))
   w, h, n = b.PREVIEW_HEADER.unpack_from(p.read_bytes())
-  assert (w, h, n) == (160, 120, 7) and len(p.read_bytes()) == b.PREVIEW_HEADER.size + len(rgba)
+  assert (w, h, n) == (pw, ph, 7) and len(p.read_bytes()) == b.PREVIEW_HEADER.size + len(rgba)
   assert b.preview_rgba(b"not a jpeg") is None
   assert struct.calcsize('<HHI') == b.PREVIEW_HEADER.size
 
