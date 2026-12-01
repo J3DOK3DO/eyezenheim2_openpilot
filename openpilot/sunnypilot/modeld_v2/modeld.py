@@ -29,7 +29,7 @@ from msgq.visionipc import VisionIpcClient, VisionBuf
 from opendbc.car.car_helpers import get_demo_car_params
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
-from openpilot.common.hardware.usb import cable_connected, usb_speaker_present
+from openpilot.common.hardware.usb import cable_connected, port_peripherals, usb_speaker_present
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
@@ -268,10 +268,10 @@ def main(demo=False):
   setproctitle(PROCESS_NAME)
 
   CHESTNUT = _find_driving_pkl(get_active_bundle(chestnut=True)) is not None and (chestnut_present() or cable_connected())
-  if CHESTNUT and usb_speaker_present() and not chestnut_on_port():
-    # only the USB speaker is on the port: run the small model (no "Big Model Failed").
-    # Both on a USB-C hub: the chestnut has priority and the big model runs; the speaker keeps playing.
-    cloudlog.warning("USB speaker connected without the chestnut, skipping chestnut")
+  if CHESTNUT and (usb_speaker_present() or port_peripherals()) and not chestnut_on_port():
+    # something else is on the port (a USB speaker, a hub with a webcam) and no chestnut came up: run the small model
+    # (no "Big Model Failed", no onroad cycle to retry). A chestnut on the hub has priority and the big model runs.
+    cloudlog.warning("USB devices on the port without the chestnut, skipping chestnut")
     CHESTNUT = False
   if CHESTNUT:
     from tinygrad.runtime.ops_amd import AMDDevice

@@ -68,12 +68,28 @@ def usb_host_connected() -> bool:
     return False
 
 
-def usb_devices() -> list[Path]:
+def usb_devices(devices_path: Path | None = None) -> list[Path]:
   try:
-    devices = (d for d in USB_DEVICES_PATH.glob("*") if (d / "idVendor").exists())
+    devices = (d for d in (devices_path or USB_DEVICES_PATH).glob("*") if (d / "idVendor").exists())
     return sorted(devices, key=lambda p: p.name)
   except OSError:
     return []
+
+
+def port_peripherals(devices_path: Path | None = None) -> list[Path]:
+  """USB devices on the USB-C port other than the chestnut: a hub, webcam, speaker, card reader.
+  Root hubs and the devices inside the comma (on the other controller) don't count."""
+  out = []
+  for d in usb_devices(devices_path):
+    if d.name.startswith("usb"):
+      continue
+    ctrl = controller(d)
+    if ctrl is None or ctrl.name != PRIMARY_USB_CONTROLLER:
+      continue
+    if is_chestnut_usb_id(read_int(d / "idVendor", 16), read_int(d / "idProduct", 16), include_bootloader=True):
+      continue
+    out.append(d)
+  return out
 
 
 def controller(device: Path) -> Path | None:
