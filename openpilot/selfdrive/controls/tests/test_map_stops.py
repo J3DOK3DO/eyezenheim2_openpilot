@@ -212,3 +212,13 @@ def test_my_own_stops(tmp_path):
   assert m.stops_ahead(*ll(100, 0), 270)[0] is None  # westbound: not ours
   assert m.stops_ahead(*ll(0, -100), 0)[0] is None  # the cross street: not ours
   assert ms.load_my_stops(tmp_path / 'none.json') == []
+
+
+def test_own_stops_work_without_map_tiles(tmp_path):
+  p = tmp_path / 'my_stops.json'
+  ms.add_my_stop(*ll(0, 80), 0.0, 'no tiles yet', path=p)
+  empty = ms.RoadMap([], ms.load_my_stops(p))
+  s, sig = empty.stops_ahead(*ll(0, 0), 0.0)
+  assert s is not None and abs(s.dist - 80) < 1 and sig is None
+  assert empty.stops_ahead(*ll(0, 0), 180.0)[0] is None  # heading away
+  assert empty.stops_ahead(*ll(30, 0), 0.0)[0] is None  # 30 m to the side: not on our line

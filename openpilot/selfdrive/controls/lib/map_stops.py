@@ -239,7 +239,12 @@ class RoadMap:
     through intersections. (None, None) when we can't place ourselves on a road."""
     m = self.match(lat, lon, bearing)
     if m is None:
-      return None, None
+      # no road to follow (tiles not downloaded yet, or off the map): your own stops still count, straight ahead along
+      # our heading (fine for the last ~150 m before a stop, which is when they matter)
+      b = math.radians(bearing)
+      end = [lat + lookahead * math.cos(b) / M_PER_DEG_LAT,
+             lon + lookahead * math.sin(b) / (M_PER_DEG_LON * math.cos(math.radians(lat)))]
+      return self._my_stop_on([(lat, lon, 0.0), (end[0], end[1], lookahead)], lookahead), None
     wi, i, direction, dist = m
     k = i if direction > 0 else i + 1  # we're heading from node k of way wi toward k + direction
     path = [(lat, lon, 0.0)]  # the road ahead: points and the distance along it

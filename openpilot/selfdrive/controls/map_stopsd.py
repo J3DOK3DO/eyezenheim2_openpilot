@@ -87,6 +87,7 @@ def main():
   loaded: list[tuple[int, int]] = []
   bearing: float | None = None
   mine_mtime = -1.0
+  next_report = 0.0
   next_t = time.monotonic()
   while True:
     sm.update(100)
@@ -117,6 +118,13 @@ def main():
       cloudlog.exception("map_stopsd: matching failed")
       stop, signal = None, None
     ms.write_status(stop, signal)
+    if now >= next_report or (stop is not None and stop.dist < 150):  # for drive logs: what the map saw
+      next_report = now + 30.0
+      cached = sum(ms.load_tile(t) is not None for t in tiles)
+      on_road = road_map.match(gps.latitude, gps.longitude, bearing) is not None
+      cloudlog.info(f"map_stopsd: tiles {cached}/{len(tiles)} cached, {len(road_map.my_stops)} own stops, "
+                    f"on a road: {on_road}, stop ahead: {None if stop is None else f'{stop.dist:.0f} m ({stop.node})'}, "
+                    f"signal ahead: {None if signal is None else f'{signal:.0f} m'}, fetch failures: {fetcher.failures}")
 
 
 if __name__ == "__main__":
