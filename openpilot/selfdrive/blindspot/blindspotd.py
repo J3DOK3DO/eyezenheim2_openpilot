@@ -38,6 +38,8 @@ SIZE, FPS = (640, 480), 10
 RECORD_FPS = 2.0  # frames mode
 VIDEO_SEGMENT = 60.0  # s per .avi file: a power cut loses at most the end of one file's index
 VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
+VIDEO_SYNC_EVERY = 2.0  # s: video is forced onto the storage this often, so a power cut loses at most ~2 s
+                        # (Linux otherwise holds new data in memory for up to ~30 s). ~260 kB per sync.
 PREVIEW_FPS = 8.0
 STATUS_EVERY = 0.5
 PARAMS_EVERY = 2.0
@@ -156,6 +158,7 @@ def main():
   video: MjpegAviWriter | None = None
   video_seg, next_video, video_frame, video_end = 0, 0.0, b'', 0.0
   recorded_s = 0.0  # seconds of video written
+  next_sync = 0.0
   out_dir, on_card = storage.INTERNAL_DIR, False
   next_card_check = 0.0
   total, last_frame_t, seen, recorded, previews, reconnects = 0, None, 0, 0, 0, 0
@@ -330,6 +333,9 @@ def main():
                 recorded_s += 1.0 / FPS
                 unsaved = True
                 next_video += 1.0 / FPS
+              if now >= next_sync:
+                video.sync()
+                next_sync = now + VIDEO_SYNC_EVERY
             else:
               with open(rec_dir / f"{recorded:05d}_{now - t0:08.2f}.jpg", 'wb') as f:
                 f.write(ensure_dht(frame))

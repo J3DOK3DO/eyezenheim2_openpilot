@@ -6,6 +6,7 @@ Layout: RIFF 'AVI ' [ LIST hdrl [avih, LIST strl [strh, strf]] ] [ LIST movi [00
 The frame counts and sizes are patched in, and the index written, by close(). A file cut off by a power loss has no
 index; VLC offers to repair it on open, and ffmpeg plays it as is.
 """
+import os
 import struct
 from typing import BinaryIO
 
@@ -52,6 +53,12 @@ class MjpegAviWriter:
     self.f.write(self._chunk(b'00dc', jpeg))
     self.frames += 1
     self.max_frame = max(self.max_frame, len(jpeg))
+
+  def sync(self) -> None:
+    """Make sure what's written so far is on the storage, not just in memory: a power cut then loses only what came
+    after. The file's first sync also puts its directory entry on the storage, so a new file isn't lost either."""
+    self.f.flush()
+    os.fsync(self.f.fileno())
 
   def close(self) -> None:
     if self.f.closed:
