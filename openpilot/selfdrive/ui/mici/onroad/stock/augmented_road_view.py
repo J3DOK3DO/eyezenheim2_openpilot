@@ -6,6 +6,7 @@ from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
+from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import BlindspotIndicator
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.mici.onroad.stock.hud_renderer import HudRenderer
@@ -180,6 +181,7 @@ class AugmentedRoadView(CameraView):
     self._bookmark_icon = BookmarkIcon(bookmark_callback)
 
     self._navigation = NavigationPanel()
+    self._blindspot_indicator = BlindspotIndicator()  # side camera view, as on the car view
     self._model_renderer = ModelRenderer()
     self._hud_renderer = HudRenderer()
     self._long_indicator = LongIndicator()
@@ -277,6 +279,10 @@ class AugmentedRoadView(CameraView):
                                                              alert_to_render.visual_alert == VisualAlert.steerRequired)
     self._hud_renderer.set_wheel_critical_icon(warning and event not in DM_ALERTS)
     self._driver_state_renderer.set_warning(warning and event in DM_ALERTS and (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm))
+    # blind-spot camera side view (BlindspotCamView): full screen while signaling left, under openpilot's alerts
+    view = self._blindspot_indicator.view_mode(ui_state.params)
+    left = view == 1 and ui_state.sm['carState'].leftBlinker
+    self._blindspot_indicator.render_view(self._content_rect, view == 2 or left, full=left)
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
 
