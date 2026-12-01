@@ -32,3 +32,7 @@ def test_preview_is_small_and_mirrored(tmp_path):
   assert (w, h, n) == (160, 120, 7) and len(p.read_bytes()) == b.PREVIEW_HEADER.size + len(rgba)
   assert b.preview_rgba(b"not a jpeg") is None
   assert struct.calcsize('<HHI') == b.PREVIEW_HEADER.size
+
+
+def test_reopen_backoff():
+  assert [b.reopen_delay(n) for n in range(9)] == [0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]

@@ -43,6 +43,8 @@ STATUS_EVERY = 0.5
 PARAMS_EVERY = 2.0
 PARK_SAVE_AFTER = 2.0  # s in park before the drive's video is saved: many commas lose power when the car turns off,
                        # so saving after offroad would never happen for them
+REOPEN_BACKOFF_MAX = 30.0  # s: a camera that keeps dropping (not enough power) is retried less and less often,
+                           # since every reconnect costs the USB bus and the CPU something
 NO_FRAME_REOPEN = 3.0  # s without a frame from an open camera: treat it as gone and reopen it
 
 
@@ -58,6 +60,11 @@ def find_usb_node(vid: int, pid: int, sys_usb: Path = Path('/sys/bus/usb/devices
   except OSError:
     pass
   return None
+
+
+def reopen_delay(streak: int) -> float:
+  """Wait before reopening after `streak` failed or short-lived sessions in a row: 0.5, 1, 2, 4 ... 30 s."""
+  return 0.0 if streak <= 0 else min(REOPEN_BACKOFF_MAX, 0.5 * 2 ** (streak - 1))
 
 
 def open_camera_node(vid: int, pid: int) -> bool:
@@ -129,6 +136,7 @@ def main():
   next_card_check = 0.0
   total, last_frame_t, seen, recorded, previews, reconnects = 0, None, 0, 0, 0, 0
   cam_opened_t = 0.0
+  fail_streak, next_open = 0, 0.0  # reconnect back-off
   sm = messaging.SubMaster(['carState'])
   park_since: float | None = None
   paused = False  # in park and this drive's video saved: wait for the next drive
@@ -202,6 +210,9 @@ def main():
         next_status = now + STATUS_EVERY
 
       if cam is None:
+        if now < next_open:
+          time.sleep(0.1)
+          continue
         try:
           if not open_camera_node(vid, pid):
             raise LookupError("camera not on the bus")
@@ -210,11 +221,13 @@ def main():
           cam_opened_t = now
           if last_frame_t is not None:
             reconnects += 1
-          cloudlog.info(f"blindspotd: camera streaming ({reconnects} reconnects)")
+          if fail_streak <= 3 or fail_streak % 10 == 0:
+            cloudlog.info(f"blindspotd: camera streaming ({reconnects} reconnects)")
         except Exception as e:  # anything from a camera half on the bus: retry, never crash the recorder
           cam = None
+          fail_streak += 1
+          next_open = now + reopen_delay(fail_streak)
           cloudlog.debug(f"blindspotd: camera not available: {e!r}")
-          time.sleep(0.5)
           continue
       try:
         ctx.handleEventsTimeout(tv=0.1)
@@ -226,7 +239,12 @@ def main():
         cloudlog.warning(f"blindspotd: no frames for {NO_FRAME_REOPEN:.0f} s, reopening the camera")
         cam.failed = True
       if cam.failed:
-        cloudlog.warning("blindspotd: camera dropped off the bus, reopening")
+        # a session that died within seconds counts toward the back-off; one that streamed a while resets it
+        fail_streak = fail_streak + 1 if now - cam_opened_t < 10.0 else 1
+        next_open = now + reopen_delay(fail_streak)
+        if fail_streak <= 3 or fail_streak % 10 == 0:
+          delay = reopen_delay(fail_streak)
+          cloudlog.warning(f"blindspotd: camera dropped off the bus, reopening in {delay:.1f} s ({fail_streak} in a row)")
         try:
           cam.close()
         except Exception:
