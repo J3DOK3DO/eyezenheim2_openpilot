@@ -48,7 +48,8 @@ def test_sentry_stop_reason():
 
 def test_voltage_filter_ignores_bounce():
   f = b.VoltageFilter(tau=30.0)
-  readings = [11.92, 11.91, 11.87, 11.95, 11.81, 11.88, 11.85] * 40  # one every 0.5 s, like tonight
+  cut = b.SENTRY_MIN_VOLTAGE  # the readings from the first night, around the cutoff
+  readings = [cut + d for d in (0.02, 0.01, -0.03, 0.05, -0.09, -0.02, -0.05)] * 40  # one every 0.5 s
   t, low_since, first_low, resets = 0.0, None, None, 0
   for v in readings:
     smooth = f.update(v, t)
@@ -58,14 +59,19 @@ def test_voltage_filter_ignores_bounce():
     low_since = new
     first_low = first_low if first_low is not None or low_since is None else t
     t += 0.5
-  assert abs(smooth - sum(readings[:7]) / 7) < 0.02  # settles on the average, 11.88 V
+  assert abs(smooth - sum(readings[:7]) / 7) < 0.02  # settles on the average, 0.02 V under the cutoff
   assert first_low is not None and first_low < 40.0
-  assert resets == 0 and low_since == first_low  # the 11.95 readings no longer restart the timer
+  assert resets == 0 and low_since == first_low  # the readings just over the cutoff no longer restart the timer
   assert b.sentry_stop_reason(None, t, off_since=0.0, low_since=low_since) is not None  # so it stops
 
 
 def test_low_since_recovers_only_clearly_above():
-  assert b.update_low_since(None, 11.85, 5.0) == 5.0
-  assert b.update_low_since(5.0, 11.92, 6.0) == 5.0  # just over the cutoff: still low
-  assert b.update_low_since(5.0, 11.97, 7.0) is None  # really recovered (engine on, charger)
-  assert b.update_low_since(None, 11.92, 8.0) is None
+  cut = b.SENTRY_MIN_VOLTAGE
+  assert b.update_low_since(None, cut - 0.05, 5.0) == 5.0
+  assert b.update_low_since(5.0, cut + 0.02, 6.0) == 5.0  # just over the cutoff: still low
+  assert b.update_low_since(5.0, cut + 0.07, 7.0) is None  # really recovered (engine on, charger)
+  assert b.update_low_since(None, cut + 0.02, 8.0) is None
+
+
+def test_cutoff_keeps_the_battery_well_above_the_comma_shutdown():
+  assert b.SENTRY_MIN_VOLTAGE >= 12.2

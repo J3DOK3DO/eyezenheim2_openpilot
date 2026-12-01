@@ -50,9 +50,11 @@ PARK_SAVE_AFTER = 2.0  # s in park before the drive's video is saved: many comma
                        # so saving after offroad would never happen for them
 REOPEN_BACKOFF_MAX = 30.0  # s: a camera that keeps dropping (not enough power) is retried less and less often,
                            # since every reconnect costs the USB bus and the CPU something
-SENTRY_MIN_VOLTAGE = 11.9  # V: sentry mode stops below this for SENTRY_LOW_S. Just above the comma's own low-battery
-                           # shutdown (11.8 V, power_monitoring.py), so the video is closed and joined before that.
-                           # A resting 12 V battery with the comma and hub on reads ~12.0 V, so 12.0 stopped at once.
+SENTRY_MIN_VOLTAGE = 12.2  # V: sentry mode stops below this for SENTRY_LOW_S. Was 11.9, just above the comma's own
+                           # low-battery shutdown (11.8 V, power_monitoring.py): it ran the Accord Hybrid's 12 V battery
+                           # down to 11.8 V, near empty, and a hybrid with a flat 12 V battery won't go READY. 12.2 V
+                           # keeps about half the charge. A resting battery with the comma and hub on reads ~12.0 V, so
+                           # sentry now runs mainly while the battery is well charged (after a drive), not for hours.
 SENTRY_LOW_S = 60.0
 SENTRY_RECOVER_V = 0.05  # V above the cutoff the smoothed voltage must climb before a low-battery timer resets
 SENTRY_VOLTAGE_TAU = 30.0  # s: the battery reading bounces ~0.15 V with the load; the cutoff goes by this smoothed value
