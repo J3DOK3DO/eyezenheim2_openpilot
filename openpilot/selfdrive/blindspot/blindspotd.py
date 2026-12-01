@@ -16,6 +16,7 @@ import os
 import signal
 import struct
 import subprocess
+import sys
 import time
 from io import BytesIO
 from pathlib import Path
@@ -24,6 +25,7 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.blindspot import storage
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
+from openpilot.selfdrive.blindspot.stitch import PID_PATH
 from openpilot.tools.blindspot.uvc_grab import DEFAULT_VID_PID, Camera, FrameAssembler, ensure_dht, write_status
 
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
@@ -87,6 +89,17 @@ def write_preview(rgba: bytes, counter: int, size: tuple[int, int] = PREVIEW_SIZ
     pass
 
 
+def start_stitch(out_dir: Path, unmount: bool) -> bool:
+  cmd = [sys.executable, '-m', 'openpilot.selfdrive.blindspot.stitch', str(out_dir),
+         '--before', time.strftime('rec_%Y%m%d_%H%M%S')] + (['--unmount'] if unmount else [])
+  try:
+    subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True
+  except OSError as e:
+    cloudlog.warning(f"blindspotd: couldn't start joining the videos: {e}")
+    return False
+
+
 def main():
   import usb1
 
@@ -118,6 +131,10 @@ def main():
   t0 = time.monotonic()
   outcome = 'failed'
   cloudlog.info("blindspotd: started")
+  try:
+    Path(PID_PATH).write_text(str(os.getpid()))  # a join still running from the last drive leaves the card mounted
+  except OSError:
+    pass
   write_status('recording', 0, None, 0)
   try:
     while not stop:
@@ -254,7 +271,13 @@ def main():
         pass
     write_status(outcome, recorded if record else total, None, reconnects, storage='card' if on_card else 'internal',
                  video_s=recorded_s if (record and fmt == VIDEO) else None)
-    if on_card:
+    try:
+      os.remove(PID_PATH)
+    except OSError:
+      pass
+    # join this drive's 1-minute videos into one file, in the background: it can take longer than the manager waits
+    # for us. It unmounts the card when done.
+    if not (recorded_s > 0 and start_stitch(out_dir, on_card)) and on_card:
       storage.unmount_card()  # flush and release the card, so it can be pulled once parked
     for p in (PREVIEW_PATH,):
       try:
