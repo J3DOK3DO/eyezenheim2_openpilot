@@ -451,6 +451,7 @@ class AugmentedRoadView(CameraView):
     self._draw_fuel_gauge()
     self._draw_brake_pressure_percent()
     self._draw_gear_change_popup()
+    self._blindspot_indicator.render_save(self._content_rect)  # after parking: saving the camera's video
     # blind-spot camera side view: over the clock it covers, under the narrator captions and openpilot's alerts
     view = self._blindspot_indicator.view_mode(ui_state.params)
     self._blindspot_indicator.render_view(self._content_rect, view == 2 or (view == 1 and ui_state.sm['carState'].leftBlinker))

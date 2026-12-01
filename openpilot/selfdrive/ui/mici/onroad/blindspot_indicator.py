@@ -181,10 +181,7 @@ class BlindspotIndicator:
     self._read()
     now = time.monotonic()  # CLOCK_MONOTONIC is shared by all processes
     state, message = classify(self._status, now)
-    save, save_message = classify_save(self._save_status, now)
-    if save != SAVE_HIDDEN:
-      self._draw_pill(content, save_message, {SAVING: rl.Color(40, 40, 40, 225), SAVED: rl.Color(0, 90, 30, 215)}.get(
-        save, rl.Color(150, 90, 0, 225)))
+    save, _ = classify_save(self._save_status, now)  # drawn by render_save, above the gear popup
     if state in (OFF, PARKED):
       return
     screen = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
@@ -209,6 +206,15 @@ class BlindspotIndicator:
 
     if message and save == SAVE_HIDDEN:
       self._draw_pill(content, message, rl.Color(0, 90, 30, 215) if state == DONE else rl.Color(150, 20, 20, 225))
+
+  def render_save(self, content: rl.Rectangle) -> None:
+    """After parking: "Saving video", then "Video saved" / "Card safe to pull". Drawn after the gear popup."""
+    self._read()
+    save, message = classify_save(self._save_status, time.monotonic())
+    if save == SAVE_HIDDEN:
+      return
+    fill = {SAVING: rl.Color(40, 40, 40, 225), SAVED: rl.Color(0, 90, 30, 215)}.get(save, rl.Color(150, 90, 0, 225))
+    self._draw_pill(content, message, fill)
 
   @staticmethod
   def _draw_pill(content: rl.Rectangle, message: str, fill: rl.Color) -> None:
