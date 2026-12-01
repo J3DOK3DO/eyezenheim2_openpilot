@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Map stop signs: where's the next stop sign (and traffic signal) on our road? See controls/lib/map_stops.py.
 
-Runs onroad with MapStopSigns on. Once a second: our GPS position and heading -> the cached OpenStreetMap roads around
+Runs onroad with MapStopSigns on; your own stops (map_stops.MY_STOPS_PATH) are reloaded when the file changes.
+Once a second: our GPS position and heading -> the cached OpenStreetMap roads around
 us -> MAP_STOP_PATH {"time", "stop_dist", "stop_sure", "node", "signal_dist"}, read by stop_line_assist.
 Tiles around us that aren't cached yet (or are a month old) are fetched from the Overpass API on a background thread,
 one at a time, with a back-off after failures, so a slow or missing network never holds anything up; until a tile
@@ -71,6 +72,13 @@ def tiles_around(lat: float, lon: float) -> list[tuple[int, int]]:
   return out
 
 
+def my_stops_mtime() -> float:
+  try:
+    return ms.MY_STOPS_PATH.stat().st_mtime
+  except OSError:
+    return 0.0
+
+
 def main():
   params = Params()
   sm = messaging.SubMaster(['gpsLocationExternal', 'carState'])
@@ -78,6 +86,7 @@ def main():
   road_map: ms.RoadMap | None = None
   loaded: list[tuple[int, int]] = []
   bearing: float | None = None
+  mine_mtime = -1.0
   next_t = time.monotonic()
   while True:
     sm.update(100)
@@ -97,10 +106,11 @@ def main():
       continue
     tiles = tiles_around(gps.latitude, gps.longitude)
     fetcher.want(tiles)
-    if road_map is None or set(tiles) != set(loaded) or fetcher.updated.is_set():
+    mtime = my_stops_mtime()
+    if road_map is None or set(tiles) != set(loaded) or fetcher.updated.is_set() or mtime != mine_mtime:
       fetcher.updated.clear()
       data = [d for d in (ms.load_tile(t) for t in tiles) if d is not None]
-      road_map, loaded = ms.RoadMap(data), tiles
+      road_map, loaded, mine_mtime = ms.RoadMap(data, ms.load_my_stops()), tiles, mtime
     try:
       stop, signal = road_map.stops_ahead(gps.latitude, gps.longitude, bearing)
     except Exception:

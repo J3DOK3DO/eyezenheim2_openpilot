@@ -192,3 +192,23 @@ def test_mapped_stop_confirms_the_models_rolling_stop(monkeypatch):
   a, clock = _assist(monkeypatch, {'stop_dist': slow_x + 3.0, 'stop_sure': True})
   _run(a, clock, _sm(v, x, T), 8.0, -0.5, 5)
   assert a.sign_stop_at is not None  # with one: a full stop at the sign
+
+
+def test_my_own_stops(tmp_path):
+  p = tmp_path / 'my_stops.json'
+  # a stop OSM has on the intersection node of two equal roads: ambiguous, left out ...
+  pts = {'A': (-200, 0), 'X': (0, 0), 'C': (200, 0), 'D': (0, -200), 'F': (0, 200)}
+  nodes = {k: ll(*v) for k, v in pts.items()}
+  tile = {'fetched': 0, 'nodes': nodes, 'ways': [[RES, False, ['A', 'X', 'C']], [RES, False, ['D', 'X', 'F']]],
+          'stops': {'X': stop()}}
+  assert ms.RoadMap([tile]).stops_ahead(*ll(-100, 0), 90)[0] is None
+  # ... so add it yourself: 8 m before the corner, for eastbound traffic
+  ms.add_my_stop(*ll(-8, -3), 90.0, 'Maple St at 2nd', path=p)
+  mine = ms.load_my_stops(p)
+  assert len(mine) == 1 and mine[0]['note'] == 'Maple St at 2nd'
+  m = ms.RoadMap([tile], mine)
+  s, _ = m.stops_ahead(*ll(-100, 0), 90)
+  assert s is not None and abs(s.dist - 92) < 1.5 and s.node.startswith('mine:')
+  assert m.stops_ahead(*ll(100, 0), 270)[0] is None  # westbound: not ours
+  assert m.stops_ahead(*ll(0, -100), 0)[0] is None  # the cross street: not ours
+  assert ms.load_my_stops(tmp_path / 'none.json') == []

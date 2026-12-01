@@ -16,6 +16,11 @@ Which stops are ours ("sure"); anything unclear is left out, since a wrong stop 
   (a side street meeting a main road: the stop is the side street's). Otherwise (we might be the main road) it's
   ambiguous and ignored.
 Signals are reported (distance only), never braked for here: the map can't say whether the light is red.
+
+Your own stops (MY_STOPS_PATH, added with `python -m openpilot.selfdrive.controls.lib.map_stops add LAT LON BEARING`):
+for signs OSM is missing, or has in a way we can't tell is ours (e.g. on the intersection node of two equal roads). Each
+is a point and the compass direction you're driving when you have to stop there; it counts when it's on the road ahead
+(within MY_STOP_WIDTH of it) and we're heading that way (within MY_STOP_ANGLE).
 """
 import json
 import math
@@ -29,6 +34,9 @@ TILE_DEG = 0.02
 TILE_MAX_AGE = 30 * 86400  # s: refetch a tile after a month
 CACHE_DIR = Path('/data/media/0/osm_stops')
 MAP_STOP_PATH = '/dev/shm/map_stop.json'  # map_stopsd -> stop_line_assist
+MY_STOPS_PATH = CACHE_DIR / 'my_stops.json'  # [{"lat", "lon", "bearing", "note"}, ...]
+MY_STOP_WIDTH = 15.0  # m either side of the road ahead
+MY_STOP_ANGLE = 45.0  # deg between our heading there and the stop's bearing
 OVERPASS_URL = 'https://overpass-api.de/api/interpreter'
 ROAD_RANK = {  # bigger number: bigger road
   'motorway': 9, 'trunk': 8, 'primary': 7, 'secondary': 6, 'tertiary': 5, 'unclassified': 3, 'residential': 3,
@@ -105,10 +113,29 @@ class StopAhead:
   sure: bool
 
 
-class RoadMap:
-  """The roads and stops of the loaded tiles, merged."""
+def load_my_stops(path: Path = MY_STOPS_PATH) -> list[dict]:
+  try:
+    stops = json.loads(Path(path).read_text())
+    return [s for s in stops if all(k in s for k in ('lat', 'lon', 'bearing'))]
+  except (OSError, ValueError, TypeError):
+    return []
 
-  def __init__(self, tiles: list[dict]):
+
+def add_my_stop(lat: float, lon: float, bearing: float, note: str = '', path: Path = MY_STOPS_PATH) -> list[dict]:
+  stops = load_my_stops(path)
+  stops.append({'lat': round(lat, 7), 'lon': round(lon, 7), 'bearing': round(bearing % 360, 1), 'note': note})
+  Path(path).parent.mkdir(parents=True, exist_ok=True)
+  tmp = Path(f"{path}.tmp")
+  tmp.write_text(json.dumps(stops, indent=1))
+  tmp.replace(path)
+  return stops
+
+
+class RoadMap:
+  """The roads and stops of the loaded tiles, merged, plus your own stops."""
+
+  def __init__(self, tiles: list[dict], my_stops: list[dict] | None = None):
+    self.my_stops = my_stops or []
     self.nodes: dict[str, list] = {}
     self.stops: dict[str, dict] = {}
     self.ways: list = []
@@ -215,6 +242,43 @@ class RoadMap:
       return None, None
     wi, i, direction, dist = m
     k = i if direction > 0 else i + 1  # we're heading from node k of way wi toward k + direction
+    path = [(lat, lon, 0.0)]  # the road ahead: points and the distance along it
+    stop, signal = self._walk(wi, k, direction, dist, lookahead, path)
+    mine = self._my_stop_on(path, lookahead)
+    if mine is not None and (stop is None or mine.dist < stop.dist):
+      stop = mine
+    return stop, signal
+
+  def _my_stop_on(self, path: list, lookahead: float) -> StopAhead | None:
+    """The nearest of your own stops on the road ahead (the walked path), going its way."""
+    if not self.my_stops or len(path) < 2:
+      return None
+    lat0, lon0 = path[0][0], path[0][1]
+    pts = self._xy([[p[0], p[1]] for p in path], lat0, lon0)
+    best = None
+    for st in self.my_stops:
+      q = self._xy([st['lat'], st['lon']], lat0, lon0)
+      for j in range(len(pts) - 1):
+        a, b = pts[j], pts[j + 1]
+        ab = b - a
+        L = float(np.hypot(*ab))
+        if L < 0.1:
+          continue
+        u = float(np.dot(q - a, ab)) / (L * L)
+        if not (0.0 <= u <= 1.0):
+          continue
+        if float(np.hypot(*(a + ab * u - q))) > MY_STOP_WIDTH:
+          continue
+        heading = math.degrees(math.atan2(ab[0], ab[1])) % 360
+        if abs((heading - st['bearing'] + 180) % 360 - 180) > MY_STOP_ANGLE:
+          continue
+        d = path[j][2] + u * (path[j + 1][2] - path[j][2])
+        if d <= lookahead and (best is None or d < best.dist):
+          best = StopAhead(d, f"mine:{st.get('note', '')}", True)
+        break
+    return best
+
+  def _walk(self, wi, k, direction, dist, lookahead, path):
     stop: StopAhead | None = None
     signal: float | None = None
     visited = set()
@@ -229,6 +293,7 @@ class RoadMap:
         if len(walked) > 1 or road > 0:  # on the first road, `dist` already reaches the first node ahead
           dist += self._dist(walked[-1], n)
         walked.append(n)
+        path.append((*self.nodes[n], dist))
         if dist > lookahead:
           return stop, signal
         if n in self.stops:
@@ -280,3 +345,20 @@ def read_status(now: float, path: str = MAP_STOP_PATH, stale: float = 2.5) -> di
     return d if now - float(d.get('time', 0)) < stale else None
   except (OSError, ValueError, TypeError):
     return None
+
+
+if __name__ == "__main__":
+  import argparse
+  ap = argparse.ArgumentParser(description="Your own stop signs, for map stop signs (MapStopSigns).")
+  sub = ap.add_subparsers(dest='cmd', required=True)
+  add = sub.add_parser('add', help="add a stop sign")
+  add.add_argument('lat', type=float)
+  add.add_argument('lon', type=float)
+  add.add_argument('bearing', type=float, help="compass direction you drive when you stop there: 0 N, 90 E, 180 S, 270 W")
+  add.add_argument('note', nargs='?', default='')
+  sub.add_parser('list', help="list them")
+  args = ap.parse_args()
+  if args.cmd == 'add':
+    add_my_stop(args.lat, args.lon, args.bearing, args.note)
+  for st in load_my_stops():
+    print(f"{st['lat']:.6f}, {st['lon']:.6f}  heading {st['bearing']:.0f} deg  {st.get('note', '')}")
