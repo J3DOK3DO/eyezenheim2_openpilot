@@ -2,7 +2,7 @@
 """USB blind-spot camera test, run by the manager while onroad when the BlindspotCam toggle is on.
 
 - streams MJPEG from the USB webcam (UVC over libusb, see tools/blindspot/uvc_grab.py: AGNOS has no uvcvideo)
-- with BlindspotCamRecord on, records to rec_<time>/ folders: as video (BlindspotCamFormat 0: 1-minute MJPEG .avi
+- with BlindspotCamRecord on, records to rec_<count>--<time>/ folders (storage.py): as video (BlindspotCamFormat 0: 1-minute MJPEG .avi
   files at 10 fps, the camera's JPEGs stored as they are, so almost no CPU), or as 2 JPEG frames a second for offline
   detector tests (BlindspotCamFormat 1). On a USB
   card or flash drive on the hub if there is one (FAT32 or ext4, see storage.py), else /data/media/0/blindspot,
@@ -26,6 +26,7 @@ from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.common.time_helpers import system_time_valid
 from openpilot.selfdrive.blindspot import storage
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 from openpilot.selfdrive.blindspot import stitch
@@ -249,6 +250,10 @@ def main():
             video.close()
             video = None
         next_params = now + PARAMS_EVERY
+        if rec_dir is not None and storage.is_unsynced(rec_dir) and system_time_valid():
+          old_name = rec_dir.name  # the clock is set now: name the recording for when it really started
+          rec_dir = storage.dated_recording(rec_dir, time.time() - (now - rec_started))
+          cloudlog.info(f"blindspotd: clock set, {old_name} -> {rec_dir.name}")
       sm.update(0)
       car_on = not sm.seen['deviceState'] or sm['deviceState'].started
       # sentry mode keeps recording in park: nothing to save until it stops
@@ -369,7 +374,7 @@ def main():
           try:
             if rec_dir is None:
               out_dir.mkdir(parents=True, exist_ok=True)
-              rec_dir = out_dir / time.strftime('rec_%Y%m%d_%H%M%S')
+              rec_dir = out_dir / storage.new_recording_name(out_dir, system_time_valid())
               rec_dir.mkdir(exist_ok=True)
               video_seg, next_video, rec_started = 0, now, now
               for old in storage.trim(out_dir, on_card, keep=rec_dir):

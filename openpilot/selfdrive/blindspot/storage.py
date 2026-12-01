@@ -6,7 +6,9 @@ On the card, recordings may use the card up to CARD_FILL; on /data they're cappe
 Unmounted (after a sync) when blindspotd stops, i.e. when going offroad: pull the card only when parked.
 """
 import os
+import re
 import shutil
+import time
 import subprocess
 from pathlib import Path
 
@@ -90,8 +92,52 @@ def unmount_card(mount_point: Path = MOUNT_POINT) -> None:
     _run(['sudo', '-n', 'umount', str(mount_point)])
 
 
+# Folder names, like openpilot's routes (00000020--60f7bc6c69): a counter first, so the order never depends on the
+# clock, which can be months off right after a reboot until GPS or the internet sets it (a December drive was named
+# rec_20261012_003632, sorted before older drives, and was skipped by joining and first in line for deletion).
+#   rec_00000021--20261201_070705   counter (8 hex digits) -- start time, from the clock
+#   rec_00000022--unsynced          started before the clock was set; dated_recording() fills in the time later
+# Older folders (rec_20261201_070705, before the counter) count as older than every counted one.
+UNSYNCED = 'unsynced'
+_COUNTED = re.compile(r'^rec_([0-9a-f]{8})--')
+
+
+def _order(p: Path) -> tuple:
+  m = _COUNTED.match(p.name)
+  return (1, int(m.group(1), 16), p.name) if m else (0, 0, p.name)
+
+
 def recording_dirs(out_dir: Path) -> list[Path]:
-  return sorted(p for p in out_dir.glob('rec_*') if p.is_dir())
+  """Oldest first: by counter (rec_<count>--...), the older uncounted rec_<date>_<time> folders before those."""
+  return sorted((p for p in out_dir.glob('rec_*') if p.is_dir()), key=_order)
+
+
+def new_recording_name(out_dir: Path, clock_ok: bool, wall: float | None = None) -> str:
+  """rec_<count>--<start time>, the count one more than any folder here (nothing to keep in sync: the newest folder
+  is never deleted first). Until the clock is right the time reads 'unsynced'."""
+  counts = [int(m.group(1), 16) for p in out_dir.glob('rec_*') if (m := _COUNTED.match(p.name))]
+  label = time.strftime('%Y%m%d_%H%M%S', time.localtime(wall)) if clock_ok else UNSYNCED
+  return f"rec_{max(counts, default=0) + 1:08x}--{label}"
+
+
+def is_unsynced(rec_dir: Path) -> bool:
+  return rec_dir.name.endswith('--' + UNSYNCED)
+
+
+def dated_recording(rec_dir: Path, started_wall: float) -> Path:
+  """Fill in the start time of a rec_<count>--unsynced folder now that the clock is right. Files being written keep
+  going (open files follow the rename). Returns the folder's path, renamed or not."""
+  if not is_unsynced(rec_dir):
+    return rec_dir
+  new = rec_dir.with_name(rec_dir.name[:-len(UNSYNCED)] + time.strftime('%Y%m%d_%H%M%S', time.localtime(started_wall)))
+  if new.exists():
+    return rec_dir
+  try:
+    rec_dir.rename(new)
+    return new
+  except OSError:
+    return rec_dir
+  return rec_dir
 
 
 def dir_size(p: Path) -> int:

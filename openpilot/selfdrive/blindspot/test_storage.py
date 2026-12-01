@@ -57,3 +57,49 @@ def test_trim_card_uses_fill(tmp_path, monkeypatch):
   removed = storage.trim(tmp_path, on_card=True, keep=current, fill=0.90)
   assert [p.name for p in removed] == ["rec_20261130_120000", "rec_20261132_120000"]
   assert current.exists() and used[0] == 88
+
+
+def test_names_count_up_whatever_the_clock_says(tmp_path):
+  dec_1 = 1796137625.0  # 2026-12-01 07:07 PST
+  first = storage.new_recording_name(tmp_path, True, dec_1)
+  assert first.startswith("rec_00000001--20261201_")
+  (tmp_path / first).mkdir()
+  second = storage.new_recording_name(tmp_path, False)  # just rebooted, clock not set yet
+  assert second == "rec_00000002--unsynced"
+  (tmp_path / second).mkdir()
+  oct_12 = 1791790592.0  # the clock months behind, but it still says it's valid
+  third = storage.new_recording_name(tmp_path, True, oct_12)
+  assert third.startswith("rec_00000003--20261012_")
+  (tmp_path / third).mkdir()
+  assert [p.name for p in storage.recording_dirs(tmp_path)] == [first, second, third]  # recorded order
+
+
+def test_old_dated_folders_count_as_oldest(tmp_path):
+  for n in ("rec_20261201_070705", "rec_20261012_003632", "rec_00000001--20261012_003700"):
+    (tmp_path / n).mkdir()
+  assert [p.name for p in storage.recording_dirs(tmp_path)] == [
+    "rec_20261012_003632", "rec_20261201_070705", "rec_00000001--20261012_003700"]
+  assert storage.new_recording_name(tmp_path, False) == "rec_00000002--unsynced"
+
+
+def test_trim_deletes_by_count_not_by_date(tmp_path):
+  older = tmp_path / "rec_00000009--20261201_070705"
+  newer = tmp_path / "rec_0000000a--20261012_003632"  # recorded later, with the clock behind
+  for d in (older, newer):
+    d.mkdir()
+    (d / "0000_000000.avi").write_bytes(b"x" * 1000)
+  assert storage.trim(tmp_path, False, cap=1500) == [older]
+  assert newer.exists()
+
+
+def test_unsynced_folder_gets_its_time(tmp_path):
+  d = tmp_path / "rec_00000002--unsynced"
+  d.mkdir()
+  f = open(d / "0000_000000.avi", "wb")  # still being written
+  assert storage.is_unsynced(d)
+  new = storage.dated_recording(d, 1796137625.0)
+  assert new.name.startswith("rec_00000002--20261201_") and not storage.is_unsynced(new)
+  f.write(b"more")  # the open file follows the rename
+  f.close()
+  assert (new / "0000_000000.avi").read_bytes() == b"more"
+  assert storage.dated_recording(new, 1796137625.0) == new  # already dated: left as it is
