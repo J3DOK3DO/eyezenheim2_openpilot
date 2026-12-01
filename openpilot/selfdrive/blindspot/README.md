@@ -7,6 +7,9 @@ and joined into one drive_<time>.avi per drive (stitch.py, in the background; 1-
 is in park for 2 s, since many commas lose power when the car turns off. Recording pauses in park and starts a new
 folder when you drive off. The driving screen shows "Saving video" / "Video saved" / "Card safe to pull"), the camera's JPEGs
 stored as they are, ~450 MB/hour, play in VLC), or 2 JPEG frames a second for detector tests (format 1, ~200 MB/hour).
+Sentry mode (BlindspotCamSentry): keeps recording in park and after the car turns off (the manager keeps blindspotd
+running offroad), an hour per folder, each finished hour joined in the background; stops below 12.0 V car battery for
+30 s or after 12 h (BlindspotSentryStopped, cleared on the next drive). Needs the comma and the hub powered with the car off.
 They go to a USB card or flash drive on the hub when one is plugged in (FAT32 or ext4; the AGNOS kernel
 has no exFAT), mounted at /data/media/0/blindspot_card, kept until the card is 90% full. Without one they go to
 /data/media/0/blindspot (2 GB cap). The card is unmounted when going offroad: pull it only when parked.

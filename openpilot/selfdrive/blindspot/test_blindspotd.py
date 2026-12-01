@@ -36,3 +36,10 @@ def test_preview_is_small_and_mirrored(tmp_path):
 
 def test_reopen_backoff():
   assert [b.reopen_delay(n) for n in range(9)] == [0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
+
+
+def test_sentry_stop_reason():
+  assert b.sentry_stop_reason(None, 100.0, off_since=0.0, low_since=None) is None
+  assert "battery" in b.sentry_stop_reason(None, 100.0, off_since=0.0, low_since=100.0 - b.SENTRY_LOW_S)
+  assert b.sentry_stop_reason(None, 100.0, off_since=0.0, low_since=90.0) is None  # a dip, not a trend
+  assert "hours" in b.sentry_stop_reason(None, b.SENTRY_MAX_S + 1.0, off_since=0.0, low_since=None)

@@ -70,8 +70,11 @@ def honda_objects(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and CP is not None and CP.carFingerprint == "HONDA_ACCORD_11G"
 
 def blindspot_cam(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # USB blind-spot camera test (selfdrive/blindspot): records and feeds the screen's side view; never feeds driving
-  return started and params.get_bool("BlindspotCam")
+  # USB blind-spot camera test (selfdrive/blindspot): records and feeds the screen's side view; never feeds driving.
+  # Sentry mode keeps it recording after the car turns off, until the car battery runs low or the time limit.
+  if not params.get_bool("BlindspotCam"):
+    return False
+  return started or (params.get_bool("BlindspotCamSentry") and not params.get_bool("BlindspotSentryStopped"))
 
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started

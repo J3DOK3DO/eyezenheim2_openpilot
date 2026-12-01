@@ -2124,6 +2124,19 @@
               ]
             },
             {
+              "key": "BlindspotCamSentry",
+              "widget": "toggle",
+              "title": "Sentry Mode",
+              "description": "Keep recording while parked and after you turn the car off. Stops when the car battery drops below 12.0 V or after 12 hours, so the car still starts. Needs the comma and the camera's hub to stay powered with the car off (many cars cut power to the comma and the 12 V sockets). The home screen shows a blinking red Sentry camera while it records. With the car off, it saves an hour per file.",
+              "enablement": [
+                {
+                  "type": "param",
+                  "key": "BlindspotCamRecord",
+                  "equals": true
+                }
+              ]
+            },
+            {
               "key": "BlindspotCamView",
               "widget": "multiple_button",
               "title": "Side View on Screen",

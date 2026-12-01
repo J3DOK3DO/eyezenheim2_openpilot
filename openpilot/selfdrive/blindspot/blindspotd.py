@@ -45,6 +45,10 @@ PARK_SAVE_AFTER = 2.0  # s in park before the drive's video is saved: many comma
                        # so saving after offroad would never happen for them
 REOPEN_BACKOFF_MAX = 30.0  # s: a camera that keeps dropping (not enough power) is retried less and less often,
                            # since every reconnect costs the USB bus and the CPU something
+SENTRY_MIN_VOLTAGE = 12.0  # V: sentry mode stops below this for SENTRY_LOW_S, so the car still starts
+SENTRY_LOW_S = 30.0
+SENTRY_MAX_S = 12 * 3600  # sentry mode stops after this long with the car off
+SENTRY_FOLDER_S = 3600  # with the car off, a new recording folder (and file) every hour, the last one joined in the background
 NO_FRAME_REOPEN = 3.0  # s without a frame from an open camera: treat it as gone and reopen it
 
 
@@ -100,16 +104,36 @@ def write_preview(rgba: bytes, counter: int, size: tuple[int, int] = PREVIEW_SIZ
     pass
 
 
-def start_stitch(out_dir: Path, unmount: bool) -> subprocess.Popen | None:
-  """Join the finished drive's 1-minute videos into one file in the background (and unmount the card after)."""
+def start_stitch(out_dir: Path, unmount: bool, upto: Path | None) -> subprocess.Popen | None:
+  """Join finished recordings' 1-minute videos into one file each, in the background (and unmount the card after).
+  `upto`: the recording just finished; anything newer (one starting now) is left alone."""
+  before = upto.name + '~' if upto is not None else time.strftime('rec_%Y%m%d_%H%M%S')  # '~' sorts after digits
   cmd = [sys.executable, '-m', 'openpilot.selfdrive.blindspot.stitch', str(out_dir),
-         '--before', time.strftime('rec_%Y%m%d_%H%M%S') + '~'] + (['--unmount'] if unmount else [])
+         '--before', before] + (['--unmount'] if unmount else [])
   try:
     return subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
   except OSError as e:
     cloudlog.warning(f"blindspotd: couldn't start joining the videos: {e}")
     return None
+
+
+def car_voltage(sm) -> float | None:
+  """The car's 12 V battery, as the panda measures it (V)."""
+  try:
+    if sm.seen['pandaStates'] and len(sm['pandaStates']):
+      return sm['pandaStates'][0].voltage / 1000.0
+  except (AttributeError, IndexError):
+    pass
+  return None
+
+
+def sentry_stop_reason(sm, now: float, off_since: float, low_since: float | None) -> str | None:
+  if low_since is not None and now - low_since >= SENTRY_LOW_S:
+    return f"car battery below {SENTRY_MIN_VOLTAGE:.1f} V"
+  if now - off_since >= SENTRY_MAX_S:
+    return f"{SENTRY_MAX_S / 3600:.0f} hours with the car off"
+  return None
 
 
 def card_busy(proc: subprocess.Popen | None) -> bool:
@@ -137,7 +161,11 @@ def main():
   total, last_frame_t, seen, recorded, previews, reconnects = 0, None, 0, 0, 0, 0
   cam_opened_t = 0.0
   fail_streak, next_open = 0, 0.0  # reconnect back-off
-  sm = messaging.SubMaster(['carState'])
+  sm = messaging.SubMaster(['carState', 'deviceState', 'pandaStates'])
+  sentry = params.get_bool("BlindspotCamSentry")
+  off_since: float | None = None  # car turned off with sentry mode on
+  low_since: float | None = None
+  rec_started = 0.0
   park_since: float | None = None
   paused = False  # in park and this drive's video saved: wait for the next drive
   unsaved = False  # something recorded since the last save
@@ -162,6 +190,7 @@ def main():
       if now >= next_params:
         record = params.get_bool("BlindspotCamRecord")
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
+        sentry = params.get_bool("BlindspotCamSentry")
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
         if new_fmt != fmt:
           fmt, rec_dir = new_fmt, None  # a format change starts a new recording
@@ -170,8 +199,25 @@ def main():
             video = None
         next_params = now + PARAMS_EVERY
       sm.update(0)
-      in_park = sm.seen['carState'] and sm['carState'].gearShifter == car.CarState.GearShifter.park
+      car_on = not sm.seen['deviceState'] or sm['deviceState'].started
+      # sentry mode keeps recording in park: nothing to save until it stops
+      in_park = sm.seen['carState'] and sm['carState'].gearShifter == car.CarState.GearShifter.park and not sentry
       park_since = (park_since or now) if in_park else None
+      if sentry and not car_on:
+        off_since = off_since or now
+        stop_why = sentry_stop_reason(sm, now, off_since, low_since)
+        volts = car_voltage(sm)
+        low_since = (low_since or now) if volts is not None and volts < SENTRY_MIN_VOLTAGE else None
+        if stop_why:
+          cloudlog.warning(f"blindspotd: sentry mode stopped: {stop_why}")
+          params.put_bool("BlindspotSentryStopped", True)  # the manager stops us; next drive clears it
+          break
+        if video is not None and rec_dir is not None and now - rec_started > SENTRY_FOLDER_S:
+          video.close()  # an hour of sentry video: start a new one, join this one now in case power goes
+          stitch_proc = start_stitch(out_dir, False, rec_dir)
+          video, rec_dir = None, None
+      else:
+        off_since, low_since = None, None
       if paused and not in_park:
         paused = False  # driving again: the next frame starts a new recording
         cloudlog.info("blindspotd: out of park, recording again")
@@ -183,9 +229,9 @@ def main():
           except OSError:
             pass
           video = None
-        rec_dir = None
+        finished, rec_dir = rec_dir, None
         if unsaved and fmt == VIDEO:
-          stitch_proc = start_stitch(out_dir, on_card)  # joins, then unmounts the card
+          stitch_proc = start_stitch(out_dir, on_card, finished)  # joins, then unmounts the card
           if stitch_proc is None and on_card:
             storage.unmount_card()
         elif on_card:
@@ -206,7 +252,8 @@ def main():
           cloudlog.warning("blindspotd: USB card found but it won't mount, format it FAT32 or ext4")
       if now >= next_status:
         write_status('parked' if paused else 'reconnecting' if cam is None else 'recording', total,
-                     None if last_frame_t is None else now - last_frame_t, reconnects, storage='card' if on_card else 'internal')
+                     None if last_frame_t is None else now - last_frame_t, reconnects, storage='card' if on_card else 'internal',
+                     sentry=sentry and not car_on)
         next_status = now + STATUS_EVERY
 
       if cam is None:
@@ -264,7 +311,7 @@ def main():
               out_dir.mkdir(parents=True, exist_ok=True)
               rec_dir = out_dir / time.strftime('rec_%Y%m%d_%H%M%S')
               rec_dir.mkdir(exist_ok=True)
-              video_seg, next_video = 0, now
+              video_seg, next_video, rec_started = 0, now, now
               for old in storage.trim(out_dir, on_card, keep=rec_dir):
                 cloudlog.info(f"blindspotd: deleted old recording {old.name} (space)")
             if fmt == VIDEO:
@@ -329,7 +376,7 @@ def main():
                  video_s=recorded_s if (record and fmt == VIDEO) else None)
     # join this drive's 1-minute videos into one file, in the background: it can take longer than the manager waits
     # for us. It unmounts the card when done.
-    if not (unsaved and fmt == VIDEO and start_stitch(out_dir, on_card)) and on_card:
+    if not (unsaved and fmt == VIDEO and start_stitch(out_dir, on_card, rec_dir)) and on_card:
       storage.unmount_card()  # flush and release the card, so it can be pulled once parked
     for p in (PREVIEW_PATH,):
       try:
