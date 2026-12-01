@@ -222,3 +222,39 @@ def test_own_stops_work_without_map_tiles(tmp_path):
   assert s is not None and abs(s.dist - 80) < 1 and sig is None
   assert empty.stops_ahead(*ll(0, 0), 180.0)[0] is None  # heading away
   assert empty.stops_ahead(*ll(30, 0), 0.0)[0] is None  # 30 m to the side: not on our line
+
+
+def _approach_with_model(monkeypatch, v0, stop_dist, node='mine:Cedar Rd', model_stop=True):
+  """Drive toward a stop with the model planning a rolling stop at the sign (slows to ~1.5 m/s there, then speeds
+  up), like Birch Ln at Cedar Rd on 2026-12-01. Returns [(distance left, speed, accel)] until stopped or past it."""
+  a, clock = _assist(monkeypatch, {'stop_dist': stop_dist, 'stop_sure': True, 'node': node})
+  v, odo, out = v0, 0.0, []
+  for _ in range(1200):
+    rem = stop_dist - odo
+    if rem < -3.0:
+      break
+    vs = np.maximum(np.minimum(v, 1.5 + 0.6 * np.abs(v * T - rem)), 0.0) if model_stop else np.full_like(T, v)
+    x = np.concatenate([[0.0], np.cumsum(np.diff(T) * (vs[1:] + vs[:-1]) / 2)])
+    clock[0] += 0.05
+    a._update_map(v, now=clock[0])
+    acc = a.update(_sm(vs, x, T), v, min(0.0, float(vs[2] - v)))
+    out.append((rem, v, acc))
+    odo += v * 0.05
+    v = max(v + acc * 0.05, 0.0)
+    if v < 0.05 and a.hold_t > 0.5:
+      break
+  return out
+
+
+def test_own_stop_stops_at_the_mark(monkeypatch):
+  prof = _approach_with_model(monkeypatch, 7.5, 80.0)  # 17 mph, 80 m out, like 13:25:26
+  stopped = [p for p in prof if p[1] < 0.1]
+  assert stopped, "should come to a full stop"
+  rem_at_stop = stopped[0][0]
+  assert 0.5 < rem_at_stop < 3.5  # ~1.5 m short of the mark, not 13 m
+  assert min(p[2] for p in prof) > -1.6  # no jab
+
+
+def test_own_stop_needs_the_model_to_see_something(monkeypatch):
+  prof = _approach_with_model(monkeypatch, 7.5, 80.0, model_stop=False)
+  assert min(p[1] for p in prof) > 1.0  # map alone slows us, never stops us

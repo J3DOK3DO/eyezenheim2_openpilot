@@ -104,6 +104,14 @@ MAP_COAST_A = -0.35  # m/s2 ... to about what letting go of the pedal gives
 MAP_BRAKE_A = 1.0  # m/s2: once a steady stop needs this much, brake that steadily (a relaxed stop)
 MAP_MAX_DECEL = 1.8  # m/s2: only if the stop turns up late (e.g. the tile arrived late)
 MAP_JERK = 0.8  # m/s3: how fast the map slowdown may firm up (the assist's own JERK is 2.5)
+# Your own stops (map_stops "mine:"): you marked them where the car should stop and GPS is good to ~1 m, so the final
+# stop goes to the mark instead of the model's slow point. Test drive 0000002e/0000002f (Birch Ln at Cedar Rd,
+# 13:25:38): the map slowdown had us at ~7 mph, just under ROLL_SPEED, the rolling-stop trigger never latched, and a
+# -1.7 m/s2 jab came ~13 m short of the sign; the driver pressed the gas.
+MY_LATCH_DIST = MAP_MARGIN + 6.0  # m: within this of your own stop (as the map slowdown ends), lock the stop onto it
+MY_STOP_MARGIN = 1.5  # m short of your mark
+MY_SLOWING_RATIO = 0.7  # the model must still plan to slow (to below ROLL_V or this part of our speed) ahead
+MY_DECEL = (0.3, 2.0)  # m/s2: the steady stop to your mark, at least / at most
 SIGN_COMFORT_DECEL = 2.2  # m/s2: if the sign is confirmed late, stop a little closer (never past the slow point) rather than brake harder
 SIGN_SLOW_POINT_GAP = 1.0  # m: the stop is always at least this far before the model's slow point
 # stop signs aim half as far short of the model's slow point as lights do (lights: 90% - 4.5 m, ~8 m short at 35 m).
@@ -117,6 +125,13 @@ SIGN_STOP_MARGIN = 2.25  # m
 TAIL_V = 3.0  # m/s (~7 mph)
 TAIL_A = (0.7, 1.6)  # m/s2 of braking at standstill, at TAIL_V (enough at the end to settle, not creep)
 _TAIL_K = (TAIL_A[1] - TAIL_A[0]) / TAIL_V
+
+
+def _mine_decel(v_ego: float, remaining: float) -> float:
+  """Your own stop: one steady, light brake to the mark (v^2 / 2d, recomputed each step so it converges on the mark),
+  instead of the stop-sign tail, which brakes ~1.6 m/s2 in the last 7 mph for stops confirmed late."""
+  need = v_ego * v_ego / (2.0 * max(remaining, MIN_TARGET_DIST))
+  return -float(np.clip(need, MY_DECEL[0], MY_DECEL[1]))
 
 
 def _floor(v_ego: float) -> float:
@@ -177,6 +192,10 @@ class StopLineAssist:
     self.map_driving = False  # the current command is the map slowdown: firm up gently
     self.map_releasing = False  # the map slowdown ended: let go as gently as it came on
     self.map_braking = False  # past the coasting stage for this stop: keep braking steadily to the hand-off
+    self.map_mine = False  # the map stop ahead is one of your own (precise)
+    self.map_logged = False  # the map slowdown's start has been logged
+    self.sign_mine = False  # the latched stop is at your own mark: steady light braking, not the tail
+    self.map_node = ''
 
   # ------------------------------------------------------------ triggers
   @staticmethod
@@ -289,8 +308,10 @@ class StopLineAssist:
     self.map_time = d['time']
     if d.get('stop_dist') is not None and d.get('stop_sure'):
       self.map_stop_at = self.odo + float(d['stop_dist']) - max(v_ego, 0.0) * max(now - float(d['time']), 0.0)
+      self.map_node = str(d.get('node') or '')
+      self.map_mine = self.map_node.startswith('mine:')
     else:
-      self.map_stop_at = None
+      self.map_stop_at, self.map_mine, self.map_node = None, False, ''
 
   def _map_remaining(self) -> float | None:
     return None if self.map_stop_at is None else self.map_stop_at - self.odo
@@ -345,21 +366,47 @@ class StopLineAssist:
           return None
         return HOLD_ACCEL
       self.hold_t = 0.0
-      return _sign_decel(v_ego, remaining)
+      return _mine_decel(v_ego, remaining) if self.sign_mine else _sign_decel(v_ego, remaining)
 
     full = self._full_stop_target(sm, v_ego, v, x, t)
     if full is not None:
       return full
 
-    if self.sign_enabled and self._sign_confirmed():
+    if self.sign_enabled and self.map_mine:
+      rem = self._map_remaining()
+      if rem is not None and MIN_TARGET_DIST < rem <= MY_LATCH_DIST and v_ego > MIN_SPEED and \
+         self._model_slowing(v, v_ego) and not self._lead_before(sm, rem):
+        dist = max(rem - MY_STOP_MARGIN, MIN_TARGET_DIST)
+        self._latch(dist, f"your own stop ({self.map_node[5:]})", v_ego)
+        self.sign_mine = True
+        return _mine_decel(v_ego, dist)
+
+    mine_ahead = self.map_mine and self._map_confirms()  # your mark decides where to stop, not the model's slow point
+    if self.sign_enabled and self._sign_confirmed() and not mine_ahead:
       dist = self._rolling_stop_dist(sm, v_ego, v, x)
       if dist is not None:
-        self.sign_stop_at = self.odo + dist
-        self.hold_t = self.latch_t = 0.0
+        self._latch(dist, 'map' if self._map_confirms() else 'car sign recognition', v_ego)
         return _sign_decel(v_ego, dist)
     a = self._map_slowdown(sm, v_ego)
-    self.map_driving = a is not None
+    if a is not None and not self.map_logged:
+      cloudlog.info(f"stop_line_assist: map slowdown for {self.map_node} {self._map_remaining():.0f} m ahead "
+                    f"at {v_ego * 2.237:.0f} mph ({'braking' if a < MAP_COAST_A else 'coasting'})")
+    self.map_driving = self.map_logged = a is not None
     return a
+
+  def _latch(self, dist: float, source: str, v_ego: float) -> None:
+    self.sign_stop_at = self.odo + dist
+    self.sign_mine = False
+    self.hold_t = self.latch_t = 0.0
+    cloudlog.info(f"stop_line_assist: stop-sign stop {dist:.1f} m ahead at {v_ego * 2.237:.0f} mph, from {source}")
+
+  @staticmethod
+  def _model_slowing(v, v_ego: float) -> bool:
+    """The model still plans to slow down ahead (it sees something), whatever the speed."""
+    if v.size == 0:
+      return False
+    slowest = float(np.min(v))
+    return slowest < STOP_V or slowest < MY_SLOWING_RATIO * v_ego  # relative: at walking pace any plan looks "slow"
 
   def update(self, sm, v_ego: float, a_e2e: float) -> float:
     """Returns the e2e acceleration with the assist applied (never higher than a_e2e)."""
