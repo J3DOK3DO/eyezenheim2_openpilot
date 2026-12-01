@@ -47,15 +47,24 @@ def test_sentry_stop_reason():
 
 def test_voltage_filter_ignores_bounce():
   f = b.VoltageFilter(tau=30.0)
-  readings = [11.92, 11.91, 11.87, 11.95, 11.81, 11.88, 11.85] * 20  # one every 0.5 s, like the drive tonight
-  t, low_from, back_above = 0.0, None, False
+  readings = [11.92, 11.91, 11.87, 11.95, 11.81, 11.88, 11.85] * 40  # one every 0.5 s, like tonight
+  t, low_since, first_low, resets = 0.0, None, None, 0
   for v in readings:
     smooth = f.update(v, t)
-    if smooth < b.SENTRY_MIN_VOLTAGE:
-      low_from = t if low_from is None else low_from
-    elif low_from is not None:
-      back_above = True
+    new = b.update_low_since(low_since, smooth, t)
+    if low_since is not None and new is None:
+      resets += 1
+    low_since = new
+    first_low = first_low if first_low is not None or low_since is None else t
     t += 0.5
   assert abs(smooth - sum(readings[:7]) / 7) < 0.02  # settles on the average, 11.88 V
-  assert low_from is not None and low_from < 40.0  # goes below the cutoff within ~a smoothing time
-  assert not back_above  # and the 11.95 readings no longer restart the timer
+  assert first_low is not None and first_low < 40.0
+  assert resets == 0 and low_since == first_low  # the 11.95 readings no longer restart the timer
+  assert b.sentry_stop_reason(None, t, off_since=0.0, low_since=low_since) is not None  # so it stops
+
+
+def test_low_since_recovers_only_clearly_above():
+  assert b.update_low_since(None, 11.85, 5.0) == 5.0
+  assert b.update_low_since(5.0, 11.92, 6.0) == 5.0  # just over the cutoff: still low
+  assert b.update_low_since(5.0, 11.97, 7.0) is None  # really recovered (engine on, charger)
+  assert b.update_low_since(None, 11.92, 8.0) is None

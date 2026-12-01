@@ -52,6 +52,7 @@ SENTRY_MIN_VOLTAGE = 11.9  # V: sentry mode stops below this for SENTRY_LOW_S. J
                            # shutdown (11.8 V, power_monitoring.py), so the video is closed and joined before that.
                            # A resting 12 V battery with the comma and hub on reads ~12.0 V, so 12.0 stopped at once.
 SENTRY_LOW_S = 60.0
+SENTRY_RECOVER_V = 0.05  # V above the cutoff the smoothed voltage must climb before a low-battery timer resets
 SENTRY_VOLTAGE_TAU = 30.0  # s: the battery reading bounces ~0.15 V with the load; the cutoff goes by this smoothed value
 SENTRY_MAX_S = 12 * 3600  # sentry mode stops after this long with the car off
 SENTRY_FOLDER_S = 3600  # with the car off, a new recording folder (and file) every hour, the last one joined in the background
@@ -151,6 +152,15 @@ class VoltageFilter:
     return self.v
 
 
+def update_low_since(low_since: float | None, smooth: float, now: float) -> float | None:
+  """When the smoothed voltage went below the cutoff; it has to recover by SENTRY_RECOVER_V to count as back up."""
+  if smooth < SENTRY_MIN_VOLTAGE:
+    return low_since if low_since is not None else now
+  if low_since is not None and smooth < SENTRY_MIN_VOLTAGE + SENTRY_RECOVER_V:
+    return low_since
+  return None
+
+
 def sentry_stop_reason(sm, now: float, off_since: float, low_since: float | None) -> str | None:
   if low_since is not None and now - low_since >= SENTRY_LOW_S:
     return f"car battery below {SENTRY_MIN_VOLTAGE:.1f} V"
@@ -248,7 +258,7 @@ def main():
         volts = car_voltage(sm)
         if volts is not None and sm.updated['pandaStates']:
           smooth = volt_filter.update(volts, now)
-          low_since = (low_since or now) if smooth < SENTRY_MIN_VOLTAGE else None
+          low_since = update_low_since(low_since, smooth, now)
         if stop_why:
           cloudlog.warning(f"blindspotd: sentry mode stopped: {stop_why}")
           params.put_bool("BlindspotSentryStopped", True)  # the manager stops us; next drive clears it
