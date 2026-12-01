@@ -96,10 +96,14 @@ SIGN_MEMORY = 3.0  # s: a stop sign recognised this recently confirms a rolling 
 MAP_CONFIRM_SLACK = 40.0  # m beyond ROLL_MAX_DIST
 MAP_TARGET_V = 3.0  # m/s (~7 mph): where the early slowdown hands over to the model's stop
 MAP_MARGIN = 12.0  # m before the mapped stop to be down to MAP_TARGET_V
-MAP_ENGAGE = -0.5  # m/s2: start once the slowdown needs at least this much
-MAP_MAX_DECEL = 1.5  # m/s2
 MAP_MAX_DIST = 250.0  # m
 MAP_READ_EVERY = 0.25  # s
+# Like a driver who sees the sign from afar: lift off and coast first, then one steady, gentle brake, eased in and out.
+MAP_COAST_TIME = 8.0  # s: within this much driving time of the slow point, lift off ...
+MAP_COAST_A = -0.35  # m/s2 ... to about what letting go of the pedal gives
+MAP_BRAKE_A = 1.0  # m/s2: once a steady stop needs this much, brake that steadily (a relaxed stop)
+MAP_MAX_DECEL = 1.8  # m/s2: only if the stop turns up late (e.g. the tile arrived late)
+MAP_JERK = 0.8  # m/s3: how fast the map slowdown may firm up (the assist's own JERK is 2.5)
 SIGN_COMFORT_DECEL = 2.2  # m/s2: if the sign is confirmed late, stop a little closer (never past the slow point) rather than brake harder
 SIGN_SLOW_POINT_GAP = 1.0  # m: the stop is always at least this far before the model's slow point
 # stop signs aim half as far short of the model's slow point as lights do (lights: 90% - 4.5 m, ~8 m short at 35 m).
@@ -170,6 +174,9 @@ class StopLineAssist:
     self.map_stop_at: float | None = None  # odometer position of the mapped stop sign ahead
     self.map_time = 0.0
     self.map_next_read = 0.0
+    self.map_driving = False  # the current command is the map slowdown: firm up gently
+    self.map_releasing = False  # the map slowdown ended: let go as gently as it came on
+    self.map_braking = False  # past the coasting stage for this stop: keep braking steadily to the hand-off
 
   # ------------------------------------------------------------ triggers
   @staticmethod
@@ -293,16 +300,23 @@ class StopLineAssist:
     return rem is not None and 0.0 < rem < ROLL_MAX_DIST + MAP_CONFIRM_SLACK
 
   def _map_slowdown(self, sm, v_ego: float) -> float | None:
-    """Gentle early slowdown toward a mapped stop sign on our road."""
+    """Early slowdown toward a mapped stop sign on our road, the way a driver does it from afar: coast, then brake
+    steadily and gently down to MAP_TARGET_V by MAP_MARGIN before the sign, where the stop-sign stop takes over."""
     rem = self._map_remaining()
     if rem is None or not (MAP_MARGIN < rem < MAP_MAX_DIST) or v_ego <= MAP_TARGET_V or not self.sign_enabled:
+      self.map_braking = False
       return None
     if self._lead_before(sm, rem):
+      self.map_braking = False
       return None
-    a = -(v_ego * v_ego - MAP_TARGET_V * MAP_TARGET_V) / (2.0 * max(rem - MAP_MARGIN, 1.0))
-    if a > MAP_ENGAGE:
-      return None
-    return max(a, -MAP_MAX_DECEL)
+    room = max(rem - MAP_MARGIN, 1.0)
+    need = (v_ego * v_ego - MAP_TARGET_V * MAP_TARGET_V) / (2.0 * room)  # steady braking that just makes it
+    if need >= MAP_BRAKE_A or self.map_braking:  # once braking, stay on it (no flicking back to coasting)
+      self.map_braking = True
+      return -min(need, MAP_MAX_DECEL)
+    if room / v_ego <= MAP_COAST_TIME:
+      return MAP_COAST_A
+    return None
 
   # ------------------------------------------------------------ update
   def _target(self, sm, v_ego: float) -> float | None:
@@ -343,7 +357,9 @@ class StopLineAssist:
         self.sign_stop_at = self.odo + dist
         self.hold_t = self.latch_t = 0.0
         return _sign_decel(v_ego, dist)
-    return self._map_slowdown(sm, v_ego)
+    a = self._map_slowdown(sm, v_ego)
+    self.map_driving = a is not None
+    return a
 
   def update(self, sm, v_ego: float, a_e2e: float) -> float:
     """Returns the e2e acceleration with the assist applied (never higher than a_e2e)."""
@@ -357,6 +373,7 @@ class StopLineAssist:
     self.odo += max(v_ego, 0.0) * self.dt
 
     target = None
+    self.map_driving = False
     if self.enabled and not self.failed:
       try:
         self._update_sign(sm)
@@ -370,11 +387,13 @@ class StopLineAssist:
     if target is not None:
       if not self.active:
         self.active, self.cmd = True, a_e2e  # start from where the model is, then firm up smoothly
-      self.cmd = float(np.clip(target, self.cmd - JERK * self.dt, self.cmd + RELEASE_JERK * self.dt))
+      jerk, release = (MAP_JERK, MAP_JERK) if self.map_driving else (JERK, RELEASE_JERK)
+      self.cmd = float(np.clip(target, self.cmd - jerk * self.dt, self.cmd + release * self.dt))
+      self.map_releasing = self.map_driving
     elif self.active:
-      self.cmd += RELEASE_JERK * self.dt  # let go smoothly
+      self.cmd += (MAP_JERK if self.map_releasing else RELEASE_JERK) * self.dt  # let go smoothly
       if self.cmd >= a_e2e:
-        self.active = False
+        self.active = self.map_releasing = False
 
     if not self.active:
       return a_e2e

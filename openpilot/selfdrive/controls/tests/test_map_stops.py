@@ -139,11 +139,35 @@ def _run(a, clock, sm, v_ego, a_e2e, steps):
   return out
 
 
-def test_mapped_stop_starts_a_gentle_early_slowdown(monkeypatch):
-  a, clock = _assist(monkeypatch, {'stop_dist': 120.0, 'stop_sure': True})
-  out = _run(a, clock, _sm(*_cruise(13.0)), 13.0, 0.0, 40)  # model plans no slowdown at all
-  want = -(13.0 ** 2 - sla.MAP_TARGET_V ** 2) / (2 * (120.0 - 13.0 * 2.0 - sla.MAP_MARGIN))  # ~2 s of driving later
-  assert -sla.MAP_MAX_DECEL <= out < -0.5 and abs(out - want) < 0.2
+def _approach(monkeypatch, v0, stop_dist):
+  """Drive toward a mapped stop sign with the model planning nothing; returns [(distance left, speed, accel)]."""
+  a, clock = _assist(monkeypatch, {'stop_dist': stop_dist, 'stop_sure': True})
+  v, odo, out = v0, 0.0, []
+  while stop_dist - odo > sla.MAP_MARGIN and v > 0.5:
+    clock[0] += 0.05
+    a._update_map(v, now=clock[0])
+    acc = a.update(_sm(*_cruise(v)), v, 0.0)
+    out.append((stop_dist - odo, v, acc))
+    odo += v * 0.05
+    v = max(v + acc * 0.05, 0.0)
+  return out
+
+
+def test_slows_like_a_driver_from_afar(monkeypatch):
+  prof = _approach(monkeypatch, 13.4, 220.0)  # 30 mph, the sign 220 m ahead
+  acc = np.array([p[2] for p in prof])
+  first = int(np.argmax(acc < -0.05))
+  assert prof[first][0] > 100.0  # starts well before the sign
+  assert acc[first:first + 40].min() > sla.MAP_COAST_A - 0.05  # lifts off first (2 s of coasting at most -0.35)
+  assert acc.min() > -1.25  # one gentle, steady brake
+  assert np.abs(np.diff(acc)).max() / 0.05 < sla.MAP_JERK + 0.05  # eased in, no steps
+  assert prof[-1][1] < 4.0  # ~7 mph by the time the stop-sign stop takes over
+
+
+def test_faster_approach_still_gentle(monkeypatch):
+  prof = _approach(monkeypatch, 20.0, 249.0)  # 45 mph
+  acc = np.array([p[2] for p in prof])
+  assert acc.min() >= -sla.MAP_MAX_DECEL - 1e-6 and prof[-1][1] < 4.5
 
 
 def test_no_early_slowdown_when_far_slow_lead_or_off(monkeypatch):
