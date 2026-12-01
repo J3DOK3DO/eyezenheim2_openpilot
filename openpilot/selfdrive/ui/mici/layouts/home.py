@@ -13,6 +13,7 @@ from openpilot.system.ui.widgets.icon_widget import IconWidget
 from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignment, TextAlignmentVertical
 from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
+from openpilot.selfdrive.ui.mici.layouts.video_save_icon import VideoSaveIcon
 from openpilot.common.version import RELEASE_BRANCHES
 
 HEAD_BUTTON_FONT_SIZE = 40
@@ -162,6 +163,7 @@ class MiciHomeLayout(Widget):
       self._chestnut_failed_icon,
       self._body_icon,
       self._mic_icon,
+      VideoSaveIcon(),  # after a drive: the blind-spot camera's video is being saved
     ], spacing=18)
 
     self._openpilot_label = UnifiedLabel("openpilot", font_size=96, font_weight=FontWeight.DISPLAY, max_width=480, wrap_text=False)

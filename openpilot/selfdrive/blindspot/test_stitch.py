@@ -61,3 +61,20 @@ def test_skips_drive_in_progress_and_redoes_half_done(tmp_path):
   stitch.stitch_all(tmp_path, before="rec_20261130_115959")
   assert sorted(p.name for p in old.iterdir()) == ["drive_100000.avi"]
   assert sorted(p.name for p in new.iterdir()) == ["0000_100000.avi"]  # still recording: left alone
+
+
+def test_status_progress(tmp_path):
+  import json
+  out = tmp_path / "rec"
+  out.mkdir()
+  rec = out / "rec_20261130_100000"
+  rec.mkdir()
+  _segment(rec / "0000_100000.avi", [_jpeg(1)])
+  _segment(rec / "0001_100100.avi", [_jpeg(2)])
+  st = tmp_path / "status.json"
+  assert stitch.stitch_all(out, card=True, status_path=str(st)) is True
+  s = json.loads(st.read_text())
+  assert (s['state'], s['done'], s['total'], s['card']) == ('saving', 2, 2, True)
+  st.unlink()
+  assert stitch.stitch_all(out, status_path=str(st)) is None  # nothing left: no status written
+  assert not st.exists()

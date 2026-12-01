@@ -12,9 +12,12 @@ blindspotd to exit:
 - the 1-minute files are deleted only after the joined file is complete, with every frame in it
 - a folder left half-done (the comma lost power mid-join) is joined again next time
 - with --unmount, unmounts the USB card at the end unless a new drive's blindspotd is already using it
+- STATUS_PATH tells the home screen it's saving, then saved (and whether the card can be pulled)
 """
 import argparse
+import json
 import os
+import time
 import re
 import struct
 from collections.abc import Iterator
@@ -27,6 +30,22 @@ from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 SEGMENT_RE = re.compile(r'^(\d{4})_(\d{6})\.avi$')
 MAX_FRAMES = 10 * 60 * 60  # 1 hour at 10 fps, ~450 MB
 PID_PATH = '/dev/shm/blindspotd.pid'
+STATUS_PATH = '/dev/shm/blindspot_stitch.json'
+
+
+def write_status(state: str, done: int, total: int, card: bool, card_removable: bool = False,
+                 path: str = STATUS_PATH) -> None:
+  """saving / saved / failed, for the home screen. 'time' is CLOCK_MONOTONIC, shared by all processes."""
+  data = {'state': state, 'time': time.monotonic(), 'done': done, 'total': total, 'card': card,
+          'card_removable': card_removable}
+  tmp = f"{path}.{os.getpid()}.tmp"
+  try:
+    with open(tmp, 'w') as f:
+      json.dump(data, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+  except OSError:
+    pass
 
 
 def segments(rec_dir: Path) -> list[Path]:
@@ -66,8 +85,9 @@ def read_avi(path: Path) -> tuple[tuple[int, int, int], Iterator[bytes]]:
   return (width, height, fps), frames()
 
 
-def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES) -> list[Path]:
-  """Join rec_dir's 1-minute files into drive_*.avi files; returns them. Nothing to do: []."""
+def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES, on_segment=None) -> list[Path]:
+  """Join rec_dir's 1-minute files into drive_*.avi files; returns them. Nothing to do: [].
+  on_segment() is called after each 1-minute file is copied."""
   segs = segments(rec_dir)
   if not segs:
     return []
@@ -92,6 +112,8 @@ def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES) -> list[Path]:
         writer = MjpegAviWriter(rec_dir / (name + '.partial'), w, h, fps)
       writer.write(frame)
       total += 1
+    if on_segment is not None:
+      on_segment()
   if writer is not None:
     writer.close()
   # check before deleting anything: every frame made it into the joined files
@@ -118,15 +140,29 @@ def blindspotd_running(pid_path: str = PID_PATH) -> bool:
     return False
 
 
-def stitch_all(out_dir: Path, before: str | None = None) -> None:
-  """Every recording folder with 1-minute files, except ones named `before` or later (a drive in progress)."""
-  for rec_dir in storage.recording_dirs(out_dir):
-    if before is not None and rec_dir.name >= before:
-      continue
+def stitch_all(out_dir: Path, before: str | None = None, card: bool = False, status_path: str = STATUS_PATH) -> bool | None:
+  """Every recording folder with 1-minute files, except ones named `before` or later (a drive in progress).
+  Returns True when all joined, False when one failed, None when there was nothing to join."""
+  dirs = [d for d in storage.recording_dirs(out_dir) if (before is None or d.name < before) and segments(d)]
+  if not dirs:
+    return None
+  total = sum(len(segments(d)) for d in dirs)
+  done = 0
+  write_status('saving', 0, total, card, path=status_path)
+
+  def progress():
+    nonlocal done
+    done += 1
+    write_status('saving', done, total, card, path=status_path)
+
+  ok = True
+  for rec_dir in dirs:
     try:
-      stitch_dir(rec_dir)
+      stitch_dir(rec_dir, on_segment=progress)
     except OSError as e:
+      ok = False
       cloudlog.warning(f"blindspot stitch: {rec_dir.name} not joined, the 1-minute files are kept: {e}")
+  return ok
 
 
 def main():
@@ -139,9 +175,14 @@ def main():
     os.nice(10)  # background work: stay out of the way of anything else
   except OSError:
     pass
-  stitch_all(args.out_dir, args.before)
+  card = args.unmount
+  result = stitch_all(args.out_dir, args.before, card=card)
+  removable = False
   if args.unmount and not blindspotd_running():
     storage.unmount_card()
+    removable = not storage.is_mounted()
+  if result is not None or removable:
+    write_status('failed' if result is False else 'saved', 0, 0, card, card_removable=removable)
 
 
 if __name__ == '__main__':
