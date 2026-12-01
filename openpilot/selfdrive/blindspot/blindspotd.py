@@ -48,8 +48,10 @@ PARK_SAVE_AFTER = 2.0  # s in park before the drive's video is saved: many comma
                        # so saving after offroad would never happen for them
 REOPEN_BACKOFF_MAX = 30.0  # s: a camera that keeps dropping (not enough power) is retried less and less often,
                            # since every reconnect costs the USB bus and the CPU something
-SENTRY_MIN_VOLTAGE = 12.0  # V: sentry mode stops below this for SENTRY_LOW_S, so the car still starts
-SENTRY_LOW_S = 30.0
+SENTRY_MIN_VOLTAGE = 11.9  # V: sentry mode stops below this for SENTRY_LOW_S. Just above the comma's own low-battery
+                           # shutdown (11.8 V, power_monitoring.py), so the video is closed and joined before that.
+                           # A resting 12 V battery with the comma and hub on reads ~12.0 V, so 12.0 stopped at once.
+SENTRY_LOW_S = 60.0
 SENTRY_MAX_S = 12 * 3600  # sentry mode stops after this long with the car off
 SENTRY_FOLDER_S = 3600  # with the car off, a new recording folder (and file) every hour, the last one joined in the background
 NO_FRAME_REOPEN = 3.0  # s without a frame from an open camera: treat it as gone and reopen it
