@@ -52,6 +52,7 @@ SENTRY_MIN_VOLTAGE = 11.9  # V: sentry mode stops below this for SENTRY_LOW_S. J
                            # shutdown (11.8 V, power_monitoring.py), so the video is closed and joined before that.
                            # A resting 12 V battery with the comma and hub on reads ~12.0 V, so 12.0 stopped at once.
 SENTRY_LOW_S = 60.0
+SENTRY_VOLTAGE_TAU = 30.0  # s: the battery reading bounces ~0.15 V with the load; the cutoff goes by this smoothed value
 SENTRY_MAX_S = 12 * 3600  # sentry mode stops after this long with the car off
 SENTRY_FOLDER_S = 3600  # with the car off, a new recording folder (and file) every hour, the last one joined in the background
 NO_FRAME_REOPEN = 3.0  # s without a frame from an open camera: treat it as gone and reopen it
@@ -133,6 +134,23 @@ def car_voltage(sm) -> float | None:
   return None
 
 
+class VoltageFilter:
+  """Smoothed car battery voltage: a single reading above the cutoff no longer restarts the low-battery timer."""
+  def __init__(self, tau: float = SENTRY_VOLTAGE_TAU):
+    self.tau = tau
+    self.v: float | None = None
+    self.t: float | None = None
+
+  def update(self, volts: float, now: float) -> float:
+    if self.v is None or self.t is None:
+      self.v = volts
+    else:
+      a = min(1.0, max(0.0, now - self.t) / self.tau)
+      self.v += a * (volts - self.v)
+    self.t = now
+    return self.v
+
+
 def sentry_stop_reason(sm, now: float, off_since: float, low_since: float | None) -> str | None:
   if low_since is not None and now - low_since >= SENTRY_LOW_S:
     return f"car battery below {SENTRY_MIN_VOLTAGE:.1f} V"
@@ -185,6 +203,7 @@ def main():
   sentry = params.get_bool("BlindspotCamSentry")
   off_since: float | None = None  # car turned off with sentry mode on
   low_since: float | None = None
+  volt_filter = VoltageFilter()
   rec_started = 0.0
   park_since: float | None = None
   paused = False  # in park and this drive's video saved: wait for the next drive
@@ -227,7 +246,9 @@ def main():
         off_since = off_since or now
         stop_why = sentry_stop_reason(sm, now, off_since, low_since)
         volts = car_voltage(sm)
-        low_since = (low_since or now) if volts is not None and volts < SENTRY_MIN_VOLTAGE else None
+        if volts is not None and sm.updated['pandaStates']:
+          smooth = volt_filter.update(volts, now)
+          low_since = (low_since or now) if smooth < SENTRY_MIN_VOLTAGE else None
         if stop_why:
           cloudlog.warning(f"blindspotd: sentry mode stopped: {stop_why}")
           params.put_bool("BlindspotSentryStopped", True)  # the manager stops us; next drive clears it

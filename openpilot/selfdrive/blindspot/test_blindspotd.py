@@ -43,3 +43,19 @@ def test_sentry_stop_reason():
   assert "battery" in b.sentry_stop_reason(None, 100.0, off_since=0.0, low_since=100.0 - b.SENTRY_LOW_S)
   assert b.sentry_stop_reason(None, 100.0, off_since=0.0, low_since=90.0) is None  # a dip, not a trend
   assert "hours" in b.sentry_stop_reason(None, b.SENTRY_MAX_S + 1.0, off_since=0.0, low_since=None)
+
+
+def test_voltage_filter_ignores_bounce():
+  f = b.VoltageFilter(tau=30.0)
+  readings = [11.92, 11.91, 11.87, 11.95, 11.81, 11.88, 11.85] * 20  # one every 0.5 s, like the drive tonight
+  t, low_from, back_above = 0.0, None, False
+  for v in readings:
+    smooth = f.update(v, t)
+    if smooth < b.SENTRY_MIN_VOLTAGE:
+      low_from = t if low_from is None else low_from
+    elif low_from is not None:
+      back_above = True
+    t += 0.5
+  assert abs(smooth - sum(readings[:7]) / 7) < 0.02  # settles on the average, 11.88 V
+  assert low_from is not None and low_from < 40.0  # goes below the cutoff within ~a smoothing time
+  assert not back_above  # and the 11.95 readings no longer restart the timer
