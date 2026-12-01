@@ -62,11 +62,31 @@ def test_smoothing_hold_and_stale():
 
 
 def test_daylight_resets_to_unknown():
-  g = BesideGlare()
+  g, day = BesideGlare(), np.full((GRID[1], GRID[0]), 150, np.uint8)
   for i in range(3):
     g.update(_night((400, 100, 480, 180)), i * 0.1)
-  g.update(np.full((GRID[1], GRID[0]), 150, np.uint8), 0.3)
-  assert g.beside(0.3) is None
+  g.update(day, 0.3)
+  assert g.beside(0.3) is True           # one bright frame doesn't make it day
+  for i in range(4, 230):
+    g.update(day, i * 0.1)
+  assert g.beside(22.9) is None          # 20 s with no night frame: day, the detector's job
+
+
+def test_glare_washing_out_a_night_frame_stays_night():
+  g = BesideGlare()
+  g.update(_night(), 0.0)
+  washed = np.full((GRID[1], GRID[0]), 255, np.uint8)  # a car close behind, glare over everything
+  for i in range(1, 4):
+    g.update(washed, i * 0.1)
+  assert g.beside(0.3) is True
+  assert glare_says_car(washed) is None  # from that frame alone it can't tell it's night
+
+
+def test_dark_asphalt_in_daylight_is_not_night():
+  v = np.full((GRID[1], GRID[0]), 140, np.uint8)
+  v[40:, :] = 70  # dark wet road in the lower third, still well above night darkness
+  v[10:20, 50:70] = 255  # a white car beside you
+  assert glare_says_car(v) is None
 
 
 def test_decodes_camera_jpeg():

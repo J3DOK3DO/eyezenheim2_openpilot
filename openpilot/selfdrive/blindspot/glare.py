@@ -10,7 +10,10 @@ lane change, never start one. It never says a lane is clear: no glare means "no 
 Frame: 640x480 side camera looking back along the car, own car's flank on the inner edge (the left edge for the left
 camera; `mirror=True` for the right camera). Works on an 80x60 grid (JPEG draft decode at 1/8), a few ms per frame.
 Rule (tuned on the night recording, grid units are 8x8 px):
-- only when the frame is dark (night: 20th-percentile brightness < 90); in daylight use the detector
+- only at night: >= 20 % of the picture (outside the own-car strip) darker than 40, in some frame of the last 20 s.
+  Per frame that fails both ways: a car's glare can wash out a whole night frame, and dark asphalt plus the car's
+  own flank pass a brightness test in daylight (14 % of the first day drive). Over 20 s: 99.6 % of night frames,
+  0 % of day frames. In daylight use the detector
 - saturated cells (V >= 245) outside the own-car strip, in the horizon band y 60-220 px where headlights sit
   (wet-road reflections lie below it, streetlights above)
 - near: >= 230 such cells anywhere (a car very close behind/beside you), or
@@ -29,7 +32,9 @@ OUTER_X = 300 // CELL               # columns, from the own-car side
 NEAR_CELLS = 230
 OUTER_CELLS = 60
 SAT = 245
-NIGHT_P20 = 90                      # 20th-percentile brightness below this: night (glare lifts the median, not this)
+DARK_V = 40
+NIGHT_DARK_FRACTION = 0.20          # this much of the picture darker than DARK_V: a night frame
+NIGHT_HOLD_S = 20.0                 # night until no night frame for this long
 HOLD_S = 1.0
 STALE_S = 0.5
 
@@ -58,9 +63,15 @@ def brightness(jpeg: bytes) -> np.ndarray | None:
     return None
 
 
-def glare_says_car(v: np.ndarray, mirror: bool = False) -> bool | None:
-  """One frame: True = glare like a car's headlights close by, False = none seen, None = not night (don't know)."""
-  if float(np.percentile(v, 20)) >= NIGHT_P20:
+def dark_frame(v: np.ndarray, mirror: bool = False) -> bool:
+  """Enough of the picture is dark for this to be a night frame."""
+  return float((v[~own_car_mask(mirror)] < DARK_V).mean()) >= NIGHT_DARK_FRACTION
+
+
+def glare_says_car(v: np.ndarray, mirror: bool = False, night: bool | None = None) -> bool | None:
+  """One frame: True = glare like a car's headlights close by, False = none seen, None = not night (don't know).
+  `night`: decided over time by BesideGlare; None = judge from this frame alone."""
+  if not (dark_frame(v, mirror) if night is None else night):
     return None
   sat = (v >= SAT) & ~own_car_mask(mirror)
   band = sat[BAND[0]:BAND[1]]
@@ -77,10 +88,14 @@ class BesideGlare:
     self.recent: deque[bool] = deque(maxlen=5)
     self.on_until = -1.0
     self.last_t: float | None = None
+    self.last_dark_t: float | None = None  # last night frame
 
   def update(self, jpeg_or_v, t: float) -> None:
     v = brightness(jpeg_or_v) if isinstance(jpeg_or_v, (bytes, bytearray)) else jpeg_or_v
-    r = None if v is None else glare_says_car(v, self.mirror)
+    if v is not None and dark_frame(v, self.mirror):
+      self.last_dark_t = t
+    night = self.last_dark_t is not None and t - self.last_dark_t <= NIGHT_HOLD_S
+    r = None if v is None else glare_says_car(v, self.mirror, night)
     if r is None:
       self.recent.clear()
       self.last_t = None
