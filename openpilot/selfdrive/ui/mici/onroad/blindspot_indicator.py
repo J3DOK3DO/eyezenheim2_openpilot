@@ -31,7 +31,7 @@ SAVE_STATUS_PATH = '/dev/shm/blindspot_stitch.json'  # stitch.STATUS_PATH
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter
 PREVIEW_STALE_S = 1.0  # no new preview frame for this long: don't show a frozen picture
-PREVIEW_SCALE = 0.75  # 120x90 on screen: clear of the speed above and the PRNDL and gauge row to the right
+INSET_SIZE = (120, 90)  # the small view on screen: clear of the speed above and the PRNDL and gauge row to the right
 VIEW_PARAM_EVERY = 2.0
 CHECK_EVERY = 0.5  # s between status reads
 STALE_S = 3.0  # no status update for this long while recording: the grabber died
@@ -156,10 +156,11 @@ class BlindspotIndicator:
     if full:
       self._render_full(content)
       return
-    w, h = self._tex_size[0] * PREVIEW_SCALE, self._tex_size[1] * PREVIEW_SCALE
+    w, h = INSET_SIZE  # fixed on screen, whatever the preview's resolution
     x, y = content.x + 8, content.y + content.height - h - 10
     rl.draw_rectangle_rec(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), rl.Color(0, 0, 0, 200))
-    rl.draw_texture_ex(self._tex, rl.Vector2(x, y), 0.0, PREVIEW_SCALE, rl.WHITE)
+    rl.draw_texture_pro(self._tex, rl.Rectangle(0, 0, self._tex_size[0], self._tex_size[1]), rl.Rectangle(x, y, w, h),
+                        rl.Vector2(0, 0), 0.0, rl.WHITE)
     rl.draw_rectangle_lines_ex(rl.Rectangle(x - 3, y - 3, w + 6, h + 6), 2, rl.Color(255, 176, 0, 230))
 
   def _render_full(self, content: rl.Rectangle) -> None:
