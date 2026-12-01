@@ -2104,7 +2104,7 @@
               "key": "BlindspotCamFormat",
               "widget": "multiple_button",
               "title": "Recording Format",
-              "description": "Video: 1-minute .avi files at 10 frames a second (about 450 MB an hour), play in VLC. Frames: 2 pictures a second (about 200 MB an hour), for testing a car detector.",
+              "description": "Video: 10 frames a second, one .avi file per drive (about 450 MB an hour, a new file after each hour), plays in VLC. While driving it saves 1-minute pieces, so a power cut loses at most a minute; after you turn the car off they're joined into one file within about half a minute. With a USB card, wait for that before pulling it. Frames: 2 pictures a second (about 200 MB an hour), for testing a car detector.",
               "options": [
                 {
                   "value": 0,
