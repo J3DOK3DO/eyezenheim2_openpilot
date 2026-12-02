@@ -217,6 +217,9 @@ PLEASE_REENGAGE = "Please re-engage."  # openpilot disengaged when the big model
 LANE_READY = "Ready when you are."
 LANE_NUDGE = "Nudge the wheel when it's safe."
 LANE_CAPTION = ("Lane change", "Nudge when safe")
+# a rough spot the comma has felt on 2+ drives (selfdrive/potholes), ~5 s ahead
+POTHOLE_AHEAD = "Pothole ahead."
+POTHOLE_CAPTION = ("Pothole", "Ahead")
 SMALL_MODEL_NAMES = {  # small model name (before the first parenthesis) -> clip; add one per model you run
   "Crumbly Cheddar": "Crumbly Cheddar.",
   "Smoked Cheddar": "Smoked Cheddar.",
@@ -370,7 +373,7 @@ def all_clip_texts() -> list[str]:
   phrases |= {spoken for _, spoken in NAMES}
   phrases |= {c for _, conds in WEATHER_CONDITIONS for c in conds}
   phrases |= live_clip_texts()
-  phrases |= {LANE_READY, LANE_NUDGE}
+  phrases |= {LANE_READY, LANE_NUDGE, POTHOLE_AHEAD}
   phrases |= {CHESTNUT_CONNECTING, CHESTNUT_CONNECTED, CHESTNUT_DISCONNECTED, SWITCHING_TO, PLEASE_REENGAGE, SMALL_MODEL_GENERIC, ZERO}
   phrases |= set(SMALL_MODEL_NAMES.values()) | set(LETTERS.values())
   return sorted(phrases) + [str(n) for n in NUMBERS]

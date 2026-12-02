@@ -32,7 +32,7 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, PLEASE_REENGAGE, SWITCHING_TO,
                                                                Msg, TEXT, VOICES, SpeechTrigger, LaneNudgePrompt,
-                                                               LANE_CAPTION, LANE_NUDGE, LANE_READY,
+                                                               LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
                                                                greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
@@ -43,6 +43,7 @@ from openpilot.sunnypilot.models.model_name import DEFAULT_MODEL
 from openpilot.selfdrive.ui.narration_weather import CACHE_PARAM, WeatherFetcher, position_from_param
 from openpilot.selfdrive.ui.audio_routing import line_seconds
 from openpilot.selfdrive.ui.narration_live import TOKEN_PARAM, LiveFeeds
+from openpilot.selfdrive.potholes.jolts import read_warning
 
 NARRATION_PARAM = "DriveNarration"
 GREETING_DELAY = 1.5  # s after openpilot has loaded (controls and model running) before the onroad greeting
@@ -53,6 +54,8 @@ GREETING_CAPTION_S = 4.0  # s the "Good morning · Eyezenheim" caption stays up
 TIME_CAPTION_S = 3.0  # s the "It's · 3:15" caption stays up (a driving caption takes its place right away)
 CHESTNUT_CAPTION_S = 3.0  # s the "Chestnut · Connected" caption stays up
 LANE_CAPTION_S = 4.0  # s the "Lane change · Nudge when safe" caption stays up
+POTHOLE_CAPTION_S = 4.0  # s the "Pothole · Ahead" caption stays up
+POTHOLE_MAX_WAIT_S = 1.0  # s a pothole warning waits for the line playing to finish, then cuts in (it's ~5 s away)
 LIVE_CAPTION_S = 5.0  # s a live road info caption ("Crash reported ahead · I-80 · 2 mi") stays up
 LIVE_QUIET_S = 3.0  # s since the last line before a live announcement may be said
 TIME_AFTER_LINE_S = 0.4  # s of quiet after the current line before a waiting time chime plays
@@ -461,6 +464,8 @@ class DriveNarrator(Widget):
     self._chestnut_said: set[str] = set()  # chestnut lines already said this onroad session
     self._chestnut_ran = False  # the chestnut was loading or driving this onroad session
     self._lane_nudge = LaneNudgePrompt()
+    self._pothole_said: str | None = None  # id of the last pothole warning handled (potholed writes a new one per approach)
+    self._pothole_wait: tuple[str, float] | None = None  # (warning id, when it started waiting for a line to finish)
     self._lane_nudge_mode = False  # sunnypilot lane change set to Nudge (AutoLaneChangeTimer 0)
     self._small_model = (DEFAULT_MODEL, "")  # (display name, short name) of the small model modeld falls back to
     self._live = LiveFeeds()
@@ -677,6 +682,25 @@ class DriveNarrator(Widget):
       self._say([LANE_READY, LANE_NUDGE])
       self._time_caption, self._time_caption_until = LANE_CAPTION, now + LANE_CAPTION_S
 
+  def _update_pothole(self, now: float) -> None:
+    """A known rough spot ~5 s ahead (potholed's note): "Pothole ahead." once, with a caption. Said with drive narration
+    off too (it's a warning, not commentary); not while the voice is muted by a tap. Waits up to POTHOLE_MAX_WAIT_S for
+    a line that's playing, then says it anyway."""
+    if not ui_state.started:
+      return
+    w = read_warning(time.monotonic())
+    if w is None or w[0] == self._pothole_said:
+      return
+    if now < self._speaking_until:  # another line is playing: give it a moment
+      if self._pothole_wait is None or self._pothole_wait[0] != w[0]:
+        self._pothole_wait = (w[0], now)
+      if now - self._pothole_wait[1] < POTHOLE_MAX_WAIT_S:
+        return
+    self._pothole_said = w[0]
+    self._say([POTHOLE_AHEAD])
+    self._time_caption, self._time_caption_until = POTHOLE_CAPTION, now + POTHOLE_CAPTION_S
+    cloudlog.info(f"narrator: pothole ahead, {w[1]:.0f} m")
+
   def _update_chestnut(self, now: float) -> None:
     """After the greeting: "Chestnut connecting." while the big model loads on the chestnut, then "Chestnut connected."
     once it's driving. Each once per onroad session, each waiting for the line before it to finish, so nothing overlaps.
@@ -821,6 +845,7 @@ class DriveNarrator(Widget):
     self._update_greeting(now)
     self._update_chestnut(now)
     self._update_park(now)
+    self._update_pothole(now)
 
     sm = ui_state.sm
     if not self._enabled or not ui_state.started or sm.recv_frame['carControl'] < ui_state.started_frame:

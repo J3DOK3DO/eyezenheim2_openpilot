@@ -2,8 +2,10 @@
 """Record the jolts the comma feels while driving (potholes, bad patches, bumps) with where they happened.
 
 Every accelerometer sample (104 a second, none skipped) goes through jolts.JoltDetector; a jolt while moving faster
-than jolts.MIN_SPEED is written with the GPS position at the moment it hit (jolts.Track). Runs onroad while the
-RecordPotholes setting is on. It only writes /data/media/0/potholes/jolts.jsonl; nothing here affects driving.
+than jolts.MIN_SPEED is written with the GPS position at the moment it hit (jolts.Track). With each GPS fix,
+jolts.Warner looks for a known spot (felt on 2+ drives) ~5 s ahead and leaves a note for the narrator to say
+"Pothole ahead." Runs onroad while the RecordPotholes setting is on. It only writes files; nothing here affects
+driving.
 See jolts.py for the list/export commands.
 """
 import time
@@ -23,6 +25,8 @@ def main():
   sm = messaging.SubMaster(['gpsLocationExternal', 'carState'])
   detector = jolts.JoltDetector()
   track = jolts.Track()
+  warner = jolts.Warner(jolts.spots(jolts.read_jolts()))  # the map as it was when this drive started
+  cloudlog.info(f"potholed: {len(warner.spots)} known spot(s) to warn about")
   drive = time.strftime('%Y%m%d_%H%M%S')  # this process runs once per drive
   written, next_param = 0, 0.0
   enabled = True
@@ -37,8 +41,12 @@ def main():
     if sm.updated['gpsLocationExternal']:
       gps = sm['gpsLocationExternal']
       if gps.hasFix and gps.horizontalAccuracy <= MAX_ACCURACY:
-        track.add(sm.logMonoTime['gpsLocationExternal'] * 1e-9, gps.latitude, gps.longitude,
-                  gps.bearingDeg if gps.speed >= MIN_BEARING_SPEED else None, gps.speed)
+        bearing = gps.bearingDeg if gps.speed >= MIN_BEARING_SPEED else None
+        track.add(sm.logMonoTime['gpsLocationExternal'] * 1e-9, gps.latitude, gps.longitude, bearing, gps.speed)
+        if enabled:
+          for spot, dist in warner.update(gps.latitude, gps.longitude, bearing, gps.speed):
+            jolts.write_warning(spot, dist, time.monotonic())
+            cloudlog.info(f"potholed: known rough spot {dist:.0f} m ahead")
     v_ego = sm['carState'].vEgo if sm.seen['carState'] else 0.0
     for m in msgs:
       ev = m.accelerometer

@@ -15,10 +15,14 @@ rough spot. `spots()` groups jolts within SPOT_RADIUS m and SPOT_HEADING degrees
   python -m openpilot.selfdrive.potholes.jolts clear             # start over
 
 Speed bumps show up too: they jolt every time. It never affects driving; it only writes the file.
+
+Warnings: spots felt on WARN_MIN_DRIVES+ drives are watched while driving. One WARN_AHEAD_S ahead on our road, going
+our way, gets "Pothole ahead." from the narrator voice (potholed writes WARN_PATH, the narrator says it once).
 """
 import argparse
 import json
 import math
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +36,14 @@ REFRACTORY_S = 0.6  # s: one hit's ringing (and the rear wheels over the same ho
 SPOT_RADIUS = 12.0  # m: jolts this close are the same spot
 SPOT_HEADING = 45.0  # degrees: and going the same way (the other side of the road is another lane)
 EARTH_R = 6_371_000.0
+WARN_PATH = '/dev/shm/pothole_ahead.json'
+WARN_MIN_DRIVES = 2  # a spot is warned about once it's been felt on this many drives
+WARN_AHEAD_S = 5.0  # s before reaching it (~70 m at 30 mph, ~150 m at 65 mph)
+WARN_MIN_M = 30.0  # m: never later than this
+WARN_LATERAL_M = 10.0  # m off our line of travel: further is another road or the far lanes
+WARN_HEADING = 30.0  # degrees between our heading and the spot's
+WARN_REARM_M = 300.0  # m: past this (or behind us) a spot can warn again on the next approach
+WARN_FRESH_S = 2.0  # s a warning note stays good for
 
 
 class JoltDetector:
@@ -158,15 +170,24 @@ def spots(jolts: list[dict], radius: float = SPOT_RADIUS, heading: float = SPOT_
   """Jolts grouped into spots (each one's position the average of its jolts), worst first: most drives, then the
   hardest hit."""
   out: list[Spot] = []
+  grid: dict[tuple[int, int], list[Spot]] = {}  # ~radius-sized cells: only the 9 around a jolt are looked at
+  cell = radius / 111_000.0
+
+  def key(lat, lon):
+    return int(math.floor(lat / cell)), int(math.floor(lon / cell))
+
   for j in sorted(jolts, key=lambda j: j.get('t', 0)):
     best = None
-    for s in out:
+    ci, cj = key(j['lat'], j['lon'])
+    near = [s for di in (-1, 0, 1) for dj in (-1, 0, 1) for s in grid.get((ci + di, cj + dj), [])]
+    for s in near:
       d = distance_m(s.lat, s.lon, j['lat'], j['lon'])
       if d <= radius and heading_diff(s.bearing, j.get('bearing')) <= heading and (best is None or d < best[0]):
         best = (d, s)
     if best is None:
       out.append(Spot(j['lat'], j['lon'], j.get('bearing')))
       s = out[-1]
+      grid.setdefault(key(s.lat, s.lon), []).append(s)  # filed where it started (it moves less than a cell)
     else:
       s = best[1]
       s.lat += (j['lat'] - s.lat) / (s.hits + 1)
@@ -178,6 +199,61 @@ def spots(jolts: list[dict], radius: float = SPOT_RADIUS, heading: float = SPOT_
     s.worst = max(s.worst, j.get('peak', 0.0))
     s.last = max(s.last, j.get('t', 0.0))
   return sorted(out, key=lambda s: (-len(s.drives), -s.worst))
+
+
+def offset_m(lat: float, lon: float, lat2: float, lon2: float) -> tuple[float, float]:
+  """(north, east) metres from (lat, lon) to (lat2, lon2)."""
+  return (math.radians(lat2 - lat) * EARTH_R,
+          math.radians(lon2 - lon) * EARTH_R * math.cos(math.radians((lat + lat2) / 2)))
+
+
+class Warner:
+  """Which known spots are coming up: on our line of travel, going our way, WARN_AHEAD_S ahead. Each spot warns once
+  per approach."""
+  def __init__(self, found: list[Spot], min_drives: int = WARN_MIN_DRIVES):
+    self.spots = [s for s in found if len(s.drives) >= min_drives]
+    self.warned: set[int] = set()
+
+  def update(self, lat: float, lon: float, bearing: float | None, speed: float) -> list[tuple[int, float]]:
+    """(spot index, metres ahead) for each spot to warn about now."""
+    if bearing is None or speed < MIN_SPEED:
+      return []
+    ahead_m = max(WARN_MIN_M, speed * WARN_AHEAD_S)
+    hx, hy = math.cos(math.radians(bearing)), math.sin(math.radians(bearing))
+    out = []
+    for i, s in enumerate(self.spots):
+      n, e = offset_m(lat, lon, s.lat, s.lon)
+      along, across = n * hx + e * hy, abs(-n * hy + e * hx)
+      if along < -5.0 or math.hypot(n, e) > WARN_REARM_M:
+        self.warned.discard(i)  # behind us or far away: the next approach warns again
+        continue
+      if i in self.warned or along > ahead_m or across > WARN_LATERAL_M or heading_diff(s.bearing, bearing) > WARN_HEADING:
+        continue
+      self.warned.add(i)
+      out.append((i, along))
+    return out
+
+
+def write_warning(spot: int, dist: float, now: float, path: str = WARN_PATH) -> None:
+  tmp = f"{path}.{os.getpid()}.tmp"
+  try:
+    with open(tmp, 'w') as f:
+      json.dump({'time': now, 'id': f"{spot}-{now:.1f}", 'dist': round(dist)}, f)
+    os.replace(tmp, path)
+  except OSError:
+    pass
+
+
+def read_warning(now: float, path: str = WARN_PATH) -> tuple[str, float] | None:
+  """(warning id, metres ahead) if a warning was written in the last WARN_FRESH_S (time.monotonic), else None."""
+  try:
+    with open(path) as f:
+      w = json.load(f)
+    if 0.0 <= now - float(w['time']) <= WARN_FRESH_S:
+      return str(w['id']), float(w['dist'])
+  except (OSError, ValueError, KeyError, TypeError):
+    pass
+  return None
 
 
 def to_kml(found: list[Spot]) -> str:

@@ -88,3 +88,53 @@ def test_file_round_trip_and_kml(tmp_path):
   assert len(js) == 2 and js[0]['peak'] == 7.2
   kml = jolts.to_kml(jolts.spots(js))
   assert '<coordinates>-93.000000,45.000005,0</coordinates>' in kml and 'felt on 2 drive(s)' in kml
+
+
+def _spot(lat, lon, bearing, drives):
+  s = jolts.Spot(lat, lon, bearing)
+  s.drives = set(range(drives))
+  return s
+
+
+def _drive_north(w, lat0, speed=27.0, seconds=20.0):
+  """Drive north from lat0 at speed, GPS 10 times a second; (seconds into the drive, metres ahead) of each warning."""
+  out = []
+  for k in range(int(seconds * 10)):
+    lat = lat0 + (speed * k * 0.1) / jolts.EARTH_R * 180 / math.pi
+    out += [(k * 0.1, d) for _, d in w.update(lat, -93.0, 0.0, speed)]
+  return out
+
+
+def test_warns_once_about_5_seconds_before_a_known_spot():
+  m = 180 / math.pi / jolts.EARTH_R  # 1 m of latitude
+  w = jolts.Warner([_spot(45.0 + 300 * m, -93.0, 2, drives=3)])
+  hits = _drive_north(w, 45.0, speed=27.0)  # 60 mph, 300 m away: reached after ~11 s
+  assert len(hits) == 1
+  t, d = hits[0]
+  assert 130 < d <= 135.1 and 5.5 < t < 6.5  # 5 s ahead at 27 m/s
+
+
+def test_no_warning_for_one_off_bumps_other_lanes_or_the_other_way():
+  m = 180 / math.pi / jolts.EARTH_R
+  e = 1 / (jolts.EARTH_R * math.cos(math.radians(45.0))) * 180 / math.pi  # 1 m of longitude here
+  w = jolts.Warner([_spot(45.0 + 200 * m, -93.0, 0, drives=1),  # felt once: not yet
+                    _spot(45.0 + 200 * m, -93.0 + 25 * e, 0, drives=3),  # 25 m to the side: another road
+                    _spot(45.0 + 250 * m, -93.0, 180, drives=3)])  # the other direction
+  assert _drive_north(w, 45.0) == []
+
+
+def test_warns_again_on_the_next_approach():
+  m = 180 / math.pi / jolts.EARTH_R
+  w = jolts.Warner([_spot(45.0 + 200 * m, -93.0, 0, drives=2)])
+  assert len(_drive_north(w, 45.0)) == 1
+  w.update(45.0 + 2000 * m, -93.0, 0.0, 27.0)  # far past it
+  assert len(_drive_north(w, 45.0)) == 1  # next time round
+
+
+def test_warning_note_round_trip(tmp_path):
+  p = str(tmp_path / 'ahead.json')
+  jolts.write_warning(4, 133.4, 100.0, p)
+  wid, d = jolts.read_warning(100.5, p)
+  assert wid.startswith('4-') and d == 133
+  assert jolts.read_warning(103.0, p) is None  # stale
+  assert jolts.read_warning(100.0, str(tmp_path / 'none.json')) is None
