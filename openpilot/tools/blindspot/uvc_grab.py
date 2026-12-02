@@ -176,10 +176,18 @@ def alt_order(alts: list[tuple[int, int, int]], need: int, max_packet: int | Non
 PROBE = struct.Struct('<HBBIHHHHHII')  # UVC 1.0 fields (26 bytes); 1.1+ appends more, which we pass through untouched
 
 
-def build_probe(base: bytes, fmt: int, frame: int, interval_100ns: int) -> bytes:
+def build_probe(base: bytes, fmt: int, frame: int, interval_100ns: int, quality: int | None = None) -> bytes:
+  """quality: wCompQuality, 0 (smallest) .. 10000 (best). Many MJPEG cameras ignore it; some honor it."""
   f = list(PROBE.unpack_from(base.ljust(PROBE.size, b'\0')))
   f[0], f[1], f[2], f[3] = 1, fmt, frame, interval_100ns  # bmHint: keep the frame interval
+  if quality is not None:
+    f[0] |= 0x08  # and the compression quality
+    f[6] = max(0, min(10000, quality))
   return PROBE.pack(*f) + base[PROBE.size:]
+
+
+def probe_quality(probe: bytes) -> int:
+  return PROBE.unpack_from(probe.ljust(PROBE.size, b'\0'))[6]
 
 
 def probe_sizes(probe: bytes) -> tuple[int, int]:
@@ -289,11 +297,12 @@ def write_status(state: str, frames: int, last_frame_age: float | None, reconnec
 class Camera:
   """One open session with the camera: descriptors, probe/commit, streaming transfers feeding a FrameAssembler."""
   def __init__(self, usb1, ctx, vid: int, pid: int, size, fps: int, asm: FrameAssembler, verbose: bool,
-               max_packet: int | None = None, recenter: bool = True):
+               max_packet: int | None = None, recenter: bool = True, quality: int | None = None):
     """size: (w, h), or several in order of preference: the first one the camera offers is used (self.size)."""
     self.usb1, self.ctx, self.asm = usb1, ctx, asm
     self.max_packet = max_packet
     self.recenter = recenter  # a gimbal camera (OBSBOT): point it straight ahead on every open
+    self.quality = quality  # MJPEG compression quality to ask for (0..10000), None: the camera's own
     self.size: tuple[int, int] | None = None
     self.handle = ctx.openByVendorIDAndProductID(vid, pid)
     if self.handle is None:
@@ -353,14 +362,14 @@ class Camera:
       self._recenter(vc_if, terminal, verbose)
     h.setInterfaceAltSetting(self.vs_if, 0)
     cur = h.controlRead(REQ_IN, GET_CUR, VS_PROBE << 8, self.vs_if, 48, TIMEOUT_MS)
-    probe = build_probe(bytes(cur), fmt_index, frames[size], round(1e7 / fps))
+    probe = build_probe(bytes(cur), fmt_index, frames[size], round(1e7 / fps), self.quality)
     h.controlWrite(REQ_OUT, SET_CUR, VS_PROBE << 8, self.vs_if, probe, TIMEOUT_MS)
     probe = bytes(h.controlRead(REQ_IN, GET_CUR, VS_PROBE << 8, self.vs_if, len(probe), TIMEOUT_MS))
     h.controlWrite(REQ_OUT, SET_CUR, VS_COMMIT << 8, self.vs_if, probe, TIMEOUT_MS)
     max_frame, max_payload = probe_sizes(probe)
     asm.max_frame = max(asm.max_frame, max_frame * 2)
     if verbose:
-      print(f"negotiated: max frame {max_frame} B, max payload {max_payload} B per packet")
+      print(f"negotiated: max frame {max_frame} B, max payload {max_payload} B per packet, quality {probe_quality(probe)}")
 
     if alts:
       # smallest alt setting that fits first, then the bigger ones: switching alt settings is where the USB host
@@ -483,6 +492,8 @@ def main():
   ap.add_argument('--size', default='640x480')
   ap.add_argument('--fps', type=int, default=10)
   ap.add_argument('--seconds', type=float, default=10.0)
+  ap.add_argument('--quality', type=int, default=None,
+                  help='ask for this MJPEG compression quality, 0..10000 (10000 = least compression); default: the camera\'s own')
   ap.add_argument('--force', action='store_true', help="run even while the recorder (blindspotd) has the camera")
   ap.add_argument('--max-packet', type=int, default=0,
                   help=f'largest USB packet to use, bytes (default: what the camera asks for, and {SAFE_PACKET} on every ' +
@@ -529,7 +540,7 @@ def main():
       if cam is None:
         try:
           cam = Camera(usb1, ctx, vid, pid, size, args.fps, asm, verbose=(reconnects == 0 and down_since is None),
-                       max_packet=args.max_packet or packet_cap(quick_drops))
+                       max_packet=args.max_packet or packet_cap(quick_drops), quality=args.quality)
           cam.start()
           opened_t = time.monotonic()
           if down_since is not None:

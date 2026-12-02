@@ -143,3 +143,12 @@ def test_knows_when_the_recorder_has_the_camera(tmp_path):
   (tmp_path / '8625').mkdir()
   (tmp_path / '8625' / 'cmdline').write_bytes(b'openpilot.selfdrive.blindspot.blindspotd\0')
   assert recorder_running(tmp_path)
+
+
+def test_asking_for_compression_quality():
+  from openpilot.tools.blindspot.uvc_grab import PROBE, build_probe, probe_quality
+  base = bytes(PROBE.size)
+  assert probe_quality(build_probe(base, 1, 4, 333333)) == 0 and build_probe(base, 1, 4, 333333)[0] == 1
+  p = build_probe(base, 1, 4, 333333, quality=10000)
+  assert probe_quality(p) == 10000 and p[0] == 1 | 0x08  # bmHint: frame interval and quality
+  assert probe_quality(build_probe(base, 1, 4, 333333, quality=99999)) == 10000
