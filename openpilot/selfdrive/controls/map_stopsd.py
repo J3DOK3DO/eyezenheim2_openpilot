@@ -225,7 +225,8 @@ def main():
       cloudlog.exception("map_stopsd: matching failed")
       stop, signal = None, None
       road_map.light = road_map.hold = None
-    ms.write_status(stop, signal, light=road_map.light, hold=road_map.hold, hold_before=road_map.hold_before)
+    ms.write_status(stop, signal, light=road_map.light, hold=road_map.hold, hold_before=road_map.hold_before,
+                    hold_max_mph=road_map.hold_max_mph)
     if now >= next_report or (stop is not None and stop.dist < 150):  # for drive logs: what the map saw
       next_report = now + 30.0
       cached = sum(ms.load_tile(t) is not None for t in tiles)

@@ -168,14 +168,15 @@ def load_my_holds(path: Path = MY_HOLDS_PATH) -> list[dict]:
   holds = load_my_stops(path)
   for h in holds:
     h['before'] = float(h.get('before', HOLD_BEFORE))
+    h['max_mph'] = None if h.get('max_mph') is None else float(h['max_mph'])
   return holds
 
 
 def add_my_hold(lat: float, lon: float, bearing: float, note: str = '', before: float = HOLD_BEFORE,
-                path: Path = MY_HOLDS_PATH) -> list[dict]:
+                path: Path = MY_HOLDS_PATH, max_mph: float | None = None) -> list[dict]:
   holds = load_my_stops(path)
   holds.append({'lat': round(lat, 7), 'lon': round(lon, 7), 'bearing': round(bearing % 360, 1), 'note': note,
-                'before': round(float(before), 1)})
+                'before': round(float(before), 1), 'max_mph': None if max_mph is None else round(float(max_mph), 1)})
   path.parent.mkdir(parents=True, exist_ok=True)
   tmp = Path(f"{path}.tmp")
   tmp.write_text(json.dumps(holds, indent=1))
@@ -236,6 +237,7 @@ class RoadMap:
     self.my_holds = my_holds or []
     self.hold: StopAhead | None = None  # set by stops_ahead(): the nearest hold-speed spot ahead
     self.hold_before: float | None = None
+    self.hold_max_mph: float | None = None
     self.light: StopAhead | None = None  # set by stops_ahead(): the nearest of your learned lights ahead
     self.nodes: dict[str, list] = {}
     self.stops: dict[str, dict] = {}
@@ -367,11 +369,12 @@ class RoadMap:
 
   def _set_hold(self, path: list, lookahead: float, max_angle: float) -> None:
     self.hold = self._my_stop_on(path, lookahead, max_angle, self.my_holds)
-    self.hold_before = None
+    self.hold_before = self.hold_max_mph = None
     if self.hold is not None:
       note = self.hold.node[5:]
       match = next((h for h in self.my_holds if h.get('note', '') == note), None)
       self.hold_before = float(match['before']) if match else HOLD_BEFORE
+      self.hold_max_mph = match.get('max_mph') if match else None
 
   def _my_stop_on(self, path: list, lookahead: float, max_angle: float = MY_STOP_ANGLE,
                   points: list[dict] | None = None) -> StopAhead | None:
@@ -452,13 +455,15 @@ class RoadMap:
 
 
 def write_status(stop: StopAhead | None, signal: float | None, path: str = MAP_STOP_PATH,
-                 light: StopAhead | None = None, hold: StopAhead | None = None, hold_before: float | None = None) -> None:
+                 light: StopAhead | None = None, hold: StopAhead | None = None, hold_before: float | None = None,
+                 hold_max_mph: float | None = None) -> None:
   data = {'time': time.monotonic(), 'stop_dist': None if stop is None else round(stop.dist, 1),
           'stop_sure': bool(stop and stop.sure), 'node': None if stop is None else stop.node,
           'signal_dist': None if signal is None else round(signal, 1),
           'light_dist': None if light is None else round(light.dist, 1),  # a light you've waited at: its line
           'hold_dist': None if hold is None else round(hold.dist, 1),  # a hold-speed spot ahead ...
-          'hold_before': hold_before}  # ... held this many m before it
+          'hold_before': hold_before,  # ... held this many m before it ...
+          'hold_max_mph': hold_max_mph}  # ... at most this fast (None: the speed you arrive with)
   tmp = f"{path}.tmp"
   try:
     with open(tmp, 'w') as f:
@@ -500,6 +505,7 @@ if __name__ == "__main__":
   ah.add_argument('bearing', type=float, help="your heading when you get there (deg, 0 = north, 90 = east)")
   ah.add_argument('note', nargs='?', default='')
   ah.add_argument('--before', type=float, default=HOLD_BEFORE, help=f"m before the point (default {HOLD_BEFORE:.0f})")
+  ah.add_argument('--max-mph', type=float, default=None, help="also ease down to this speed on the way in, and hold it")
   rmh = sub.add_parser('remove-hold', help="remove a hold-speed spot by its number in the list")
   rmh.add_argument('number', type=int)
   args = ap.parse_args()
@@ -531,7 +537,7 @@ if __name__ == "__main__":
     print(f"{ok}/{len(tiles)} tiles ready" + ("" if ok == len(tiles) else ": paste the FAILED lines"))
     raise SystemExit(0 if ok == len(tiles) else 1)
   if args.cmd == 'add-hold':
-    add_my_hold(args.lat, args.lon, args.bearing, args.note, args.before)
+    add_my_hold(args.lat, args.lon, args.bearing, args.note, args.before, max_mph=args.max_mph)
   if args.cmd in ('remove', 'remove-light', 'remove-hold'):
     path = {'remove': MY_STOPS_PATH, 'remove-light': MY_LIGHTS_PATH, 'remove-hold': MY_HOLDS_PATH}[args.cmd]
     stops = load_my_stops(path)
@@ -559,7 +565,8 @@ if __name__ == "__main__":
   if holds:
     print("hold-speed spots (remove-hold N):")
     for i, h in enumerate(holds, 1):
-      where = f"{h['lat']:.6f}, {h['lon']:.6f}  heading {h['bearing']:.0f} deg, held {h['before']:.0f} m before"
+      cap = '' if h['max_mph'] is None else f" at most {h['max_mph']:.0f} mph"
+      where = f"{h['lat']:.6f}, {h['lon']:.6f}  heading {h['bearing']:.0f} deg, held {h['before']:.0f} m before{cap}"
       print(f"{i:3d}. {where}  {h.get('note', '')}")
   lcands = load_candidates(LEARNED_LIGHTS_PATH)
   if lcands:

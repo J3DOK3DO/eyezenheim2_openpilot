@@ -487,9 +487,9 @@ def test_hold_spot_found_ahead_with_its_length(tmp_path):
   assert ms.load_my_holds(tmp_path / 'none.json') == []
 
 
-def _hold_run(monkeypatch, hold_dist, model_a, steps=400, before=150.0, v0=12.0):
+def _hold_run(monkeypatch, hold_dist, model_a, steps=400, before=150.0, v0=12.0, max_mph=None):
   """The model asks for model_a (e.g. +0.4 up a hill). Returns [(distance to the hold spot, speed, output)]."""
-  status = {'stop_dist': None, 'stop_sure': False, 'hold_dist': hold_dist, 'hold_before': before}
+  status = {'stop_dist': None, 'stop_sure': False, 'hold_dist': hold_dist, 'hold_before': before, 'hold_max_mph': max_mph}
   a, clock = _assist(monkeypatch, status)
   v, odo, out = v0, 0.0, []
   for _ in range(steps):
@@ -519,3 +519,27 @@ def test_hold_spot_lets_the_model_slow_down(monkeypatch):
 def test_hold_spot_far_ahead_does_nothing(monkeypatch):
   prof = _hold_run(monkeypatch, 400.0, 0.4, steps=100)  # 400 m away, held only the last 150 m
   assert all(abs(p[2] - 0.4) < 1e-6 for p in prof)
+
+
+def test_hold_spot_with_a_top_speed_eases_down_before_the_curve(monkeypatch):
+  prof = _hold_run(monkeypatch, 300.0, 0.4, steps=700, v0=26 / 2.237, max_mph=20.0)  # 26 mph, 20 mph up the curve
+  at_zone = next(p for p in prof if p[0] <= 150.0)
+  assert at_zone[1] * 2.237 < 21.0  # down to ~20 mph by the start of the hold
+  inside = [p for p in prof if 1.5 < p[0] <= 145.0]
+  assert max(p[1] for p in inside) * 2.237 < 21.0 and max(p[2] for p in inside) <= 1e-6
+  assert min(p[2] for p in prof) > -1.25  # gently
+  first = next(p for p in prof if p[2] < -0.05)
+  assert first[0] > 160.0  # started easing off before the zone
+
+
+def test_hold_spot_top_speed_does_nothing_when_already_slower(monkeypatch):
+  prof = _hold_run(monkeypatch, 300.0, 0.0, steps=200, v0=15 / 2.237, max_mph=20.0)
+  assert all(abs(p[2]) < 1e-6 for p in prof if p[0] > 150.0)
+
+
+def test_hold_with_top_speed_saved_and_listed(tmp_path):
+  p = tmp_path / 'holds.json'
+  ms.add_my_hold(45.0, -93.0, 320.0, 'left onto Elm St', before=150.0, max_mph=20.0, path=p)
+  rm = ms.RoadMap([], [], [], ms.load_my_holds(p))
+  rm.stops_ahead(45.0 - 100 / ms.M_PER_DEG_LAT * 0.766, -93.0 + 100 / (ms.M_PER_DEG_LON * 0.7071) * 0.643, 320.0)
+  assert rm.hold is not None and rm.hold_max_mph == 20.0

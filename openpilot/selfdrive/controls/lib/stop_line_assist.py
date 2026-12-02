@@ -70,6 +70,9 @@ LIGHT_HARD_GAP = 1.0  # m
 # model's point. Still never past the model's own stop point (LIGHT_HARD_GAP): it can only make the stop earlier.
 LEARNED_LIGHT_MATCH = 25.0  # m
 LEARNED_LIGHT_MARGIN = 0.5  # m short of where you stood
+HOLD_SLOW_START = 0.3  # m/s2: with a top speed (add-hold --max-mph), start easing down once getting there needs this ...
+HOLD_SLOW_MAX = 1.2  # m/s2 ... and at most this (eased in like the map slowdown)
+HOLD_OVER_DECEL = 0.5  # m/s2: inside the hold and still over the top speed: ease down
 HOLD_ACCEL_CAP = 0.0  # m/s2: in a hold-speed spot (map_stops add-hold), never more than this: keep the speed you have
 #                        (on a test drive, up a 19 % hill before a left turn, the model asked for +0.4 and 28 mph)
 GREEN_LOOK_S, GREEN_SPEEDUP = 2.0, 0.5  # s, m/s: the model planning this much faster this soon means green
@@ -133,7 +136,8 @@ DOWNHILL_TARGET_MIN = 2.0  # m/s (~4.5 mph) ... at least this. On a 15 % downhil
 #                            plan at 12 mph 35 m out, which felt too fast on that hill: a brake tap handed it back and
 #                            the car sped up again. Downhill now: about 5 mph by ~25 m, then a gentle roll to the mark.
 # Your own stops (map_stops "mine:"): you marked them where the car should stop and GPS is good to ~1 m, so the final
-# stop goes to the mark instead of the model's slow point. On a test drive the map slowdown had us at ~7 mph, just under ROLL_SPEED, the rolling-stop trigger never latched, and a
+# stop goes to the mark instead of the model's slow point. On a test drive the map slowdown had us at ~7 mph,
+# just under ROLL_SPEED, the rolling-stop trigger never latched, and a
 # -1.7 m/s2 jab came ~13 m short of the sign; the driver pressed the gas.
 MY_LATCH_DIST = MAP_MARGIN + 6.0  # m: within this of your own stop (as the map slowdown ends), lock the stop onto it
 MY_STOP_MARGIN = 1.5  # m short of your mark
@@ -223,7 +227,8 @@ class StopLineAssist:
     self.map_light_at: float | None = None  # odometer position of the line at a learned traffic light ahead
     self.hold_at: float | None = None  # odometer position of a hold-speed spot ahead ...
     self.hold_logged = False
-    self.hold_before = 0.0  # ... held from this far before it
+    self.hold_before = 0.0  # ... held from this far before it ...
+    self.hold_max_v: float | None = None  # ... at most this fast (m/s), or the speed we arrive with
     self.map_time = 0.0
     self.map_next_read = 0.0
     self.map_driving = False  # the current command is the map slowdown: firm up gently
@@ -355,6 +360,7 @@ class StopLineAssist:
     self.map_light_at = None if d.get('light_dist') is None else self.odo + float(d['light_dist']) - late
     self.hold_at = None if d.get('hold_dist') is None else self.odo + float(d['hold_dist']) - late
     self.hold_before = float(d.get('hold_before') or 0.0)
+    self.hold_max_v = None if d.get('hold_max_mph') is None else float(d['hold_max_mph']) / 2.237
     if d.get('stop_dist') is not None and d.get('stop_sure'):
       self.map_stop_at = self.odo + float(d['stop_dist']) - max(v_ego, 0.0) * max(now - float(d['time']), 0.0)
       self.map_node = str(d.get('node') or '')
@@ -395,18 +401,32 @@ class StopLineAssist:
       return MAP_COAST_A
     return None
 
-  def _holding(self) -> bool:
-    """In a hold-speed spot: from hold_before m before it up to the point."""
+  def _hold_target(self, v_ego: float) -> float | None:
+    """A hold-speed spot ahead: inside its zone (hold_before m up to the point), no speeding up, and with a top speed,
+    ease down to it, starting before the zone so we're at it on entering. None: nothing to do."""
     if self.hold_at is None or not self.map_enabled:
-      return False
+      self.hold_logged = False
+      return None
     rem = self.hold_at - self.odo
-    if 0.0 < rem <= self.hold_before:
-      if not self.hold_logged:
-        cloudlog.info(f"stop_line_assist: holding speed, hold spot {rem:.0f} m ahead")
-        self.hold_logged = True
-      return True
-    self.hold_logged = False
-    return False
+    if rem <= 0.0:
+      self.hold_logged = False
+      return None
+    to_zone = rem - self.hold_before
+    over = self.hold_max_v is not None and v_ego > self.hold_max_v + 0.2
+    if to_zone > 0.0:  # not in the zone yet: only slowing for a top speed
+      if not over:
+        return None
+      need = (v_ego * v_ego - self.hold_max_v * self.hold_max_v) / (2.0 * max(to_zone, 5.0))
+      if need < HOLD_SLOW_START:
+        return None
+      a = -min(need, HOLD_SLOW_MAX)
+    else:
+      a = -HOLD_OVER_DECEL if over else HOLD_ACCEL_CAP
+    if not self.hold_logged:
+      cap = '' if self.hold_max_v is None else f", top speed {self.hold_max_v * 2.237:.0f} mph"
+      cloudlog.info(f"stop_line_assist: holding speed, hold spot {rem:.0f} m ahead at {v_ego * 2.237:.0f} mph{cap}")
+      self.hold_logged = True
+    return a
 
   def _downhill_extra(self) -> float:
     """Metres earlier the slowdown ends (and your own stop locks on) going downhill."""
@@ -536,10 +556,11 @@ class StopLineAssist:
         self._update_sign(sm)
         self._update_map(v_ego)
         target = self._target(sm, v_ego)
-        if self._holding():
+        hold = self._hold_target(v_ego)
+        if hold is not None:
           if target is None:
             self.map_driving = True  # gentle, like the map slowdown
-          target = HOLD_ACCEL_CAP if target is None else min(target, HOLD_ACCEL_CAP)
+          target = hold if target is None else min(target, hold)
       except Exception:
         cloudlog.exception("stop_line_assist: disabled after an error")
         self.failed = True
