@@ -69,10 +69,60 @@ def packet_bytes(w_max_packet_size: int) -> int:
   return (w_max_packet_size & 0x7FF) * (1 + ((w_max_packet_size >> 11) & 0x3))
 
 
-def choose_alt(alts: list[tuple[int, int, int]], need: int) -> tuple[int, int, int] | None:
-  """(alt setting, endpoint, bytes per packet) with the smallest bandwidth that still carries `need` bytes per packet."""
-  ok = [a for a in alts if a[2] >= need]
-  return min(ok, key=lambda a: a[2]) if ok else (max(alts, key=lambda a: a[2]) if alts else None)
+# The fallback for a camera that keeps dropping off right after it starts: one transaction per microframe at most
+# (1024 B). An old Sonix webcam asked for 1600 B/packet (two transactions) at 720p 30 fps and dropped off the bus at
+# once, every time; an OBSBOT Tiny streams fine on 3072 (three), so it's not the comma: some cameras can't do it.
+# MJPEG frames are far smaller than a camera's worst case (720p: ~70 kB, 2 MB/s at 30 fps; 800 B/packet carries
+# 6.4 MB/s), so like Linux's uvcvideo for MJPEG cameras, the fallback doesn't take the camera's word for it.
+SAFE_PACKET = 1024
+
+
+def find_uvc_camera(sys_usb=None) -> tuple[int, int] | None:
+  """(vendor, product) of the first USB device with a video interface (a webcam), from sysfs: the comma's own
+  cameras aren't on USB, so any one found is one plugged into the hub."""
+  from pathlib import Path
+  root = Path(sys_usb or '/sys/bus/usb/devices')
+  try:
+    devs = sorted(d for d in root.iterdir() if ':' not in d.name)
+  except OSError:
+    return None
+  for d in devs:
+    try:
+      # its interfaces (3-2:1.0, ...) are listed next to it
+      if any((i / 'bInterfaceClass').read_text().strip() == '0e' for i in root.glob(f'{d.name}:*')):
+        return int((d / 'idVendor').read_text(), 16), int((d / 'idProduct').read_text(), 16)
+    except (OSError, ValueError):
+      continue
+  return None
+
+
+def packet_cap(failed_in_a_row: int) -> int | None:
+  """The packet limit for the next try after this many sessions in a row that died right away: none first (what the
+  camera asks for), then SAFE_PACKET and none in turn, so whichever works is found within two tries."""
+  return SAFE_PACKET if failed_in_a_row % 2 == 1 else None
+
+
+def choose_alt(alts: list[tuple[int, int, int]], need: int, max_packet: int | None = None) -> tuple[int, int, int] | None:
+  """(alt setting, endpoint, bytes per packet) with the smallest bandwidth that still carries `need` bytes per packet,
+  among those of at most max_packet (None: all); asking for more than that: the biggest of those. Only when none is
+  that small, from all of them."""
+  pool = [a for a in alts if max_packet is None or a[2] <= max_packet] or alts
+  ok = [a for a in pool if a[2] >= need]
+  return min(ok, key=lambda a: a[2]) if ok else (max(pool, key=lambda a: a[2]) if pool else None)
+
+
+def alt_order(alts: list[tuple[int, int, int]], need: int, max_packet: int | None = None) -> list[tuple[int, int, int]]:
+  """The order to try alt settings in: choose_alt's first, then bigger ones up to max_packet, then smaller ones (biggest
+  first), and the high-bandwidth ones (over max_packet) only last."""
+  first = choose_alt(alts, need, max_packet)
+  if first is None:
+    return []
+  cap = max_packet if max_packet is not None else max(a[2] for a in alts)
+
+  def key(a):
+    smaller = a[2] < first[2]
+    return (a[2] > cap >= first[2], smaller, -a[2] if smaller else a[2])
+  return sorted(alts, key=key)
 
 # ---------------------------------------------------------------- probe / commit
 
@@ -192,9 +242,11 @@ def write_status(state: str, frames: int, last_frame_age: float | None, reconnec
 
 class Camera:
   """One open session with the camera: descriptors, probe/commit, streaming transfers feeding a FrameAssembler."""
-  def __init__(self, usb1, ctx, vid: int, pid: int, size, fps: int, asm: FrameAssembler, verbose: bool):
+  def __init__(self, usb1, ctx, vid: int, pid: int, size, fps: int, asm: FrameAssembler, verbose: bool,
+               max_packet: int | None = None):
     """size: (w, h), or several in order of preference: the first one the camera offers is used (self.size)."""
     self.usb1, self.ctx, self.asm = usb1, ctx, asm
+    self.max_packet = max_packet
     self.size: tuple[int, int] | None = None
     self.handle = ctx.openByVendorIDAndProductID(vid, pid)
     if self.handle is None:
@@ -263,9 +315,8 @@ class Camera:
     if alts:
       # smallest alt setting that fits first, then the bigger ones: switching alt settings is where the USB host
       # reserves bandwidth, and it can refuse one (-ENOSPC shows up as LIBUSB_ERROR_OTHER)
-      first = choose_alt(alts, max_payload)
       chosen, errors = None, []
-      for alt, ep, pkt in sorted(alts, key=lambda a: (a[2] < first[2], a[2])):
+      for alt, ep, pkt in alt_order(alts, max_payload, self.max_packet):
         try:
           h.setInterfaceAltSetting(self.vs_if, alt)
           chosen = (alt, ep, pkt)
@@ -358,16 +409,26 @@ def main():
   import usb1
 
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-  ap.add_argument('--vid-pid', default=f'{DEFAULT_VID_PID[0]:04x}:{DEFAULT_VID_PID[1]:04x}')
+  ap.add_argument('--vid-pid', default='auto', help='vendor:product of the camera (default: the first webcam plugged in)')
   ap.add_argument('--size', default='640x480')
   ap.add_argument('--fps', type=int, default=10)
   ap.add_argument('--seconds', type=float, default=10.0)
+  ap.add_argument('--max-packet', type=int, default=0,
+                  help=f'largest USB packet to use, bytes (default: what the camera asks for, and {SAFE_PACKET} on every ' +
+                       'other try if it keeps dropping off)')
   ap.add_argument('--save', type=int, default=3, help='frames to save, spread over the run')
   ap.add_argument('--out', default='/data/media/0/blindspot')
   ap.add_argument('--record', type=float, default=0.0, help='also save frames at this rate (fps) for the whole run, ' +
                   'for testing a detector offline, e.g. --record 2 --seconds 300')
   args = ap.parse_args()
-  vid, pid = (int(x, 16) for x in args.vid_pid.split(':'))
+  if args.vid_pid == 'auto':
+    found = find_uvc_camera()
+    if found is None:
+      sys.exit("no USB webcam found (lsusb lists what's plugged in)")
+    vid, pid = found
+    print(f"camera {vid:04x}:{pid:04x}")
+  else:
+    vid, pid = (int(x, 16) for x in args.vid_pid.split(':'))
   size = tuple(int(x) for x in args.size.lower().split('x'))
 
   os.makedirs(args.out, exist_ok=True)
@@ -378,6 +439,7 @@ def main():
   ctx = usb1.USBContext()
   asm = FrameAssembler()
   cam, reconnects, down_since, down_total, last_err = None, 0, None, 0.0, ""
+  quick_drops, opened_t = 0, 0.0  # sessions in a row that died right away: every other try uses SAFE_PACKET
   saved, next_save, recorded, next_rec, seen, sizes = [], 0.5, 0, 0.0, 0, []
   r0, t0 = resource.getrusage(resource.RUSAGE_SELF), time.monotonic()
   total_frames, last_frame_t, next_status, outcome = 0, None, 0.0, 'failed'
@@ -392,8 +454,10 @@ def main():
         next_status = el + STATUS_EVERY
       if cam is None:
         try:
-          cam = Camera(usb1, ctx, vid, pid, size, args.fps, asm, verbose=(reconnects == 0 and down_since is None))
+          cam = Camera(usb1, ctx, vid, pid, size, args.fps, asm, verbose=(reconnects == 0 and down_since is None),
+                       max_packet=args.max_packet or packet_cap(quick_drops))
           cam.start()
+          opened_t = time.monotonic()
           if down_since is not None:
             down_total += time.monotonic() - down_since
             reconnects += 1
@@ -414,6 +478,7 @@ def main():
       except usb1.USBError:
         cam.failed = True
       if cam.failed:
+        quick_drops = quick_drops + 1 if time.monotonic() - opened_t < 10.0 else 0
         print(f"  {el:6.1f} s: camera dropped off the bus, reopening")
         cam.close()
         cam, down_since = None, time.monotonic()

@@ -71,6 +71,36 @@ def test_descriptors_and_bandwidth():
   alts = [(1, 0x81, 128), (2, 0x81, 512), (3, 0x81, 1024), (7, 0x81, 3072)]
   assert choose_alt(alts, 400)[0] == 2
   assert choose_alt(alts, 5000)[0] == 7  # nothing big enough: the biggest
+  assert choose_alt(alts, 5000, max_packet=1024)[0] == 3  # the fallback: the biggest single-transaction one
+  assert choose_alt([(6, 0x81, 3072)], 400, max_packet=1024)[0] == 6  # only high-bandwidth ones: use them
+
+
+def test_what_the_camera_asks_for_then_single_transaction_packets():
+  from openpilot.tools.blindspot.uvc_grab import SAFE_PACKET, alt_order, packet_cap
+  alts = [(1, 129, 128), (2, 129, 256), (3, 129, 800), (4, 129, 1600), (5, 129, 2400), (6, 129, 3072)]
+  # an OBSBOT asks for 3072 B/packet at 1080p and streams fine on it: first try is what the camera asks for
+  assert [a[0] for a in alt_order(alts, 3072)][0] == 6
+  # an old Sonix asked for 1600 at 720p 30 fps and dropped off the bus on it every time: the fallback stays at 800
+  assert [a[0] for a in alt_order(alts, 1600, SAFE_PACKET)] == [3, 2, 1, 4, 5, 6]
+  assert [a[0] for a in alt_order(alts, 200, SAFE_PACKET)] == [2, 3, 1, 4, 5, 6]
+  assert [packet_cap(n) for n in range(4)] == [None, SAFE_PACKET, None, SAFE_PACKET]
+
+
+def test_finds_the_webcam_by_its_video_interface(tmp_path):
+  from openpilot.tools.blindspot.uvc_grab import find_uvc_camera
+
+  def dev(name, vid, pid, classes):
+    d = tmp_path / name
+    d.mkdir()
+    (d / 'idVendor').write_text(vid + '\n')
+    (d / 'idProduct').write_text(pid + '\n')
+    for i, c in enumerate(classes):
+      (tmp_path / f'{name}:1.{i}').mkdir()
+      (tmp_path / f'{name}:1.{i}' / 'bInterfaceClass').write_text(c + '\n')
+  dev('3-1', '0bda', '9210', ['08'])  # the card reader
+  dev('3-2', '3564', 'fef0', ['0e', '0e', '01', '01'])  # OBSBOT Tiny: video + audio
+  assert find_uvc_camera(tmp_path) == (0x3564, 0xfef0)
+  assert find_uvc_camera(tmp_path / 'nothing') is None
 
 
 def test_probe_round_trip():

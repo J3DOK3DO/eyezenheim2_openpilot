@@ -32,7 +32,8 @@ from openpilot.selfdrive.blindspot import storage
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 from openpilot.selfdrive.blindspot import stitch
 from openpilot.selfdrive.blindspot import upload
-from openpilot.tools.blindspot.uvc_grab import DEFAULT_VID_PID, Camera, FrameAssembler, ensure_dht, write_status
+from openpilot.tools.blindspot.uvc_grab import (DEFAULT_VID_PID, Camera, FrameAssembler, ensure_dht, find_uvc_camera, packet_cap,
+                                                write_status)
 
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'
@@ -369,9 +370,15 @@ def main():
           time.sleep(0.1)
           continue
         try:
+          found = find_uvc_camera()  # whichever webcam is plugged in (the old Sonix, an OBSBOT, ...)
+          if found is not None and found != (vid, pid):
+            cloudlog.info(f"blindspotd: camera {found[0]:04x}:{found[1]:04x}")
+            vid, pid = found
           if not open_camera_node(vid, pid):
             raise LookupError("camera not on the bus")
-          cam = Camera(usb1, ctx, vid, pid, SIZES, FPS, asm, verbose=False)
+          # sessions dying right away: every other try stays on single-transaction USB packets (some cameras can't
+          # stream the bigger ones they ask for)
+          cam = Camera(usb1, ctx, vid, pid, SIZES, FPS, asm, verbose=False, max_packet=packet_cap(fail_streak))
           cam.start()
           if cam.size != size:
             if video is not None:  # another size mid-drive (a different camera plugged in): a new recording
