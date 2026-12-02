@@ -435,3 +435,41 @@ def test_green_light_lets_go_of_your_line(monkeypatch):
       break
   assert odo > 120.0 and v > 3.0  # drove through on green, no stop at the learned line
   assert a.sign_stop_at is None
+
+
+def _own_stop_downhill(monkeypatch, grade, v0=11.5, stop=123.0):
+  """Drive 32, route stop 5: 26 mph, your own stop 123 m ahead, down a steep hill. The model plans a rolling stop at
+  the sign; the car's controller holds the slope out within ~1 s (as in that log). Returns (speeds at marks, where
+  it stopped relative to the mark, firmest braking)."""
+  import math
+  a, clock = _assist(monkeypatch, {'stop_dist': stop, 'stop_sure': True, 'node': 'mine:route stop 5'})
+  pitch = math.atan(grade)
+  push = -sla.G * math.sin(pitch)
+  v, odo, comp, marks, peak = v0, 0.0, 0.0, {}, 0.0
+  for _ in range(4000):
+    rem = stop - odo
+    vs = np.maximum(np.minimum(v, 1.5 + 0.6 * np.abs(v * T - rem)), 0.0)
+    x = np.concatenate([[0.0], np.cumsum(np.diff(T) * (vs[1:] + vs[:-1]) / 2)])
+    clock[0] += 0.05
+    a._update_map(v, now=clock[0])
+    sm = dict(_sm(vs, x, T), carControl=SimpleNamespace(orientationNED=[0.0, pitch, 0.0]))
+    acc = a.update(sm, v, min(0.0, float(vs[2] - v)))
+    peak = min(peak, acc)
+    comp += (push - comp) * 0.05 / 0.7
+    for m in (35, 25):
+      if rem <= m and m not in marks:
+        marks[m] = v
+    odo += v * 0.05
+    v = max(v + (acc + push - comp) * 0.05, 0.0)
+    if v == 0.0 or rem < -5.0:
+      break
+  return marks, stop - odo, -peak
+
+
+def test_steep_downhill_own_stop_arrives_slow_and_stops_at_the_mark(monkeypatch):
+  marks, short, firmest = _own_stop_downhill(monkeypatch, -0.13)
+  assert marks[35] < 10.5 / 2.237 and marks[25] < 7.6 / 2.237  # drive 32: 12 mph at 35 m felt too fast
+  assert 0.5 < short < 4.5  # stopped just before the mark, not past it, not crawling to a halt far short
+  assert firmest < 1.2
+  flat_marks, flat_short, _ = _own_stop_downhill(monkeypatch, 0.0)
+  assert 0.5 < flat_short < 4.5 and flat_marks[35] > marks[35]  # on the flat it carries more speed, as before

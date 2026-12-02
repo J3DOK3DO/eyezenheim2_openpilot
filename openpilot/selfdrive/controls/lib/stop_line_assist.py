@@ -84,7 +84,10 @@ COOLDOWN_DIST = 15.0  # m to travel after a stop-sign stop before another can tr
 STANDSTILL_V = 0.15  # m/s
 HOLD_ACCEL = -1.0  # m/s2 while holding at the stop
 OVERSHOOT_RELEASE = 3.0  # m: if we are this far past the latched stop and still moving, let go (don't stop mid-intersection)
-LATCH_TIMEOUT = 10.0  # s: a latched stop-sign stop never lasts longer than this
+LATCH_TIMEOUT = 10.0  # s: a latched stop-sign stop never lasts longer than this, or than a steady stop from the speed
+#                       and distance it latched at would take (2 d / v) plus LATCH_SPARE: a gentle downhill stop
+#                       locked on ~27 m out at 8 mph takes ~12 s and was let go 4 m short of the mark
+LATCH_SPARE = 5.0  # s
 
 A_MIN = -3.0  # m/s2: firmest the assist will ask for (car limit is -3.5)
 # ...and less near the end of the stop, so the extra braking happens early rather than as a jab at walking pace
@@ -122,7 +125,11 @@ DOWNHILL_MAX = 2.0  # m/s2 counted at most (~20 %)
 DOWNHILL_COAST_TIME = 4.0  # s more coasting time per m/s2 downhill
 DOWNHILL_BRAKE = 0.6  # MAP_BRAKE_A lowered this much per m/s2 downhill ...
 DOWNHILL_BRAKE_MIN = 0.45  # ... to at least this
-DOWNHILL_MARGIN = 6.0  # m earlier per m/s2 downhill, at most 6 m (stays within MY_LATCH_DIST)
+DOWNHILL_MARGIN = 12.0  # m earlier per m/s2 downhill, at most 12 m; your own stop's lock moves out with it
+DOWNHILL_TARGET_V = 1.0  # m/s slower hand-over per m/s2 downhill ...
+DOWNHILL_TARGET_MIN = 2.0  # m/s (~4.5 mph) ... at least this. On drive 32 (route stop 5, 15 % down) the slowdown was on
+#                            plan at 12 mph 35 m out, which felt too fast on that hill: a brake tap handed it back and
+#                            the car sped up again. Downhill now: about 5 mph by ~25 m, then a gentle roll to the mark.
 # Your own stops (map_stops "mine:"): you marked them where the car should stop and GPS is good to ~1 m, so the final
 # stop goes to the mark instead of the model's slow point. Test drive 0000002e/0000002f (Birch Ln at Cedar Rd,
 # 13:25:38): the map slowdown had us at ~7 mph, just under ROLL_SPEED, the rolling-stop trigger never latched, and a
@@ -131,6 +138,7 @@ MY_LATCH_DIST = MAP_MARGIN + 6.0  # m: within this of your own stop (as the map 
 MY_STOP_MARGIN = 1.5  # m short of your mark
 MY_SLOWING_RATIO = 0.7  # the model must still plan to slow (to below ROLL_V or this part of our speed) ahead
 MY_DECEL = (0.3, 2.0)  # m/s2: the steady stop to your mark, at least / at most
+MY_FLOOR_NEAR = 6.0  # m: the "at least" applies from here in
 SIGN_COMFORT_DECEL = 2.2  # m/s2: if the sign is confirmed late, stop a little closer (never past the slow point) rather than brake harder
 SIGN_SLOW_POINT_GAP = 1.0  # m: the stop is always at least this far before the model's slow point
 # stop signs aim half as far short of the model's slow point as lights do (lights: 90% - 4.5 m, ~8 m short at 35 m).
@@ -148,9 +156,12 @@ _TAIL_K = (TAIL_A[1] - TAIL_A[0]) / TAIL_V
 
 def _mine_decel(v_ego: float, remaining: float) -> float:
   """Your own stop: one steady, light brake to the mark (v^2 / 2d, recomputed each step so it converges on the mark),
-  instead of the stop-sign tail, which brakes ~1.6 m/s2 in the last 7 mph for stops confirmed late."""
+  instead of the stop-sign tail, which brakes ~1.6 m/s2 in the last 7 mph for stops confirmed late. The 0.3 m/s2
+  floor only in the last MY_FLOOR_NEAR m: further out (a downhill lock-on at ~29 m, arriving slow) it made the car
+  crawl to a halt well short of the mark."""
   need = v_ego * v_ego / (2.0 * max(remaining, MIN_TARGET_DIST))
-  return -float(np.clip(need, MY_DECEL[0], MY_DECEL[1]))
+  lo = MY_DECEL[0] if remaining <= MY_FLOOR_NEAR else 0.05
+  return -float(np.clip(need, lo, MY_DECEL[1]))
 
 
 def _floor(v_ego: float) -> float:
@@ -218,6 +229,7 @@ class StopLineAssist:
     self.map_logged = False  # the map slowdown's start has been logged
     self.sign_mine = False  # the latched stop is at your own mark: steady light braking, not the tail
     self.sign_light = False  # the latched stop is your line at a traffic light: let go if the model drives on (green)
+    self.latch_limit = LATCH_TIMEOUT  # s this latched stop may last
     self.map_node = ''
 
   # ------------------------------------------------------------ triggers
@@ -356,15 +368,16 @@ class StopLineAssist:
     steadily and gently down to MAP_TARGET_V by MAP_MARGIN before the sign, where the stop-sign stop takes over."""
     rem = self._map_remaining()
     down = self.downhill
-    margin = MAP_MARGIN + min(DOWNHILL_MARGIN * down, DOWNHILL_MARGIN)
-    if rem is None or not (margin < rem < MAP_MAX_DIST) or v_ego <= MAP_TARGET_V or not self.sign_enabled:
+    margin = MAP_MARGIN + self._downhill_extra()
+    target_v = max(MAP_TARGET_V - DOWNHILL_TARGET_V * down, DOWNHILL_TARGET_MIN)
+    if rem is None or not (margin < rem < MAP_MAX_DIST) or v_ego <= target_v or not self.sign_enabled:
       self.map_braking = False
       return None
     if self._lead_before(sm, rem):
       self.map_braking = False
       return None
     room = max(rem - margin, 1.0)
-    need = (v_ego * v_ego - MAP_TARGET_V * MAP_TARGET_V) / (2.0 * room)  # steady braking that just makes it
+    need = (v_ego * v_ego - target_v * target_v) / (2.0 * room)  # steady braking that just makes it
     brake_at = max(MAP_BRAKE_A - DOWNHILL_BRAKE * down, DOWNHILL_BRAKE_MIN)
     if need >= brake_at or self.map_braking:  # once braking, stay on it (no flicking back to coasting)
       if not self.map_braking and down > 0.1:
@@ -375,6 +388,10 @@ class StopLineAssist:
     if room / v_ego <= MAP_COAST_TIME + DOWNHILL_COAST_TIME * down:
       return MAP_COAST_A
     return None
+
+  def _downhill_extra(self) -> float:
+    """Metres earlier the slowdown ends (and your own stop locks on) going downhill."""
+    return min(DOWNHILL_MARGIN * self.downhill, DOWNHILL_MARGIN)
 
   def _update_pitch(self, sm) -> None:
     """Smoothed downhill push (m/s2, 0 on the flat or uphill) from the comma's pitch."""
@@ -408,7 +425,7 @@ class StopLineAssist:
         self.sign_stop_at = None  # the light turned green: the model no longer stops, neither do we
         cloudlog.info("stop_line_assist: light stop let go, the model drives on (green)")
         return None
-      if self._lead_before(sm, max(remaining, 0.0)) or overshot or self.latch_t > LATCH_TIMEOUT:
+      if self._lead_before(sm, max(remaining, 0.0)) or overshot or self.latch_t > self.latch_limit:
         self.sign_stop_at = None
         self.cooldown_until = self.odo + COOLDOWN_DIST
         return None
@@ -437,7 +454,7 @@ class StopLineAssist:
 
     if self.sign_enabled and self.map_mine:
       rem = self._map_remaining()
-      if rem is not None and MIN_TARGET_DIST < rem <= MY_LATCH_DIST and v_ego > MIN_SPEED and \
+      if rem is not None and MIN_TARGET_DIST < rem <= MY_LATCH_DIST + self._downhill_extra() and v_ego > MIN_SPEED and \
          self._model_slowing(v, v_ego) and not self._lead_before(sm, rem):
         dist = max(rem - MY_STOP_MARGIN, MIN_TARGET_DIST)
         self._latch(dist, f"your own stop ({self.map_node[5:]})", v_ego)
@@ -459,6 +476,7 @@ class StopLineAssist:
 
   def _latch(self, dist: float, source: str, v_ego: float) -> None:
     self.sign_stop_at = self.odo + dist
+    self.latch_limit = max(LATCH_TIMEOUT, 2.0 * dist / max(v_ego, MIN_SPEED) + LATCH_SPARE)
     self.sign_mine = self.sign_light = False
     self.hold_t = self.latch_t = 0.0
     cloudlog.info(f"stop_line_assist: stop-sign stop {dist:.1f} m ahead at {v_ego * 2.237:.0f} mph, from {source}")
