@@ -129,3 +129,53 @@ def test_joined_file_keeps_the_real_frame_rate(tmp_path):
   (_, _, fps), frames = stitch.read_avi(rec / "drive_111812.avi")
   assert len(list(frames)) == 10
   assert abs(fps - 10 / (6 / 9.3 + 4 / 9.5)) < 0.002  # frames over total seconds: ~9.38, not 10
+
+
+def test_three_cameras_each_get_their_own_file(tmp_path):
+  import json
+  rec = tmp_path / "rec_00000031--20261205_152948"
+  rec.mkdir()
+  cams = {cam: [_jpeg(i + 40 * n) for i in range(12)] for n, cam in enumerate(("left", "rear", "right"))}
+  for cam, frames in cams.items():
+    first = "152949" if cam == "right" else "152948"  # one camera started a second later
+    _segment(rec / f"{cam}_0000_{first}.avi", frames[:7])
+    _segment(rec / f"{cam}_0001_153048.avi", frames[7:])
+  (rec / "left_start.txt").write_text("1796212188.250\n")
+  out = stitch.stitch_dir(rec)
+  assert sorted(p.name for p in out) == ["drive_152948_left.avi", "drive_152948_rear.avi", "drive_152948_right.avi"]
+  for cam, frames in cams.items():
+    assert _frames(rec / f"drive_152948_{cam}.avi") == frames
+  meta = json.loads((rec / "drive_152948.json").read_text())
+  assert meta["left"]["start_wall"] == 1796212188.25 and meta["rear"]["start_wall"] is None
+  assert meta["right"]["start_hms"] == "152949" and meta["rear"]["frames"] == 12
+  assert sorted(p.name for p in rec.iterdir()) == ["drive_152948.json", "drive_152948_left.avi",
+                                                   "drive_152948_rear.avi", "drive_152948_right.avi"]
+
+
+def test_more_than_ten_files_join_in_number_order(tmp_path):
+  rec = tmp_path / "rec_00000032--20261205_100000"
+  rec.mkdir()
+  frames = [_jpeg(i) for i in range(12)]
+  for i, f in enumerate(frames):
+    _segment(rec / f"rear_{i:04d}_10{i:02d}00.avi", [f])
+  stitch.stitch_dir(rec)
+  assert _frames(rec / "drive_100000_rear.avi") == frames
+
+
+def test_one_bad_camera_keeps_its_files_and_the_others_join(tmp_path, monkeypatch):
+  import pytest
+  rec = tmp_path / "rec_00000033--20261205_100000"
+  rec.mkdir()
+  _segment(rec / "left_0000_100000.avi", [_jpeg(1)])
+  _segment(rec / "rear_0000_100000.avi", [_jpeg(2)])
+  real = stitch._stitch_camera
+
+  def flaky(rec_dir, cam, *a):
+    if cam == "rear":
+      raise OSError("disk full")
+    return real(rec_dir, cam, *a)
+  monkeypatch.setattr(stitch, "_stitch_camera", flaky)
+  with pytest.raises(OSError, match="rear"):
+    stitch.stitch_dir(rec)
+  names = sorted(p.name for p in rec.iterdir())
+  assert "drive_100000_left.avi" in names and "rear_0000_100000.avi" in names

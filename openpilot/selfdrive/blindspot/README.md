@@ -14,6 +14,12 @@ They go to a USB card or flash drive on the hub when one is plugged in (FAT32 or
 has no exFAT), mounted at /data/media/0/blindspot_card, kept until the card is 90% full. Without one they go to
 /data/media/0/blindspot (2 GB cap). The card is unmounted when going offroad: pull it only when parked.
 
+Several cameras (the 3-camera dashcam, next): each camera's 1-minute files carry its name (left_0000_152948.avi,
+rear_..., right_...) and are joined into one file per camera (drive_152948_left.avi, _rear, _right) plus
+drive_152948.json, which says when each camera started. On a PC, `python tools/blindspot/combine.py <rec folder>`
+lines them up and puts them side by side in one MP4 (left | rear | right, or `--layout grid`; needs ffmpeg). That
+re-encodes, so it isn't done on the comma. Single-camera folders join as before.
+
 ## The one rule
 
 **The cameras can only add caution. They never take it away and never vouch for anything.**

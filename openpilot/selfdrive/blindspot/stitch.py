@@ -6,6 +6,15 @@ blindspotd to exit:
 
   rec_20261130_152948/0000_152948.avi, 0001_153048.avi, ...  ->  rec_20261130_152948/drive_152948.avi
 
+With several cameras each one's files carry its name, and each camera is joined into its own file:
+
+  left_0000_152948.avi, rear_0000_152948.avi, right_0000_152949.avi, ...
+    ->  drive_152948_left.avi, drive_152948_rear.avi, drive_152948_right.avi, and drive_152948.json
+
+drive_<time>.json says when each camera's first frame was taken (from <cam>_start.txt, which the recorder writes, else
+the time in the first file's name, to the second), its frame rate and frame count, so tools/blindspot/combine.py can
+line the cameras up in one video on a PC.
+
 - the frames are copied as they are (no re-encoding): reading and writing ~450 MB per hour of driving
 - a file cut off by a power loss (no index) is read up to where it ends
 - longer than MAX_FRAMES (1 hour) continues in drive_<time>_2.avi, ... (AVI files are limited to 1-2 GB)
@@ -27,7 +36,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.blindspot import storage
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 
-SEGMENT_RE = re.compile(r'^(\d{4})_(\d{6})\.avi$')
+CAMERAS = ('left', 'rear', 'right')
+SEGMENT_RE = re.compile(r'^(?:(left|rear|right)_)?(\d{4})_(\d{6})\.avi$')
 MAX_FRAMES = 10 * 60 * 60  # 1 hour at 10 fps, ~450 MB
 RUNNING_PATH = '/dev/shm/blindspot_stitch.pid'
 STATUS_PATH = '/dev/shm/blindspot_stitch.json'
@@ -49,7 +59,26 @@ def write_status(state: str, done: int, total: int, card: bool, card_removable: 
 
 
 def segments(rec_dir: Path) -> list[Path]:
+  """Every camera's 1-minute files."""
   return sorted(p for p in rec_dir.iterdir() if SEGMENT_RE.match(p.name))
+
+
+def camera_segments(rec_dir: Path) -> dict[str | None, list[Path]]:
+  """1-minute files by camera, in order: None for the single-camera names (0000_152948.avi)."""
+  out: dict[str | None, list[Path]] = {}
+  for p in segments(rec_dir):
+    m = SEGMENT_RE.match(p.name)
+    out.setdefault(m.group(1), []).append(p)
+  for segs in out.values():
+    segs.sort(key=lambda p: int(SEGMENT_RE.match(p.name).group(2)))
+  return out
+
+
+def _start_wall(rec_dir: Path, cam: str) -> float | None:
+  try:
+    return float((rec_dir / f'{cam}_start.txt').read_text().strip())
+  except (OSError, ValueError):
+    return None
 
 
 def read_avi(path: Path) -> tuple[tuple[int, int, float], Iterator[bytes]]:
@@ -92,18 +121,59 @@ def read_avi(path: Path) -> tuple[tuple[int, int, float], Iterator[bytes]]:
 
 
 def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES, on_segment=None) -> list[Path]:
-  """Join rec_dir's 1-minute files into drive_*.avi files; returns them. Nothing to do: [].
-  on_segment() is called after each 1-minute file is copied."""
-  segs = segments(rec_dir)
-  if not segs:
+  """Join rec_dir's 1-minute files into drive_*.avi files, one set per camera; returns them. Nothing to do: [].
+  on_segment() is called after each 1-minute file is copied. A camera that fails keeps its 1-minute files (OSError
+  after the others are done)."""
+  by_cam = camera_segments(rec_dir)
+  if not by_cam:
     return []
   for old in rec_dir.glob('*.partial'):
     old.unlink()  # a join cut off by a power loss: the 1-minute files are all still there, redo it
-  start = SEGMENT_RE.match(segs[0].name).group(2)
+  # one start time names the drive, the earliest camera's, so all its files sort together
+  start = min(SEGMENT_RE.match(segs[0].name).group(3) for segs in by_cam.values())
+  outputs: list[Path] = []
+  info: dict[str, dict] = {}
+  failed: list[str] = []
+  for cam in sorted(by_cam, key=lambda c: (c is not None, c or '')):
+    segs = by_cam[cam]
+    try:
+      outs, frames, fps = _stitch_camera(rec_dir, cam, segs, start, max_frames, on_segment)
+    except OSError as e:
+      failed.append(f"{cam or 'camera'}: {e}")
+      continue
+    outputs += outs
+    if cam is not None and outs:
+      info[cam] = {'files': [o.name for o in outs], 'start_wall': _start_wall(rec_dir, cam),
+                   'start_hms': SEGMENT_RE.match(segs[0].name).group(3), 'fps': round(fps, 3), 'frames': frames}
+      try:
+        (rec_dir / f'{cam}_start.txt').unlink()
+      except OSError:
+        pass
+  if info:
+    meta = rec_dir / f'drive_{start}.json'
+    old = {}
+    try:
+      old = json.loads(meta.read_text())  # a camera joined on an earlier run
+    except (OSError, ValueError):
+      pass
+    old.update(info)
+    meta.write_text(json.dumps(old, indent=1, sort_keys=True))
+  if outputs:
+    cloudlog.info(f"blindspot stitch: {rec_dir.name}: -> {', '.join(o.name for o in outputs)}")
+  if failed:
+    raise OSError('; '.join(failed))
+  return outputs
+
+
+def _stitch_camera(rec_dir: Path, cam: str | None, segs: list[Path], start: str, max_frames: int,
+                   on_segment) -> tuple[list[Path], int, float]:
+  """One camera's files -> drive_<start>[_<cam>][_2].avi. Returns (files, frames, overall fps)."""
+  suffix = f'_{cam}' if cam else ''
   outputs: list[Path] = []
   writer: MjpegAviWriter | None = None
   total = 0
   seconds = 0.0  # of video in the current output, from each 1-minute file's own (measured) rate
+  all_seconds = 0.0
 
   def close_writer() -> None:
     if writer.frames and seconds > 0:
@@ -121,11 +191,12 @@ def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES, on_segment=None) -> 
         if writer is not None:
           close_writer()
           seconds = 0.0
-        name = f"drive_{start}.avi" if not outputs else f"drive_{start}_{len(outputs) + 1}.avi"
+        name = f"drive_{start}{suffix}.avi" if not outputs else f"drive_{start}{suffix}_{len(outputs) + 1}.avi"
         outputs.append(rec_dir / name)
         writer = MjpegAviWriter(rec_dir / (name + '.partial'), w, h, fps)
       writer.write(frame)
       seconds += 1.0 / fps
+      all_seconds += 1.0 / fps
       total += 1
     if on_segment is not None:
       on_segment()
@@ -142,8 +213,7 @@ def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES, on_segment=None) -> 
     os.replace(out.with_name(out.name + '.partial'), out)
   for seg in segs:
     seg.unlink()
-  cloudlog.info(f"blindspot stitch: {rec_dir.name}: {len(segs)} files -> {', '.join(o.name for o in outputs)}")
-  return outputs
+  return outputs, total, (total / all_seconds if all_seconds else 0.0)
 
 
 def stitch_running(pid_path: str = RUNNING_PATH) -> bool:
