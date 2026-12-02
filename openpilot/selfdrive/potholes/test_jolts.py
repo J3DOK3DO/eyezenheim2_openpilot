@@ -147,7 +147,7 @@ def test_a_rough_stretch_is_one_warning_until_past_it():
   assert len(hits) == 1
   t, w = hits[0]
   assert w.kind == 'rough' and w.count == 5
-  assert abs(w.dist - 65.0) < 2.0 and 15.0 < w.show_s < 22.0  # 5 s ahead; up until past the last one (~225 m on)
+  assert abs(w.dist - 91.0) < 2.0 and 17.0 < w.show_s < 24.0  # 7 s ahead (a street); up until past the last one
 
 
 def test_two_close_together_say_pothole_once_and_a_lone_one_later_still_warns():
@@ -225,3 +225,13 @@ def test_your_own_reports_warn_right_away_either_way(tmp_path):
   assert [x.kind for x in south] == ['pothole']
   assert jolts.remove_report(2, p)['kind'] == 'bump' and len(jolts.read_reports(p)) == 1
   assert jolts.remove_report(5, p) is None
+
+
+def test_a_bit_earlier_on_surface_streets():
+  m = 180 / math.pi / jolts.EARTH_R
+  street = _drive_north(jolts.Warner([_spot(45.0 + 400 * m, -93.0, 0, drives=2)]), 45.0, speed=13.4, seconds=40.0)  # 30 mph
+  freeway = _drive_north(jolts.Warner([_spot(45.0 + 400 * m, -93.0, 0, drives=2)]), 45.0, speed=29.0)  # 65 mph
+  slow = _drive_north(jolts.Warner([_spot(45.0 + 400 * m, -93.0, 0, drives=2)]), 45.0, speed=5.0, seconds=90.0)  # 11 mph
+  assert 92 < street[0][1] <= 94  # 7 s at 30 mph
+  assert 143 < freeway[0][1] <= 145.1  # still 5 s at 65 mph
+  assert 44 < slow[0][1] <= 45.1  # never closer than 45 m

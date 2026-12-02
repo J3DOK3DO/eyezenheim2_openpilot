@@ -57,7 +57,7 @@ TIME_CAPTION_S = 3.0  # s the "It's · 3:15" caption stays up (a driving caption
 CHESTNUT_CAPTION_S = 3.0  # s the "Chestnut · Connected" caption stays up
 LANE_CAPTION_S = 4.0  # s the "Lane change · Nudge when safe" caption stays up
 POTHOLE_CAPTION_S = 4.0  # s the "Pothole · Ahead" caption stays up
-POTHOLE_MAX_WAIT_S = 1.0  # s a pothole warning waits for the line playing to finish, then cuts in (it's ~5 s away)
+POTHOLE_MAX_WAIT_S = 1.0  # s a pothole warning waits for the line playing to finish, then cuts in (it's 5-7 s away)
 LIVE_CAPTION_S = 5.0  # s a live road info caption ("Crash reported ahead · I-80 · 2 mi") stays up
 LIVE_QUIET_S = 3.0  # s since the last line before a live announcement may be said
 TIME_AFTER_LINE_S = 0.4  # s of quiet after the current line before a waiting time chime plays
@@ -688,7 +688,7 @@ class DriveNarrator(Widget):
       self._time_caption, self._time_caption_until = LANE_CAPTION, now + LANE_CAPTION_S
 
   def _update_pothole(self, now: float) -> None:
-    """A known rough spot ~5 s ahead (potholed's note): "Pothole ahead." once, with a caption; a rough stretch (several
+    """A known rough spot 5-7 s ahead (potholed's note): "Pothole ahead." once, with a caption; a rough stretch (several
     close together): "Rough road ahead." once for the whole stretch, the caption up until we're past it. Said with drive narration
     off too (it's a warning, not commentary); not while the voice is muted by a tap. Waits up to POTHOLE_MAX_WAIT_S for
     a line that's playing, then says it anyway."""

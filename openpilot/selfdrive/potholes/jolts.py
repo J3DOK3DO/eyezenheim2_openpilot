@@ -56,8 +56,10 @@ SPOT_HEADING = 45.0  # degrees: and going the same way (the other side of the ro
 EARTH_R = 6_371_000.0
 WARN_PATH = '/dev/shm/pothole_ahead.json'
 WARN_MIN_DRIVES = 2  # a spot is warned about once it's been felt on this many drives
-WARN_AHEAD_S = 5.0  # s before reaching it (~70 m at 30 mph, ~150 m at 65 mph)
-WARN_MIN_M = 30.0  # m: never later than this
+WARN_AHEAD_S = 5.0  # s before reaching it at freeway speed (~150 m at 65 mph)
+WARN_AHEAD_STREET_S = 7.0  # s before it on surface streets (under STREET_SPEED): a bit earlier (~95 m at 30 mph)
+STREET_SPEED = 20.0  # m/s (~45 mph)
+WARN_MIN_M = 45.0  # m: never later than this
 WARN_LATERAL_M = 10.0  # m off our line of travel: further is another road or the far lanes
 WARN_HEADING = 30.0  # degrees between our heading and the spot's
 WARN_REARM_M = 300.0  # m: past this (or behind us) a spot can warn again on the next approach
@@ -348,7 +350,7 @@ class Warner:
     """The warning to give now, if any (at most one)."""
     if bearing is None or speed < MIN_SPEED:
       return []
-    ahead_m = max(WARN_MIN_M, speed * WARN_AHEAD_S)
+    ahead_m = max(WARN_MIN_M, speed * (WARN_AHEAD_STREET_S if speed < STREET_SPEED else WARN_AHEAD_S))
     hx, hy = math.cos(math.radians(bearing)), math.sin(math.radians(bearing))
     on_road = []  # (metres ahead, index) of spots on our line of travel, going our way
     for i, s in enumerate(self.spots):

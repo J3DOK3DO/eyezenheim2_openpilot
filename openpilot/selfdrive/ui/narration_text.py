@@ -217,7 +217,7 @@ PLEASE_REENGAGE = "Please re-engage."  # openpilot disengaged when the big model
 LANE_READY = "Ready when you are."
 LANE_NUDGE = "Nudge the wheel when it's safe."
 LANE_CAPTION = ("Lane change", "Nudge when safe")
-# a rough spot the comma has felt on 2+ drives (selfdrive/potholes), ~5 s ahead
+# a rough spot the comma has felt on 2+ drives (selfdrive/potholes), 5-7 s ahead
 POTHOLE_AHEAD = "Pothole ahead."
 POTHOLE_CAPTION = ("Pothole", "Ahead")
 # several close together (a rough stretch): said once for the whole stretch

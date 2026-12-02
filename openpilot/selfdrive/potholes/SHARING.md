@@ -1,7 +1,8 @@
 # Shared pothole map for comma
 
 Your comma can feel potholes. Its motion sensor notices the sharp jolt when a wheel hits one, and it saves where that
-happened. After a rough spot shows up on two of your drives, the comma warns you about 5 seconds before you reach it:
+happened. After a rough spot shows up on two of your drives, the comma warns you before you reach it (about 7 seconds
+ahead on surface streets, 5 on the freeway):
 the narrator voice says **"Pothole ahead."** and a caption shows on screen.
 
 With sharing turned on, a few commas pool their potholes in one Google Drive folder. Then you get warned about a
