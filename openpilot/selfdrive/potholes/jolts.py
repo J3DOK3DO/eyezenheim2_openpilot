@@ -28,6 +28,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 JOLTS_PATH = Path('/data/media/0/potholes/jolts.jsonl')
+# where each drive started and ended (home, work, wherever you park): only for keeping those areas out of sharing
+# (share.py). Never uploaded. The last position is saved every few seconds and becomes the end at the next start,
+# so a power cut doesn't lose it.
+ENDS_PATH = Path('/data/media/0/potholes/drive_ends.jsonl')
+LAST_FIX_PATH = Path('/data/media/0/potholes/last_fix.json')
 MAX_FILE_BYTES = 20_000_000  # ~100k jolts: past this the oldest half goes
 HIGHPASS_TAU = 0.25  # s: slower than this (braking, turns, hills, gravity) isn't a jolt
 JOLT_MIN = 3.0  # m/s^2 of shake to count (normal road texture stays under ~1.5)
@@ -103,6 +108,42 @@ def write_jolt(j: Jolt, path: Path = JOLTS_PATH) -> None:
     f.write(json.dumps({'t': round(j.time, 1), 'drive': j.drive, 'lat': round(j.lat, 6), 'lon': round(j.lon, 6),
                         'bearing': None if j.bearing is None else round(j.bearing), 'v': round(j.speed, 1),
                         'peak': round(j.peak, 1)}) + '\n')
+
+
+def write_end(drive: str, kind: str, lat: float, lon: float, path: Path = ENDS_PATH) -> None:
+  """kind: 'start' or 'end'."""
+  path.parent.mkdir(parents=True, exist_ok=True)
+  with open(path, 'a') as f:
+    f.write(json.dumps({'drive': drive, 'kind': kind, 'lat': round(lat, 5), 'lon': round(lon, 5)}) + '\n')
+
+
+def save_last_fix(drive: str, lat: float, lon: float, path: Path = LAST_FIX_PATH) -> None:
+  path.parent.mkdir(parents=True, exist_ok=True)
+  tmp = path.with_suffix('.tmp')
+  tmp.write_text(json.dumps({'drive': drive, 'lat': round(lat, 5), 'lon': round(lon, 5)}))
+  os.replace(tmp, path)
+
+
+def close_last_drive(drive: str, last_path: Path = LAST_FIX_PATH, ends_path: Path = ENDS_PATH) -> None:
+  """At the start of a drive: the last position saved by the drive before becomes that drive's end."""
+  try:
+    last = json.loads(last_path.read_text())
+  except (OSError, ValueError):
+    return
+  if last.get('drive') and last['drive'] != drive:
+    write_end(last['drive'], 'end', float(last['lat']), float(last['lon']), ends_path)
+  last_path.unlink(missing_ok=True)
+
+
+def read_ends(path: Path = ENDS_PATH) -> dict[str, dict[str, tuple[float, float]]]:
+  """{drive: {'start': (lat, lon), 'end': (lat, lon)}}, as far as known."""
+  out: dict[str, dict[str, tuple[float, float]]] = {}
+  for d in read_jolts(path):
+    try:
+      out.setdefault(d['drive'], {})[d['kind']] = (float(d['lat']), float(d['lon']))
+    except (KeyError, TypeError, ValueError):
+      continue
+  return out
 
 
 def read_jolts(path: Path = JOLTS_PATH) -> list[dict]:

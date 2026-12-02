@@ -155,9 +155,9 @@ class DeveloperLayoutMici(NavScroller):
                                                         "(potholes, bad patches, bumps) with where it happened. " +
                                                         "Kept on the comma; spots felt on several drives are the real ones.")
     self._share_potholes_toggle = BigParamControl("share potholes", "SharePotholes",
-                                                  description="Swap freeway rough spots (50 mph+, felt on 2+ drives) " +
-                                                              "with other commas through the shared pothole-map " +
-                                                              "Google Drive folder. Needs rclone set up.")
+                                                  description="Swap rough spots felt on 2+ drives with other commas " +
+                                                              "through the shared pothole-map Google Drive folder. " +
+                                                              "Never within half a mile of where you park. Needs rclone.")
     self._upload_toggle = BigParamControl("dashcam upload", "BlindspotUpload",
                                           description="Upload the camera's drives to Google Drive when parked on home " +
                                                       "Wi-Fi (not a phone hotspot). Needs rclone set up: see the blindspot README.")

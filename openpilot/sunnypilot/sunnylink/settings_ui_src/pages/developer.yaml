@@ -167,10 +167,10 @@ sections:
   - key: SharePotholes
     widget: toggle
     title: Share Potholes
-    description: Swap rough spots on freeways with other commas through a shared Google Drive folder named pothole-map
-      (rclone, as for the dashcam upload). Only spots felt on two or more drives at 50 mph or more, hit in the last
-      60 days, are shared, with where, which way and how hard; no routes or times. Their spots warn you too, even
-      before you've hit them.
+    description: Swap rough spots with other commas through a shared Google Drive folder named pothole-map (rclone, see
+      selfdrive/potholes/SHARING.md). Only spots felt on two or more drives and hit in the last 60 days are shared, with
+      where, which way and how hard; no routes or times. Nothing within half a mile of where any of your drives started
+      or ended (home, work, wherever you park) is ever shared. Their spots warn you too, even before you've hit them.
     enablement:
     - type: param
       key: RecordPotholes

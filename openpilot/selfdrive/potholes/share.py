@@ -1,10 +1,11 @@
-"""Share freeway potholes with other commas through a shared Google Drive folder.
+"""Share potholes with other commas through a shared Google Drive folder.
 
-Each comma keeps one small file in the shared folder, <REMOTE>:pothole-map/spots_<id>.json: its confirmed rough
-spots on freeways only. A spot goes in when it was felt on 2+ drives, with hits at SHARE_MIN_SPEED (50 mph) or more
-(that's freeways and expressways: neighborhood streets, parking lots and the roads around home never go in) and the
-last hit within SHARE_MAX_AGE_DAYS (fixed potholes fade out). Only where, which way, how many drives and how hard:
-no routes, no times of day, no trips. The id is random, not the comma's.
+Each comma keeps one small file in the shared folder, spots_<id>.json: its confirmed rough spots, on any road, but
+never near where you park. A spot goes in when it was felt on 2+ drives, the last hit within SHARE_MAX_AGE_DAYS
+(fixed potholes fade out), and it's at least PRIVATE_RADIUS from where any drive started or ended (home, work, a
+friend's: jolts.ENDS_PATH, kept on the comma). Only jolts from drives whose start and end are both known count, so
+drives from before this was added, or cut off by a power loss, never go in. Only where, which way, how many drives and
+how hard: no routes, no times of day, no trips. The id is random, not the comma's.
 
 At the start of each drive potholed runs sync() in the background: upload ours, download everyone's into SHARE_DIR.
 Other commas' spots warn like our own ("Pothole ahead."), even before we've hit them.
@@ -32,7 +33,7 @@ SHARE_REMOTE = 'potholes'  # scope drive, root_folder_id = the shared folder: ev
 FALLBACK = 'gdrive:pothole-map'  # the dashcam's remote (drive.file): uploads ours, sees only what it made
 SHARE_DIR = Path('/data/media/0/potholes/shared')
 ID_PATH = Path('/data/media/0/potholes/share_id')
-SHARE_MIN_SPEED = 22.0  # m/s (~50 mph): only hits this fast are shared
+PRIVATE_RADIUS = 800.0  # m (half a mile) around every place a drive started or ended: never shared
 SHARE_MAX_AGE_DAYS = 60
 TIMEOUT_S = 60
 
@@ -48,13 +49,30 @@ def device_id(path: Path = ID_PATH) -> str:
     return sid
 
 
-def freeway_spots(all_jolts: list[dict], now: float | None = None) -> list[dict]:
-  """Our spots to share: from hits at SHARE_MIN_SPEED+, felt on 2+ drives, the last within SHARE_MAX_AGE_DAYS."""
+def private_places(ends: dict[str, dict[str, tuple[float, float]]]) -> list[tuple[float, float]]:
+  return [p for e in ends.values() for p in e.values()]
+
+
+def shareable_spots(all_jolts: list[dict], ends: dict[str, dict[str, tuple[float, float]]],
+                    now: float | None = None) -> list[dict]:
+  """Our spots to share: from drives with a known start and end, felt on 2+ drives, the last within
+  SHARE_MAX_AGE_DAYS, and PRIVATE_RADIUS or more from every place any drive started or ended."""
   now = time.time() if now is None else now  # noqa: TID251  (dates, for fading out old spots)
-  fast = [j for j in all_jolts if j.get('v', 0.0) >= SHARE_MIN_SPEED]
+  closed = {d for d, e in ends.items() if 'start' in e and 'end' in e}
+  cell = 0.02  # degrees (over 1.5 km here, more than PRIVATE_RADIUS): each place is filed in one, a check looks at 9
+  grid: dict[tuple[int, int], list[tuple[float, float]]] = {}
+  for p in private_places(ends):
+    grid.setdefault((int(p[0] // cell), int(p[1] // cell)), []).append(p)
+
+  def is_private(lat, lon):
+    ci, cj = int(lat // cell), int(lon // cell)
+    return any(jolts.distance_m(lat, lon, p[0], p[1]) < PRIVATE_RADIUS
+               for di in (-1, 0, 1) for dj in (-1, 0, 1) for p in grid.get((ci + di, cj + dj), []))
+
+  usable = [j for j in all_jolts if j.get('drive') in closed and not is_private(j['lat'], j['lon'])]
   out = []
-  for s in jolts.spots(fast):
-    if len(s.drives) < jolts.WARN_MIN_DRIVES or now - s.last > SHARE_MAX_AGE_DAYS * 86400:
+  for s in jolts.spots(usable):
+    if len(s.drives) < jolts.WARN_MIN_DRIVES or now - s.last > SHARE_MAX_AGE_DAYS * 86400 or is_private(s.lat, s.lon):
       continue
     out.append({'lat': round(s.lat, 5), 'lon': round(s.lon, 5),
                 'bearing': None if s.bearing is None else round(s.bearing), 'drives': len(s.drives),
@@ -117,8 +135,8 @@ def sync_commands(own: Path, sid: str, share_dir: Path = SHARE_DIR, rclone: Path
 
 
 def sync(run=None, jolts_path: Path = jolts.JOLTS_PATH, share_dir: Path = SHARE_DIR, id_path: Path = ID_PATH,
-         **rclone_kw) -> tuple[bool, int]:
-  """Write our freeway spots, upload them, download everyone's. Returns (all went fine, spots shared by us).
+         ends_path: Path = jolts.ENDS_PATH, **rclone_kw) -> tuple[bool, int]:
+  """Write our shareable spots, upload them, download everyone's. Returns (all went fine, spots shared by us).
   `run(cmd)` returns rclone's exit code (tests swap it)."""
   def default_run(cmd):
     try:
@@ -127,7 +145,7 @@ def sync(run=None, jolts_path: Path = jolts.JOLTS_PATH, share_dir: Path = SHARE_
       return -1
   run = run or default_run
   sid = device_id(id_path)
-  mine = freeway_spots(jolts.read_jolts(jolts_path))
+  mine = shareable_spots(jolts.read_jolts(jolts_path), jolts.read_ends(ends_path))
   own = share_dir.parent / 'my_shared_spots.json'
   write_own(mine, own)
   share_dir.mkdir(parents=True, exist_ok=True)
@@ -136,7 +154,7 @@ def sync(run=None, jolts_path: Path = jolts.JOLTS_PATH, share_dir: Path = SHARE_
 
 
 def main(argv: list[str] | None = None) -> None:
-  ap = argparse.ArgumentParser(description="Share freeway potholes through the shared Google Drive folder.")
+  ap = argparse.ArgumentParser(description="Share potholes through the shared Google Drive folder.")
   ap.add_argument('cmd', choices=['now', 'status'])
   args = ap.parse_args(argv)
   if args.cmd == 'now':
@@ -147,7 +165,7 @@ def main(argv: list[str] | None = None) -> None:
       print(f"no [{SHARE_REMOTE}] remote: uploading ours with {FALLBACK}, but it can't read other commas' files")
     ok, n = sync()
     print(f"{'synced' if ok else 'sync failed (no internet, or no pothole-map folder in your Drive?)'}: " +
-          f"we share {n} freeway spot(s)")
+          f"we share {n} spot(s)")
   sid = device_id()
   others = load_shared(own_id=sid)
   cars = {f.stem for f in SHARE_DIR.glob('spots_*.json')} - {f'spots_{sid}'}

@@ -4,15 +4,18 @@ Your comma can feel potholes. Its motion sensor notices the sharp jolt when a wh
 happened. After a rough spot shows up on two of your drives, the comma warns you about 5 seconds before you reach it:
 the narrator voice says **"Pothole ahead."** and a caption shows on screen.
 
-With sharing turned on, a few commas pool their **freeway** potholes in one Google Drive folder. Then you get warned
-about a pothole someone else found, before your first time over it.
+With sharing turned on, a few commas pool their potholes in one Google Drive folder. Then you get warned about a
+pothole someone else found, before your first time over it.
 
 ## What gets shared (and what doesn't)
 
 Shared:
 - **Only spots felt on 2 or more drives.** A one-off bump isn't shared.
-- **Only hits at 50 mph or more.** That means freeways and expressways. Neighborhood streets, parking lots and the
-  roads around your home never get shared.
+- **Nothing near where you park.** The comma notes where each of your drives starts and ends: home, work, a
+  friend's place. Nothing within **half a mile (800 m)** of any of those places is ever shared, on any drive. Those
+  places stay on your comma and are never uploaded.
+- **Only drives with a known start and end.** Anything recorded before sharing was set up, or a drive where the
+  comma lost power before it noted where it ended, is never shared.
 - **Only spots hit in the last 60 days.** Once a pothole has been fixed, it drops off the map.
 - For each spot: its location, which direction, how many drives, how hard the hit was, and the day it was last hit.
 
@@ -124,9 +127,8 @@ cd /data/openpilot
 python -m openpilot.selfdrive.potholes.share now
 ```
 
-You should see `synced`, how many freeway spots you share, and how many came from other commas. Your file
-`spots_<id>.json` now appears in the shared folder. It starts out tiny, because spots get added as your freeway
-drives confirm them.
+You should see `synced`, how many spots you share, and how many came from other commas. Your file `spots_<id>.json`
+now appears in the shared folder. It starts out tiny, because spots get added as your drives confirm them.
 
 ## Commands (on the comma)
 
@@ -150,5 +152,5 @@ hotspot is fine.
   folder ID in `root_folder_id` is wrong. On the PC, run `rclone lsf potholes:` to test.
 - **No warnings yet**: a spot only warns after it's been felt on 2 drives (yours or someone else's). Warnings play on
   the narration voice, so check that the voice isn't muted (tap the speaker icon by the speedometer).
-- **Speed bumps get flagged too**: they jolt every time, so your comma warns you about the ones on your own regular
-  roads. They're never shared, because nobody goes over them at 50 mph.
+- **Speed bumps get flagged too**: they jolt every time, so they get warned about like potholes. The ones near home
+  are never shared.

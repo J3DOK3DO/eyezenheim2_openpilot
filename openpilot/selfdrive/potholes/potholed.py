@@ -4,8 +4,9 @@
 Every accelerometer sample (104 a second, none skipped) goes through jolts.JoltDetector; a jolt while moving faster
 than jolts.MIN_SPEED is written with the GPS position at the moment it hit (jolts.Track). With each GPS fix,
 jolts.Warner looks for a known spot (felt on 2+ drives) ~5 s ahead and leaves a note for the narrator to say
-"Pothole ahead." With SharePotholes on, other commas' freeway spots (share.py, synced in the background at the start
-of the drive) warn too. Runs onroad while the RecordPotholes setting is on. It only writes files; nothing here affects
+"Pothole ahead." With SharePotholes on, other commas' spots (share.py, synced in the background at the start of the
+drive) warn too. Where each drive starts and ends is noted locally (jolts.ENDS_PATH) to keep those areas out of
+sharing. Runs onroad while the RecordPotholes setting is on. It only writes files; nothing here affects
 driving.
 See jolts.py for the list/export commands.
 """
@@ -37,13 +38,16 @@ def main():
     def do_sync():
       try:
         ok, n = share.sync()
-        cloudlog.info(f"potholed: shared {n} freeway spot(s), sync {'done' if ok else 'failed'}")
+        cloudlog.info(f"potholed: shared {n} spot(s), sync {'done' if ok else 'failed'}")
       except Exception as e:
         cloudlog.warning(f"potholed: sharing failed: {e!r}")
       synced.set()
     threading.Thread(target=do_sync, daemon=True).start()
   drive = time.strftime('%Y%m%d_%H%M%S')  # this process runs once per drive
   written, next_param = 0, 0.0
+  jolts.close_last_drive(drive)  # the previous drive's last position is where it ended
+  started_at = None  # this drive's first good fix (home, work...), kept out of sharing
+  next_last_fix = 0.0
   enabled = True
   cloudlog.info(f"potholed: started, drive {drive}")
   while True:
@@ -61,6 +65,12 @@ def main():
       gps = sm['gpsLocationExternal']
       if gps.hasFix and gps.horizontalAccuracy <= MAX_ACCURACY:
         bearing = gps.bearingDeg if gps.speed >= MIN_BEARING_SPEED else None
+        if started_at is None:
+          started_at = (gps.latitude, gps.longitude)
+          jolts.write_end(drive, 'start', gps.latitude, gps.longitude)
+        if now >= next_last_fix:  # becomes this drive's end, at the next start
+          jolts.save_last_fix(drive, gps.latitude, gps.longitude)
+          next_last_fix = now + 5.0
         track.add(sm.logMonoTime['gpsLocationExternal'] * 1e-9, gps.latitude, gps.longitude, bearing, gps.speed)
         if enabled:
           for spot, dist in warner.update(gps.latitude, gps.longitude, bearing, gps.speed):
