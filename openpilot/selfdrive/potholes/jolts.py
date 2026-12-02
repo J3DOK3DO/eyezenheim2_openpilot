@@ -36,8 +36,8 @@ JOLTS_PATH = Path('/data/media/0/potholes/jolts.jsonl')
 # so a power cut doesn't lose it.
 ENDS_PATH = Path('/data/media/0/potholes/drive_ends.jsonl')
 LAST_FIX_PATH = Path('/data/media/0/potholes/last_fix.json')
-# spots you report yourself (`report LAT LON`): warned about from the next drive, no need to feel them twice. Kept on
-# the comma, never shared.
+# spots you report yourself (`report LAT LON`): warned about from the next drive, no need to feel them twice. Shared
+# (with SharePotholes) like felt spots: not near where you park, for 60 days from the report.
 REPORTED_PATH = Path('/data/media/0/potholes/reported.jsonl')
 MAX_FILE_BYTES = 20_000_000  # ~100k jolts: past this the oldest half goes
 HIGHPASS_TAU = 0.25  # s: slower than this (braking, turns, hills, gravity) isn't a jolt
@@ -432,7 +432,8 @@ def add_report(lat: float, lon: float, kind: str = 'pothole', bearing: float | N
                path: Path = REPORTED_PATH) -> None:
   path.parent.mkdir(parents=True, exist_ok=True)
   with open(path, 'a') as f:
-    f.write(json.dumps({'lat': round(lat, 6), 'lon': round(lon, 6), 'kind': 'bump' if kind == 'bump' else 'pothole',
+    f.write(json.dumps({'t': round(time.time()), 'lat': round(lat, 6), 'lon': round(lon, 6),  # noqa: TID251
+                        'kind': 'bump' if kind == 'bump' else 'pothole',
                         'bearing': None if bearing is None else round(bearing) % 360, 'note': note}) + '\n')
 
 

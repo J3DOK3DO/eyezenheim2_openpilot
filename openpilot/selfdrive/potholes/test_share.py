@@ -96,3 +96,15 @@ def test_drive_ends_survive_a_power_cut(tmp_path):
   jolts.close_last_drive('d2', last, ends)  # the next drive starts
   assert jolts.read_ends(ends) == {'d1': {'start': (44.9, -93.0), 'end': (45.1, -93.0)}}
   assert not last.exists()
+
+
+def test_your_reports_are_shared_too_but_not_near_where_you_park():
+  home = (45.0, -93.0)
+  ends = {'a': {'start': home, 'end': (45.1, -93.0)}}
+  reports = [{'t': NOW - DAY, 'lat': 45.0 + 300 * M, 'lon': -93.0, 'kind': 'bump'},  # down the street from home
+             {'t': NOW - DAY, 'lat': 45.05, 'lon': -93.0, 'kind': 'pothole', 'bearing': 90},  # 5 km away
+             {'t': NOW - 90 * DAY, 'lat': 45.06, 'lon': -93.0, 'kind': 'pothole'}]  # reported 3 months ago
+  out = share.shareable_spots([], ends, now=NOW, reports=reports)
+  assert len(out) == 1 and out[0]['reported'] and out[0]['kind'] == 'pothole' and out[0]['bearing'] == 90
+  assert out[0]['drives'] >= 2  # warns the others right away
+  assert share.shareable_spots([], {}, now=NOW, reports=reports) == []  # where you park isn't known yet: nothing

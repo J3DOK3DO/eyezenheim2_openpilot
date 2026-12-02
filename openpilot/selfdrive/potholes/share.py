@@ -54,9 +54,11 @@ def private_places(ends: dict[str, dict[str, tuple[float, float]]]) -> list[tupl
 
 
 def shareable_spots(all_jolts: list[dict], ends: dict[str, dict[str, tuple[float, float]]],
-                    now: float | None = None) -> list[dict]:
+                    now: float | None = None, reports: list[dict] | None = None) -> list[dict]:
   """Our spots to share: from drives with a known start and end, felt on 2+ drives, the last within
-  SHARE_MAX_AGE_DAYS, and PRIVATE_RADIUS or more from every place any drive started or ended."""
+  SHARE_MAX_AGE_DAYS, and PRIVATE_RADIUS or more from every place any drive started or ended. And your own reports,
+  under the same rules (made in the last SHARE_MAX_AGE_DAYS, not near where you park), once at least one drive's start
+  and end are known (before that, where you park isn't)."""
   now = time.time() if now is None else now  # noqa: TID251  (dates, for fading out old spots)
   closed = {d for d, e in ends.items() if 'start' in e and 'end' in e}
   cell = 0.02  # degrees (over 1.5 km here, more than PRIVATE_RADIUS): each place is filed in one, a check looks at 9
@@ -77,6 +79,13 @@ def shareable_spots(all_jolts: list[dict], ends: dict[str, dict[str, tuple[float
     out.append({'lat': round(s.lat, 5), 'lon': round(s.lon, 5),
                 'bearing': None if s.bearing is None else round(s.bearing), 'drives': len(s.drives),
                 'worst': round(s.worst, 1), 'day': time.strftime('%Y-%m-%d', time.localtime(s.last)), 'kind': s.kind})
+  for d in (reports or []) if closed else []:
+    t = float(d.get('t', now))
+    if now - t > SHARE_MAX_AGE_DAYS * 86400 or is_private(float(d['lat']), float(d['lon'])):
+      continue
+    out.append({'lat': round(float(d['lat']), 5), 'lon': round(float(d['lon']), 5), 'bearing': d.get('bearing'),
+                'drives': jolts.WARN_MIN_DRIVES, 'worst': 0.0, 'day': time.strftime('%Y-%m-%d', time.localtime(t)),
+                'kind': 'bump' if d.get('kind') == 'bump' else 'pothole', 'reported': True})
   return out
 
 
@@ -136,7 +145,7 @@ def sync_commands(own: Path, sid: str, share_dir: Path = SHARE_DIR, rclone: Path
 
 
 def sync(run=None, jolts_path: Path = jolts.JOLTS_PATH, share_dir: Path = SHARE_DIR, id_path: Path = ID_PATH,
-         ends_path: Path = jolts.ENDS_PATH, **rclone_kw) -> tuple[bool, int]:
+         ends_path: Path = jolts.ENDS_PATH, reports_path: Path = jolts.REPORTED_PATH, **rclone_kw) -> tuple[bool, int]:
   """Write our shareable spots, upload them, download everyone's. Returns (all went fine, spots shared by us).
   `run(cmd)` returns rclone's exit code (tests swap it)."""
   def default_run(cmd):
@@ -146,7 +155,7 @@ def sync(run=None, jolts_path: Path = jolts.JOLTS_PATH, share_dir: Path = SHARE_
       return -1
   run = run or default_run
   sid = device_id(id_path)
-  mine = shareable_spots(jolts.read_jolts(jolts_path), jolts.read_ends(ends_path))
+  mine = shareable_spots(jolts.read_jolts(jolts_path), jolts.read_ends(ends_path), reports=jolts.read_reports(reports_path))
   own = share_dir.parent / 'my_shared_spots.json'
   write_own(mine, own)
   share_dir.mkdir(parents=True, exist_ok=True)

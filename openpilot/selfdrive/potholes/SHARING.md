@@ -144,7 +144,8 @@ python -m openpilot.selfdrive.potholes.share now                   # sync with t
 python -m openpilot.selfdrive.potholes.share status                # what's been downloaded
 ```
 
-Your own reports warn from the next drive, with no need to hit them twice. They stay on your comma and aren't shared.
+Your own reports warn from the next drive, with no need to hit them twice. With sharing on, they're shared too, under
+the same rules: never within half a mile of where you park, and for 60 days from when you reported them.
 
 The comma also syncs by itself at the start of each drive, in the background. The files are tiny, so a phone
 hotspot is fine.
