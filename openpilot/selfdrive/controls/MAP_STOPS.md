@@ -93,11 +93,16 @@ A point where the car shouldn't speed up on the way to it, e.g. a hill before a 
 down (for the turn) is never held back. Past the point, the model's speed-up comes back gently.
 
 With `--max-mph`, it also eases down to that speed on the way in (gently, from before the zone, so it's there when the
-zone starts) and holds it, e.g. 20 mph up a curvy hill:
+zone starts), may speed up to it gently (at most 0.3 m/s²) if below, and never goes past it, e.g. 20 mph up a curvy hill.
+
+For a long or winding stretch, give a start point with `--from LAT LON BEARING` (where the hold should begin and your
+heading there): it's on from passing that point, going that way, until you reach the point, turn off the route, or
+pass it. It doesn't need to see the point ahead, so it works around any number of bends, with or without map tiles.
 
 ```
 python -m openpilot.selfdrive.controls.lib.map_stops add-hold LAT LON BEARING "note" --before 150
 python -m openpilot.selfdrive.controls.lib.map_stops add-hold LAT LON BEARING "note" --before 150 --max-mph 20
+python -m openpilot.selfdrive.controls.lib.map_stops add-hold LAT LON BEARING "note" --from LAT LON BEARING --max-mph 13
 python -m openpilot.selfdrive.controls.lib.map_stops remove-hold N
 ```
 

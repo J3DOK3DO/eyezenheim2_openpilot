@@ -169,19 +169,66 @@ def load_my_holds(path: Path = MY_HOLDS_PATH) -> list[dict]:
   for h in holds:
     h['before'] = float(h.get('before', HOLD_BEFORE))
     h['max_mph'] = None if h.get('max_mph') is None else float(h['max_mph'])
+    h['from'] = h.get('from')  # optional start point: [lat, lon, bearing]: held from passing it to the point
   return holds
 
 
 def add_my_hold(lat: float, lon: float, bearing: float, note: str = '', before: float = HOLD_BEFORE,
-                path: Path = MY_HOLDS_PATH, max_mph: float | None = None) -> list[dict]:
+                path: Path = MY_HOLDS_PATH, max_mph: float | None = None, start: list | None = None) -> list[dict]:
   holds = load_my_stops(path)
   holds.append({'lat': round(lat, 7), 'lon': round(lon, 7), 'bearing': round(bearing % 360, 1), 'note': note,
-                'before': round(float(before), 1), 'max_mph': None if max_mph is None else round(float(max_mph), 1)})
+                'before': round(float(before), 1), 'max_mph': None if max_mph is None else round(float(max_mph), 1),
+                'from': None if start is None else [round(start[0], 7), round(start[1], 7), round(start[2] % 360, 1)]})
   path.parent.mkdir(parents=True, exist_ok=True)
   tmp = Path(f"{path}.tmp")
   tmp.write_text(json.dumps(holds, indent=1))
   tmp.replace(path)
   return holds
+
+
+ZONE_FROM_RADIUS = 25.0  # m: passing this close to a hold's start point, going its way, starts it
+ZONE_END_RADIUS = 12.0  # m: this close to the hold's point ends it
+ZONE_OFF_ROUTE = 60.0  # m: getting this much further from the point than we've been ends it (we turned off)
+ZONE_ANGLE = 60.0  # deg
+
+
+def _dist(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+  return math.hypot((lat2 - lat1) * M_PER_DEG_LAT, (lon2 - lon1) * M_PER_DEG_LON * math.cos(math.radians(lat1)))
+
+
+class HoldZones:
+  """Holds with a start point (add-hold --from): on from passing the start, going its way, until reaching the point,
+  turning off the route, or passing the point. No looking ahead along the road needed, so it works on a long, winding
+  stretch, with or without map tiles. update() once a second; returns (hold, metres to its point) or None."""
+
+  def __init__(self, holds: list[dict]):
+    self.holds = [h for h in holds if h.get('from')]
+    self.active: dict | None = None
+    self.closest = math.inf
+    self.done: dict | None = None  # just finished: not started again until we've left its start
+
+  def update(self, lat: float, lon: float, bearing: float | None):
+    if self.done is not None:
+      f = self.done['from']
+      if _dist(lat, lon, f[0], f[1]) > 2 * ZONE_FROM_RADIUS:
+        self.done = None
+    if self.active is None:
+      for h in self.holds:
+        f = h['from']
+        if h is self.done or bearing is None or _dist(lat, lon, f[0], f[1]) > ZONE_FROM_RADIUS:
+          continue
+        if abs((bearing - f[2] + 180.0) % 360.0 - 180.0) <= ZONE_ANGLE:
+          self.active, self.closest = h, math.inf
+          break
+      if self.active is None:
+        return None
+    h = self.active
+    d = _dist(lat, lon, h['lat'], h['lon'])
+    self.closest = min(self.closest, d)
+    if d <= ZONE_END_RADIUS or d > self.closest + ZONE_OFF_ROUTE:
+      self.active, self.done = None, h
+      return None
+    return h, d
 
 
 def load_my_lights(path: Path = MY_LIGHTS_PATH) -> list[dict]:
@@ -368,7 +415,7 @@ class RoadMap:
     return stop, signal
 
   def _set_hold(self, path: list, lookahead: float, max_angle: float) -> None:
-    self.hold = self._my_stop_on(path, lookahead, max_angle, self.my_holds)
+    self.hold = self._my_stop_on(path, lookahead, max_angle, [h for h in self.my_holds if not h.get('from')])
     self.hold_before = self.hold_max_mph = None
     if self.hold is not None:
       note = self.hold.node[5:]
@@ -456,14 +503,15 @@ class RoadMap:
 
 def write_status(stop: StopAhead | None, signal: float | None, path: str = MAP_STOP_PATH,
                  light: StopAhead | None = None, hold: StopAhead | None = None, hold_before: float | None = None,
-                 hold_max_mph: float | None = None) -> None:
+                 hold_max_mph: float | None = None, hold_zone: bool = False) -> None:
   data = {'time': time.monotonic(), 'stop_dist': None if stop is None else round(stop.dist, 1),
           'stop_sure': bool(stop and stop.sure), 'node': None if stop is None else stop.node,
           'signal_dist': None if signal is None else round(signal, 1),
           'light_dist': None if light is None else round(light.dist, 1),  # a light you've waited at: its line
           'hold_dist': None if hold is None else round(hold.dist, 1),  # a hold-speed spot ahead ...
           'hold_before': hold_before,  # ... held this many m before it ...
-          'hold_max_mph': hold_max_mph}  # ... at most this fast (None: the speed you arrive with)
+          'hold_max_mph': hold_max_mph,  # ... at most this fast (None: the speed you arrive with)
+          'hold_zone': hold_zone}  # True: inside a hold with a start point (hold_dist: straight-line m to its point)
   tmp = f"{path}.tmp"
   try:
     with open(tmp, 'w') as f:
@@ -506,6 +554,8 @@ if __name__ == "__main__":
   ah.add_argument('note', nargs='?', default='')
   ah.add_argument('--before', type=float, default=HOLD_BEFORE, help=f"m before the point (default {HOLD_BEFORE:.0f})")
   ah.add_argument('--max-mph', type=float, default=None, help="also ease down to this speed on the way in, and hold it")
+  ah.add_argument('--from', dest='start', type=float, nargs=3, metavar=('LAT', 'LON', 'BEARING'), default=None,
+                  help="hold from passing this point (going BEARING) all the way to the point: for a long, winding stretch")
   rmh = sub.add_parser('remove-hold', help="remove a hold-speed spot by its number in the list")
   rmh.add_argument('number', type=int)
   args = ap.parse_args()
@@ -537,7 +587,7 @@ if __name__ == "__main__":
     print(f"{ok}/{len(tiles)} tiles ready" + ("" if ok == len(tiles) else ": paste the FAILED lines"))
     raise SystemExit(0 if ok == len(tiles) else 1)
   if args.cmd == 'add-hold':
-    add_my_hold(args.lat, args.lon, args.bearing, args.note, args.before, max_mph=args.max_mph)
+    add_my_hold(args.lat, args.lon, args.bearing, args.note, args.before, max_mph=args.max_mph, start=args.start)
   if args.cmd in ('remove', 'remove-light', 'remove-hold'):
     path = {'remove': MY_STOPS_PATH, 'remove-light': MY_LIGHTS_PATH, 'remove-hold': MY_HOLDS_PATH}[args.cmd]
     stops = load_my_stops(path)
@@ -566,7 +616,9 @@ if __name__ == "__main__":
     print("hold-speed spots (remove-hold N):")
     for i, h in enumerate(holds, 1):
       cap = '' if h['max_mph'] is None else f" at most {h['max_mph']:.0f} mph"
-      where = f"{h['lat']:.6f}, {h['lon']:.6f}  heading {h['bearing']:.0f} deg, held {h['before']:.0f} m before{cap}"
+      span = (f"held {h['before']:.0f} m before" if not h['from'] else
+              f"held from {h['from'][0]:.6f}, {h['from'][1]:.6f} (heading {h['from'][2]:.0f})")
+      where = f"{h['lat']:.6f}, {h['lon']:.6f}  heading {h['bearing']:.0f} deg, {span}{cap}"
       print(f"{i:3d}. {where}  {h.get('note', '')}")
   lcands = load_candidates(LEARNED_LIGHTS_PATH)
   if lcands:

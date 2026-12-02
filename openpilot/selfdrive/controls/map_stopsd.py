@@ -145,6 +145,7 @@ def main():
   mine_mtime = -1.0
   params_learn = params.get_bool("LearnStopSigns")
   params_map = params.get_bool("MapStopSigns")
+  zones: ms.HoldZones | None = None
   params_habits = params.get_bool("RecordBrakingHabits")
   habits = hr.HabitRecorder(hr.append)
   sign_t: float | None = None  # when the car's camera last saw a stop sign
@@ -213,6 +214,8 @@ def main():
     if road_map is None or set(tiles) != set(loaded) or fetcher.updated.is_set() or mtime != mine_mtime:
       fetcher.updated.clear()
       data = [d for d in (ms.load_tile(t) for t in tiles) if d is not None]
+      if mtime != mine_mtime:
+        zones = ms.HoldZones(ms.load_my_holds())  # holds with a start point
       road_map, loaded, mine_mtime = (ms.RoadMap(data, ms.load_my_stops(), ms.load_my_lights(), ms.load_my_holds()),
                                       tiles, mtime)
     try:
@@ -225,8 +228,14 @@ def main():
       cloudlog.exception("map_stopsd: matching failed")
       stop, signal = None, None
       road_map.light = road_map.hold = None
-    ms.write_status(stop, signal, light=road_map.light, hold=road_map.hold, hold_before=road_map.hold_before,
-                    hold_max_mph=road_map.hold_max_mph)
+    zone = zones.update(gps.latitude, gps.longitude, bearing) if zones is not None else None
+    if zone is not None:
+      zh, zd = zone
+      ms.write_status(stop, signal, light=road_map.light, hold=ms.StopAhead(zd, 'mine:' + zh.get('note', ''), True),
+                      hold_before=zd + 1.0, hold_max_mph=zh['max_mph'], hold_zone=True)
+    else:
+      ms.write_status(stop, signal, light=road_map.light, hold=road_map.hold, hold_before=road_map.hold_before,
+                      hold_max_mph=road_map.hold_max_mph)
     if now >= next_report or (stop is not None and stop.dist < 150):  # for drive logs: what the map saw
       next_report = now + 30.0
       cached = sum(ms.load_tile(t) is not None for t in tiles)

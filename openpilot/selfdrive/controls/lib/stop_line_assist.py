@@ -73,6 +73,8 @@ LEARNED_LIGHT_MARGIN = 0.5  # m short of where you stood
 HOLD_SLOW_START = 0.3  # m/s2: with a top speed (add-hold --max-mph), start easing down once getting there needs this ...
 HOLD_SLOW_MAX = 1.2  # m/s2 ... and at most this (eased in like the map slowdown)
 HOLD_OVER_DECEL = 0.5  # m/s2: inside the hold and still over the top speed: ease down
+HOLD_CATCH_UP = 0.3  # m/s2: inside a hold with a top speed and below it: speed up to it at most this hard ...
+HOLD_NEAR_V = 0.3  # m/s ... until this close to it
 HOLD_ACCEL_CAP = 0.0  # m/s2: in a hold-speed spot (map_stops add-hold), never more than this: keep the speed you have
 #                        (on a test drive, up a 19 % hill before a left turn, the model asked for +0.4 and 28 mph)
 GREEN_LOOK_S, GREEN_SPEEDUP = 2.0, 0.5  # s, m/s: the model planning this much faster this soon means green
@@ -232,6 +234,7 @@ class StopLineAssist:
     self.hold_logged = False
     self.hold_before = 0.0  # ... held from this far before it ...
     self.hold_max_v: float | None = None  # ... at most this fast (m/s), or the speed we arrive with
+    self.hold_zone = False  # in a hold with a start point: held until map_stopsd says it's over
     self.map_time = 0.0
     self.map_next_read = 0.0
     self.map_driving = False  # the current command is the map slowdown: firm up gently
@@ -365,6 +368,7 @@ class StopLineAssist:
     self.hold_at = None if d.get('hold_dist') is None else self.odo + float(d['hold_dist']) - late
     self.hold_before = float(d.get('hold_before') or 0.0)
     self.hold_max_v = None if d.get('hold_max_mph') is None else float(d['hold_max_mph']) / 2.237
+    self.hold_zone = bool(d.get('hold_zone'))
     if d.get('stop_dist') is not None and d.get('stop_sure'):
       self.map_stop_at = self.odo + float(d['stop_dist']) - max(v_ego, 0.0) * max(now - float(d['time']), 0.0)
       self.map_node = str(d.get('node') or '')
@@ -417,10 +421,10 @@ class StopLineAssist:
       self.hold_logged = False
       return None
     rem = self.hold_at - self.odo
-    if rem <= 0.0:
+    if rem <= 0.0 and not self.hold_zone:
       self.hold_logged = False
       return None
-    to_zone = rem - self.hold_before
+    to_zone = -1.0 if self.hold_zone else rem - self.hold_before  # a start-point hold: we're in it
     over = self.hold_max_v is not None and v_ego > self.hold_max_v + 0.2
     if to_zone > 0.0:  # not in the zone yet: only slowing for a top speed
       if not over:
@@ -429,8 +433,12 @@ class StopLineAssist:
       if need < HOLD_SLOW_START:
         return None
       a = -min(need, HOLD_SLOW_MAX)
+    elif over:
+      a = -HOLD_OVER_DECEL
+    elif self.hold_max_v is not None and v_ego < self.hold_max_v - HOLD_NEAR_V:
+      a = HOLD_CATCH_UP  # under the top speed: may speed up to it, gently
     else:
-      a = -HOLD_OVER_DECEL if over else HOLD_ACCEL_CAP
+      a = HOLD_ACCEL_CAP
     if not self.hold_logged:
       cap = '' if self.hold_max_v is None else f", top speed {self.hold_max_v * 2.237:.0f} mph"
       cloudlog.info(f"stop_line_assist: holding speed, hold spot {rem:.0f} m ahead at {v_ego * 2.237:.0f} mph{cap}")

@@ -550,3 +550,64 @@ def test_slow_downhill_approach_doesnt_crawl(monkeypatch):
   marks, short, firmest = _own_stop_downhill(monkeypatch, -0.11, v0=5.8, stop=75.0)
   assert marks[29] > 8.0 / 2.237  # rolling in, not crawling
   assert 0.5 < short < 4.5 and firmest < 1.2
+
+
+def _walk_track(pts_xy, lat0=45.0, lon0=-93.0, step=8.0):
+  """GPS fixes every `step` m along a polyline of (east m, north m) points; yields (lat, lon, bearing)."""
+  import math
+  for (x0, y0), (x1, y1) in zip(pts_xy[:-1], pts_xy[1:], strict=True):
+    seg = math.hypot(x1 - x0, y1 - y0)
+    brg = math.degrees(math.atan2(x1 - x0, y1 - y0)) % 360
+    for k in range(int(seg // step)):
+      x, y = x0 + (x1 - x0) * k * step / seg, y0 + (y1 - y0) * k * step / seg
+      yield lat0 + y / ms.M_PER_DEG_LAT, lon0 + x / (ms.M_PER_DEG_LON * math.cos(math.radians(lat0))), brg
+
+
+def test_hold_zone_from_a_start_point_along_a_winding_road(tmp_path):
+  import math
+  # a winding 400 m: south-west, west, north-west, then the point; a side street branches off halfway
+  route = [(0, 0), (-150, -120), (-300, -110), (-380, -20)]
+  def ll(x, y):
+    return 45.0 + y / ms.M_PER_DEG_LAT, -93.0 + x / (ms.M_PER_DEG_LON * math.cos(math.radians(45.0)))
+  end, start = ll(*route[-1]), ll(*route[0])
+  p = tmp_path / 'holds.json'
+  ms.add_my_hold(*end, 320.0, 'left onto Elm St', max_mph=None, start=[*start, 231.0], path=p)
+  z = ms.HoldZones(ms.load_my_holds(p))
+  states = [z.update(lat, lon, brg) for lat, lon, brg in _walk_track(route)]
+  assert states[0] is not None and states[0][1] > 300  # on from the start point
+  assert all(s is not None for s in states[:-2])  # all the way along, bends and all
+  assert z.update(*end, 320.0) is None  # at the point: over
+  # driving the other way past the start doesn't start it; nor does a side street
+  z2 = ms.HoldZones(ms.load_my_holds(p))
+  assert z2.update(*start, 51.0) is None
+  states = [z2.update(lat, lon, brg) for lat, lon, brg in _walk_track([(0, 0), (-150, -120), (-150, -400)])]
+  assert states[0] is not None and states[-1] is None  # turned off down the side street: over
+
+
+def test_hold_zone_holds_the_speed_in_the_assist(monkeypatch):
+  status = {'stop_dist': None, 'stop_sure': False, 'hold_dist': 390.0, 'hold_before': 391.0, 'hold_zone': True,
+            'hold_max_mph': None}
+  a, clock = _assist(monkeypatch, status)
+  v, out = 13 / 2.237, []
+  for _ in range(600):  # 30 s
+    clock[0] += 0.05
+    a._update_map(v, now=clock[0])
+    acc = a.update(_sm(*_cruise(v)), v, 0.4)  # the model wants to speed up, like that drive (to 28 mph)
+    out.append(acc)
+    v = max(v + acc * 0.05, 0.0)
+  assert max(out[20:]) <= 1e-6 and v * 2.237 < 13.5  # held ~13 mph the whole way
+
+
+def test_hold_zone_with_a_top_speed_settles_there(monkeypatch):
+  status = {'stop_dist': None, 'stop_sure': False, 'hold_dist': 390.0, 'hold_before': 391.0, 'hold_zone': True,
+            'hold_max_mph': 13.0}
+  a, clock = _assist(monkeypatch, status)
+  v, out = 10 / 2.237, []  # it starts mid-turn at 10 mph
+  for _ in range(600):
+    clock[0] += 0.05
+    a._update_map(v, now=clock[0])
+    acc = a.update(_sm(*_cruise(v)), v, 0.6)  # the model wants to speed up hard
+    out.append((v, acc))
+    v = max(v + acc * 0.05, 0.0)
+  assert max(acc for _, acc in out[20:]) <= sla.HOLD_CATCH_UP + 1e-6  # gently
+  assert 12.0 < v * 2.237 < 13.6 and max(x for x, _ in out) * 2.237 < 13.6  # up to 13 mph, never past it
