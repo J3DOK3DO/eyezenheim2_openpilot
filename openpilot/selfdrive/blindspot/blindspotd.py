@@ -22,6 +22,7 @@ import time
 from io import BytesIO
 from pathlib import Path
 
+from openpilot.cereal import log
 from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
@@ -30,6 +31,7 @@ from openpilot.common.time_helpers import system_time_valid
 from openpilot.selfdrive.blindspot import storage
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 from openpilot.selfdrive.blindspot import stitch
+from openpilot.selfdrive.blindspot import upload
 from openpilot.tools.blindspot.uvc_grab import DEFAULT_VID_PID, Camera, FrameAssembler, ensure_dht, write_status
 
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
@@ -115,13 +117,39 @@ def write_preview(rgba: bytes, counter: int, size: tuple[int, int] = PREVIEW_SIZ
     pass
 
 
-def start_stitch(out_dir: Path, unmount: bool, upto: Path | None) -> subprocess.Popen | None:
+def on_home_wifi(sm) -> bool:
+  """Wi-Fi that isn't metered (a phone hotspot is): where uploading the dashcam video is fine."""
+  try:
+    ds = sm['deviceState']
+    return bool(sm.seen['deviceState'] and ds.networkType == log.DeviceState.NetworkType.wifi and not ds.networkMetered)
+  except (AttributeError, KeyError):
+    return False
+
+
+def stop_upload(proc: subprocess.Popen | None) -> None:
+  """The car is driving off: stop an upload (ours, or one left running from the last drive). Joining isn't stopped."""
+  pids = set()
+  if proc is not None and proc.poll() is None:
+    pids.add(proc.pid)
+  try:
+    pids.add(int(Path(stitch.RUNNING_PATH).read_text()))
+  except (OSError, ValueError):
+    pass
+  for pid in pids:
+    try:
+      os.kill(pid, signal.SIGTERM)
+    except OSError:
+      pass
+
+
+def start_stitch(out_dir: Path, unmount: bool, upto: Path | None, upload: bool = False) -> subprocess.Popen | None:
   """Join finished recordings' 1-minute videos into one file each, in the background (and unmount the card after).
   `upto`: the recording just finished, joined even though it was just written. Any other folder still being written
   (one starting now) is left alone. Not by folder name: after a reboot the clock can be months off for a while, so
   a December drive can sort after a new rec_20261012_... folder and was skipped."""
   cmd = [sys.executable, '-m', 'openpilot.selfdrive.blindspot.stitch', str(out_dir), '--skip-active', str(ACTIVE_S)]
   cmd += (['--finished', upto.name] if upto is not None else []) + (['--unmount'] if unmount else [])
+  cmd += ['--upload'] if upload else []
   try:
     return subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
@@ -288,6 +316,8 @@ def main():
             cloudlog.info("blindspotd: car on, sentry mode ready again for when it turns off")
       if paused and not in_park:
         paused = False  # driving again: the next frame starts a new recording
+        if card_busy(stitch_proc):
+          stop_upload(stitch_proc)  # an upload must not share the hub (or a hotspot) with driving
         cloudlog.info("blindspotd: out of park, recording again")
       elif not paused and park_since is not None and now - park_since >= PARK_SAVE_AFTER and record:
         paused = True
@@ -299,7 +329,8 @@ def main():
           video = None
         finished, rec_dir = rec_dir, None
         if unsaved and fmt == VIDEO:
-          stitch_proc = start_stitch(out_dir, on_card, finished)  # joins, then unmounts the card
+          # joins, uploads (parked on home Wi-Fi, if set up), then unmounts the card
+          stitch_proc = start_stitch(out_dir, on_card, finished, upload=on_home_wifi(sm) and upload.configured())
           if stitch_proc is None and on_card:
             storage.unmount_card()
         elif on_card:
@@ -456,7 +487,8 @@ def main():
                  video_s=recorded_s if (record and fmt == VIDEO) else None)
     # join this drive's 1-minute videos into one file, in the background: it can take longer than the manager waits
     # for us. It unmounts the card when done.
-    if not (unsaved and fmt == VIDEO and start_stitch(out_dir, on_card, rec_dir)) and on_card:
+    up = on_home_wifi(sm) and upload.configured()
+    if not (unsaved and fmt == VIDEO and start_stitch(out_dir, on_card, rec_dir, upload=up)) and on_card:
       storage.unmount_card()  # flush and release the card, so it can be pulled once parked
     for p in (PREVIEW_PATH,):
       try:

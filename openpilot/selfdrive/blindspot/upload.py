@@ -1,0 +1,158 @@
+"""Upload finished recordings to Google Drive (or anything rclone can reach), from the comma, while parked on Wi-Fi.
+
+Set up once (see README, "Upload to Google Drive"): put rclone at RCLONE and its config, with a remote named REMOTE,
+at CONFIG. With both there, every joined drive is copied to <REMOTE>:<FOLDER>/<rec folder>/ after the drive.
+To stop uploading, delete CONFIG (or put a file named `off` next to it).
+
+- runs in the joining process (stitch.py --upload), after the drive is joined and before the card is unmounted
+- blindspotd asks for it only when parked on Wi-Fi that isn't metered (a phone hotspot is metered), and stops it when
+  the car drives off, so it never shares the USB hub or a hotspot with driving
+- each folder is marked .uploaded once rclone has copied all of it; a folder cut off midway is copied again next time
+  (rclone skips the files already there)
+- only folders with nothing left to join, and not being recorded into
+- the files stay where they are: the card still frees space by deleting the oldest drives when it's full
+"""
+import argparse
+import json
+import os
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.blindspot import stitch, storage
+
+RCLONE_DIR = Path('/data/rclone')
+RCLONE = RCLONE_DIR / 'rclone'
+CONFIG = RCLONE_DIR / 'rclone.conf'
+REMOTE = 'gdrive'
+FOLDER = 'comma-dashcam'
+MARKER = '.uploaded'
+STATUS_PATH = '/dev/shm/blindspot_upload.json'
+SKIP = ('*.partial', '*_start.txt', '.*')
+
+
+def configured(rclone: Path = RCLONE, config: Path = CONFIG, remote: str = REMOTE) -> bool:
+  """rclone is there and its config has the remote: uploading is on."""
+  try:
+    if not (os.access(rclone, os.X_OK) and config.is_file()) or (config.parent / 'off').exists():
+      return False
+    return f'[{remote}]' in config.read_text()
+  except OSError:
+    return False
+
+
+def pending(out_dir: Path, active_s: float | None = None) -> list[Path]:
+  """Recording folders to upload, oldest first: joined (no 1-minute files left), not marked, not being written."""
+  out = []
+  for d in storage.recording_dirs(out_dir):
+    if (d / MARKER).exists() or stitch.segments(d):
+      continue
+    if active_s is not None and stitch.being_recorded(d, active_s):
+      continue
+    if not any(p.is_file() and not p.name.startswith('.') and not p.name.endswith('.partial') for p in d.iterdir()):
+      continue  # empty
+    out.append(d)
+  return out
+
+
+def write_status(state: str, done: int, total: int, current: str = '', error: str = '',
+                 path: str = STATUS_PATH) -> None:
+  data = {'state': state, 'time': time.monotonic(), 'done': done, 'total': total,
+          'current': current, 'error': error}
+  tmp = f"{path}.{os.getpid()}.tmp"
+  try:
+    with open(tmp, 'w') as f:
+      json.dump(data, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+  except OSError:
+    pass
+
+
+def rclone_command(rec_dir: Path, rclone: Path = RCLONE, config: Path = CONFIG, remote: str = REMOTE,
+                   folder: str = FOLDER) -> list[str]:
+  cmd = [str(rclone), 'copy', str(rec_dir), f'{remote}:{folder}/{rec_dir.name}', '--config', str(config),
+         '--transfers', '1', '--checkers', '2', '--drive-chunk-size', '32M', '--retries', '3',
+         '--low-level-retries', '10', '--stats', '0', '--log-level', 'NOTICE']
+  for pattern in SKIP:
+    cmd += ['--exclude', pattern]
+  return cmd
+
+
+class Stopped(Exception):
+  pass
+
+
+def upload_all(out_dir: Path, active_s: float | None = None, run=None, status_path: str = STATUS_PATH,
+               **rclone_kw) -> bool | None:
+  """Upload every pending folder. True: all done, False: one failed (tried again next time), None: nothing to do.
+  `run(cmd)` returns rclone's exit code (tests swap it). SIGTERM (the car drove off) stops it between or mid-file."""
+  dirs = pending(out_dir, active_s)
+  if not dirs:
+    return None
+  proc: list[subprocess.Popen] = []
+
+  def default_run(cmd: list[str]) -> int:
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    proc[:] = [p]
+    _, err = p.communicate()
+    proc.clear()
+    if p.returncode:
+      cloudlog.warning(f"blindspot upload: rclone: {err.decode(errors='replace')[-500:]}")
+    return p.returncode
+
+  stopped = []
+
+  def on_stop(signum, frame):
+    stopped.append(signum)
+    for p in proc:
+      p.terminate()
+  old = signal.signal(signal.SIGTERM, on_stop)
+  run = run or default_run
+  ok = True
+  try:
+    for i, d in enumerate(dirs):
+      if stopped:
+        raise Stopped
+      write_status('uploading', i, len(dirs), d.name, path=status_path)
+      code = run(rclone_command(d, **rclone_kw))
+      if stopped:
+        raise Stopped
+      if code == 0:
+        (d / MARKER).write_text(time.strftime('%Y-%m-%d %H:%M:%S\n'))
+        cloudlog.info(f"blindspot upload: {d.name} uploaded")
+      else:
+        ok = False
+        write_status('failed', i, len(dirs), d.name, f'rclone exit {code}', path=status_path)
+        if code in (3, 4, 5, 7):  # bad config, quota, not reachable: the rest would fail too
+          return False
+    write_status('uploaded' if ok else 'failed', len(dirs), len(dirs), path=status_path)
+    return ok
+  except Stopped:
+    write_status('stopped', 0, len(dirs), error='car drove off', path=status_path)
+    cloudlog.info("blindspot upload: stopped, the car drove off; the rest goes next time")
+    return False
+  finally:
+    signal.signal(signal.SIGTERM, old)
+
+
+def main():
+  ap = argparse.ArgumentParser(description="Upload joined recordings now (by hand: it doesn't check for Wi-Fi).")
+  ap.add_argument('out_dir', type=Path, nargs='?', help="default: the card if mounted, else the comma's storage")
+  ap.add_argument('--list', action='store_true', help="only list what would be uploaded")
+  args = ap.parse_args()
+  out_dir = args.out_dir or (storage.MOUNT_POINT / storage.CARD_SUBDIR if storage.is_mounted() else storage.INTERNAL_DIR)
+  if not configured():
+    print(f"not set up: needs {RCLONE} and {CONFIG} with a [{REMOTE}] remote (see the blindspot README)")
+    return
+  dirs = pending(out_dir, active_s=10.0)
+  print(f"{len(dirs)} recording(s) to upload from {out_dir}: {', '.join(d.name for d in dirs) or '-'}")
+  if not args.list:
+    print({True: "all uploaded", False: "some failed, see /dev/shm/blindspot_upload.json", None: "nothing to do"}[
+      upload_all(out_dir, active_s=10.0)])
+
+
+if __name__ == '__main__':
+  main()

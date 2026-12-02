@@ -20,6 +20,26 @@ drive_152948.json, which says when each camera started. On a PC, `python tools/b
 lines them up and puts them side by side in one MP4 (left | rear | right, or `--layout grid`; needs ffmpeg). That
 re-encodes, so it isn't done on the comma. Single-camera folders join as before.
 
+## Upload to Google Drive
+
+Once set up, every joined drive is copied to Google Drive (folder comma-dashcam/, one folder per drive) after you
+park on Wi-Fi that isn't metered (a phone hotspot is metered: no uploading there). It stops when you drive off and
+carries on next time; each drive is uploaded once (marked .uploaded). The files stay on the card. Progress:
+/dev/shm/blindspot_upload.json. Off: delete /data/rclone/rclone.conf, or `touch /data/rclone/off`.
+
+Set up once:
+1. On your PC, install rclone (https://rclone.org/install/) and run `rclone config`: new remote, name `gdrive`,
+   storage `drive`, leave client id/secret empty, scope `drive.file` (it can only see what it uploads), sign in in
+   the browser it opens. Then `rclone config file` shows where it saved rclone.conf.
+2. On the comma (ssh):
+   ```
+   mkdir -p /data/rclone && cd /data/rclone
+   curl -LO https://downloads.rclone.org/rclone-current-linux-arm64.zip
+   unzip -j rclone-current-linux-arm64.zip '*/rclone' && chmod +x rclone && rm rclone-current-linux-arm64.zip
+   ```
+3. Copy rclone.conf from the PC to the comma: `scp <path from step 1> comma@<comma ip>:/data/rclone/rclone.conf`
+4. Check it: `python -m openpilot.selfdrive.blindspot.upload --list`, then without `--list` to upload what's there now.
+
 ## The one rule
 
 **The cameras can only add caution. They never take it away and never vouch for anything.**

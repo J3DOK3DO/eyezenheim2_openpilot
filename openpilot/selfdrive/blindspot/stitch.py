@@ -28,6 +28,7 @@ import json
 import os
 import time
 import re
+import signal
 import struct
 from collections.abc import Iterator
 from pathlib import Path
@@ -282,7 +283,13 @@ def main():
   ap.add_argument('--finished', action='append', default=[], help="a folder to join even if just written (repeatable)")
   ap.add_argument('--skip-active', type=float, metavar='S', help="skip folders with a file written in the last S seconds")
   ap.add_argument('--unmount', action='store_true', help="unmount the USB card when done")
+  ap.add_argument('--upload', action='store_true', help="then upload finished drives (upload.py), if it's set up")
   args = ap.parse_args()
+  drove_off = []
+  if args.upload:
+    # blindspotd sends SIGTERM when the car drives off: finish joining (it's quick and the files need it), skip the
+    # upload. During the upload, upload.py takes SIGTERM itself and stops rclone.
+    signal.signal(signal.SIGTERM, lambda signum, frame: drove_off.append(signum))
   try:
     os.nice(10)  # background work: stay out of the way of anything else
   except OSError:
@@ -295,6 +302,12 @@ def main():
     card = args.unmount
     result = stitch_all(args.out_dir, args.before, card=card, finished=args.finished, active_s=args.skip_active)
     removable = False
+    if args.upload and not drove_off:
+      from openpilot.selfdrive.blindspot import upload
+      if upload.configured():
+        if result is not None:
+          write_status('failed' if result is False else 'saved', 0, 0, card)  # joined; the card is busy uploading
+        upload.upload_all(args.out_dir, active_s=args.skip_active)
     if args.unmount:
       storage.unmount_card()
       removable = not storage.is_mounted()
