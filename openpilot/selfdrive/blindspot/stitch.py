@@ -17,7 +17,7 @@ line the cameras up in one video on a PC.
 
 - the frames are copied as they are (no re-encoding): reading and writing ~450 MB per hour of driving
 - a file cut off by a power loss (no index) is read up to where it ends
-- longer than MAX_FRAMES (1 hour) or MAX_BYTES (~45 min at 720p, ~20 at 1080p) continues in drive_<time>_2.avi, ... (AVI files
+- longer than MAX_FRAMES (1 hour) or MAX_BYTES (~13 min at 1080p 30 fps, ~30 at 720p) continues in drive_<time>_2.avi, ... (AVI files
   are limited to 1-2 GB)
 - the 1-minute files are deleted only after the joined file is complete, with every frame in it
 - a folder left half-done (the comma lost power mid-join) is joined again next time
@@ -40,8 +40,8 @@ from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 
 CAMERAS = ('left', 'rear', 'right')
 SEGMENT_RE = re.compile(r'^(?:(left|rear|right)_)?(\d{4})_(\d{6})\.avi$')
-MAX_FRAMES = 10 * 60 * 60  # 1 hour at 10 fps, ~450 MB at 480p
-MAX_BYTES = 950_000_000  # and under 1 GB per file whatever the size (720p ~1.3, 1080p ~3 GB an hour): AVI's limit
+MAX_FRAMES = 30 * 60 * 60  # 1 hour at 30 fps
+MAX_BYTES = 1_900_000_000  # and under 2 GB per file (1080p 30 fps is ~9 GB an hour): past 2 GB many players give up on an AVI
 RUNNING_PATH = '/dev/shm/blindspot_stitch.pid'
 STATUS_PATH = '/dev/shm/blindspot_stitch.json'
 
@@ -180,7 +180,7 @@ def _stitch_camera(rec_dir: Path, cam: str | None, segs: list[Path], start: str,
 
   def close_writer() -> None:
     if writer.frames and seconds > 0:
-      writer.set_fps(writer.frames / seconds)  # the joined file keeps the real rate, not the 10 fps asked for
+      writer.set_fps(writer.frames / seconds)  # the joined file keeps the real rate, not the rate asked for
     writer.close()
 
   for seg in segs:

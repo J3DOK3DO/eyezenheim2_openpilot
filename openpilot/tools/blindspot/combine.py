@@ -23,7 +23,7 @@ import tempfile
 from pathlib import Path
 
 CAMERAS = ('left', 'rear', 'right')
-FPS = 10
+FPS = 30
 
 
 def _seconds_of_day(hms: str) -> int:
@@ -60,7 +60,7 @@ def build_command(rec_dir: Path, meta: dict, out: Path, list_dir: Path, layout: 
                   ffmpeg: str = 'ffmpeg') -> list[str]:
   w, h = (height * 16 // 9) // 2 * 2, height // 2 * 2
   offsets = camera_offsets(meta)
-  # each view: 10 fps, fitted into w x h with black bars
+  # each view: 30 fps, fitted into w x h with black bars
   fit = (f"setpts=PTS-STARTPTS,fps={FPS},scale={w}:{h}:force_original_aspect_ratio=decrease," +
          f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1")
   cmd = [ffmpeg, '-hide_banner', '-loglevel', 'warning', '-y']

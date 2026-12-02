@@ -3,7 +3,7 @@
 
 - streams MJPEG from the USB webcam (UVC over libusb, see tools/blindspot/uvc_grab.py: AGNOS has no uvcvideo)
 - with BlindspotCamRecord on, records to rec_<count>--<time>/ folders (storage.py): as video (BlindspotCamFormat 0: 1-minute MJPEG .avi
-  files at 10 fps, the camera's JPEGs stored as they are, so almost no CPU), or as 2 JPEG frames a second for offline
+  files at 30 fps, the camera's JPEGs stored as they are, so almost no CPU), or as 2 JPEG frames a second for offline
   detector tests (BlindspotCamFormat 1). On a USB
   card or flash drive on the hub if there is one (FAT32 or ext4, see storage.py), else /data/media/0/blindspot,
   deleting the oldest recordings to stay under the cap (card: 90% full, internal: 2 GB)
@@ -36,11 +36,11 @@ from openpilot.tools.blindspot.uvc_grab import DEFAULT_VID_PID, Camera, FrameAss
 
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'
-ACTIVE_S = 10.0  # joining skips a folder with a file written this recently: a recording still going (10 fps = 0.1 s)
+ACTIVE_S = 10.0  # joining skips a folder with a file written this recently: a recording still going (30 fps = 0.03 s)
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
 PREVIEW_SIZE = (320, 240)  # big enough to fill the driving screen on the blinker (at 16:9: 320x180)
 # the biggest the camera offers of these: 1080p for the dashcam (plates, signs), else 720p, else 480p
-SIZES, FPS = ((1920, 1080), (1280, 720), (640, 480)), 10
+SIZES, FPS = ((1920, 1080), (1280, 720), (640, 480)), 30  # 30 fps: smooth like normal video (10 looked choppy)
 RECORD_FPS = 2.0  # frames mode
 VIDEO_SEGMENT = 60.0  # s per .avi file: a power cut loses at most the end of one file's index
 VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
@@ -396,7 +396,7 @@ def main():
           next_open = now + reopen_delay(fail_streak)
           cloudlog.debug(f"blindspotd: camera not available: {e!r}")
           continue
-      time.sleep(0.02)  # frames arrive on the USB thread
+      time.sleep(0.008)  # frames arrive on the USB thread: every 33 ms at 30 fps, so look often enough not to skip one
       if usb_error.is_set():
         usb_error.clear()
         cam.failed = True
@@ -447,7 +447,7 @@ def main():
                 video = MjpegAviWriter(rec_dir / f"{video_seg:04d}_{time.strftime('%H%M%S')}.avi", size[0], size[1], FPS, measure=True)
                 video_seg += 1
                 video_end = now + VIDEO_SEGMENT
-              # constant frame rate, so the video plays at real speed: the camera gives ~8-10 fps, so repeat the
+              # constant frame rate, so the video plays at real speed: the camera gives a bit under what's asked, so repeat the
               # latest frame when a tick has no new one. Catch up at most 1 s after a stall.
               next_video = max(next_video, now - 1.0)
               while next_video <= now:
