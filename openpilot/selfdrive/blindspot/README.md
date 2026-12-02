@@ -25,19 +25,31 @@ re-encodes, so it isn't done on the comma. Single-camera folders join as before.
 Once set up, every joined drive is copied to Google Drive (folder comma-dashcam/, one folder per drive) after you
 park on Wi-Fi that isn't metered (a phone hotspot is metered: no uploading there). It stops when you drive off and
 carries on next time; each drive is uploaded once (marked .uploaded). The files stay on the card. Progress:
-/dev/shm/blindspot_upload.json. Off: delete /data/rclone/rclone.conf, or `touch /data/rclone/off`.
+/dev/shm/blindspot_upload.json. Off: the "dashcam upload" toggle (developer settings, or Upload to Google Drive in
+sunnylink), on by default but it does nothing until rclone is set up.
 
 Set up once:
-1. On your PC, install rclone (https://rclone.org/install/) and run `rclone config`: new remote, name `gdrive`,
-   storage `drive`, leave client id/secret empty, scope `drive.file` (it can only see what it uploads), sign in in
-   the browser it opens. Then `rclone config file` shows where it saved rclone.conf.
-2. On the comma (ssh):
+1. Make your own Google client ID (rclone's shared one is being retired in 2026; about 10 minutes), following
+   https://rclone.org/drive/#making-your-own-client-id. At console.cloud.google.com: new project, enable the Google
+   Drive API, OAuth consent screen (External), Data Access scope `https://www.googleapis.com/auth/drive.file`,
+   Clients > Create client > Desktop app (copy the ID and secret), then Audience > **Publish app**. Left in Testing,
+   the sign-in expires every week and uploads stop. If "Publish" is greyed out, add a home page and privacy link under
+   Branding (your fork's GitHub URL works for a personal app). "Requires verification" can be ignored for drive.file.
+2. On your PC, install rclone (https://rclone.org/install/; on Windows unzip it and run `rclone config` in that
+   folder): new remote named `gdrive`, storage `drive`, paste your client ID and secret, scope `drive.file` (it only
+   sees what it uploads), no advanced config, sign in with the browser (Advanced > Go to rclone on the unverified-app
+   warning: it's your own app). `rclone config file` shows where rclone.conf is.
+3. On the comma (ssh; there's no unzip, so Python unpacks it):
    ```
    mkdir -p /data/rclone && cd /data/rclone
    curl -LO https://downloads.rclone.org/rclone-current-linux-arm64.zip
-   unzip -j rclone-current-linux-arm64.zip '*/rclone' && chmod +x rclone && rm rclone-current-linux-arm64.zip
+   python3 -c "import zipfile; z = zipfile.ZipFile('rclone-current-linux-arm64.zip'); n = [x for x in z.namelist() if x.endswith('/rclone')][0]; open('rclone', 'wb').write(z.read(n))"
+   chmod +x rclone && rm rclone-current-linux-arm64.zip
    ```
-3. Copy rclone.conf from the PC to the comma: `scp <path from step 1> comma@<comma ip>:/data/rclone/rclone.conf`
+   Copy rclone.conf over with your comma ssh key, e.g. on Windows:
+   `scp -i "%USERPROFILE%\.ssh\comma_ed25519" "%APPDATA%\rclone\rclone.conf" comma@<comma ip>:/data/rclone/rclone.conf`
+   (put the IP itself, no < >), then `chmod 600 /data/rclone/rclone.conf` on the comma. It holds your Google sign-in:
+   never put it in the openpilot folder or a commit.
 4. Check it: `python -m openpilot.selfdrive.blindspot.upload --list`, then without `--list` to upload what's there now.
 
 ## The one rule

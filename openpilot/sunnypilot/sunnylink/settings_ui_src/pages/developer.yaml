@@ -215,6 +215,16 @@ sections:
     - type: param
       key: BlindspotCamRecord
       equals: true
+  - key: BlindspotUpload
+    widget: toggle
+    title: Upload to Google Drive
+    description: Upload every joined drive to Google Drive when parked on home Wi-Fi (not a phone hotspot). Stops when
+      you drive off and carries on next time. Each drive goes up once and stays on the card. Needs rclone set up on the
+      comma (see the blindspot README); without it this does nothing.
+    enablement:
+    - type: param
+      key: BlindspotCamRecord
+      equals: true
   - key: BlindspotCamView
     widget: multiple_button
     title: Side View on Screen

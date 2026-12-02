@@ -153,6 +153,9 @@ class DeveloperLayoutMici(NavScroller):
     self._map_stop_toggle = BigParamControl("map stop signs", "MapStopSigns",
                                             description="Also use OpenStreetMap's stop signs: confirms the stop when the car's " +
                                                         "camera misses the sign, and starts slowing gently earlier.")
+    self._upload_toggle = BigParamControl("dashcam upload", "BlindspotUpload",
+                                          description="Upload the camera's drives to Google Drive when parked on home " +
+                                                      "Wi-Fi (not a phone hotspot). Needs rclone set up: see the blindspot README.")
     self._lane_centering_toggle = BigParamControl("SPLC (StarPilot Lane Centering)", "LaneCentering",
                                                   toggle_callback=self._update_lane_centering_settings_enabled,
                                                   description="Experimentally bias the model command toward the detected lane center. Requires two " +
@@ -195,6 +198,7 @@ class DeveloperLayoutMici(NavScroller):
       self._stop_line_assist_toggle,
       self._stop_sign_toggle,
       self._map_stop_toggle,
+      self._upload_toggle,
       self._lane_centering_toggle,
       self._lane_centering_pause_toggle,
       self._lane_center_offset_toggle,
@@ -220,6 +224,7 @@ class DeveloperLayoutMici(NavScroller):
       ("StopLineAssist", self._stop_line_assist_toggle),
       ("CaliforniaStop", self._stop_sign_toggle),
       ("MapStopSigns", self._map_stop_toggle),
+      ("BlindspotUpload", self._upload_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
     release_blocked_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle, self._navigation_toggle)

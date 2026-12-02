@@ -350,6 +350,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BlindspotCamRecord", {PERSISTENT | BACKUP, BOOL, "1"}},  // record while onroad (USB card if plugged in, else /data/media/0/blindspot)
     {"BlindspotCamFormat", {PERSISTENT | BACKUP, INT, "0"}},
     {"BlindspotCamSentry", {PERSISTENT | BACKUP, BOOL, "0"}},  // sentry mode: keep recording in park and after the car turns off
+    {"BlindspotUpload", {PERSISTENT | BACKUP, BOOL, "1"}},  // upload joined drives to Google Drive when parked on home Wi-Fi (needs rclone set up)
     {"BlindspotSentryStopped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL, "0"}},  // low car battery / time limit  // 0 video (.avi, 10 fps), 1 JPEG frames at 2/s for detector tests
     {"BlindspotCamView", {PERSISTENT | BACKUP, INT, "1"}},  // 0 off, 1 while the left blinker is on, 2 always
     {"TailgateGap", {PERSISTENT | BACKUP, BOOL, "1"}},  // more room to the lead while the rear camera sees a tailgater

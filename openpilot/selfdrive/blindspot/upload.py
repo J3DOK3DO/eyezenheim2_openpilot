@@ -2,7 +2,8 @@
 
 Set up once (see README, "Upload to Google Drive"): put rclone at RCLONE and its config, with a remote named REMOTE,
 at CONFIG. With both there, every joined drive is copied to <REMOTE>:<FOLDER>/<rec folder>/ after the drive.
-To stop uploading, delete CONFIG (or put a file named `off` next to it).
+To stop uploading, turn off the BlindspotUpload setting (developer settings or sunnylink), delete CONFIG, or put a
+file named `off` next to it.
 
 - runs in the joining process (stitch.py --upload), after the drive is joined and before the card is unmounted
 - blindspotd asks for it only when parked on Wi-Fi that isn't metered (a phone hotspot is metered), and stops it when
@@ -33,8 +34,17 @@ STATUS_PATH = '/dev/shm/blindspot_upload.json'
 SKIP = ('*.partial', '*_start.txt', '.*')
 
 
+def enabled() -> bool:
+  """The BlindspotUpload setting (on by default; it does nothing until rclone is set up)."""
+  try:
+    from openpilot.common.params import Params
+    return Params().get_bool("BlindspotUpload")
+  except Exception:
+    return True
+
+
 def configured(rclone: Path = RCLONE, config: Path = CONFIG, remote: str = REMOTE) -> bool:
-  """rclone is there and its config has the remote: uploading is on."""
+  """rclone is there and its config has the remote: uploading is possible."""
   try:
     if not (os.access(rclone, os.X_OK) and config.is_file()) or (config.parent / 'off').exists():
       return False
@@ -86,7 +96,7 @@ class Stopped(Exception):
 
 
 def upload_all(out_dir: Path, active_s: float | None = None, run=None, status_path: str = STATUS_PATH,
-               **rclone_kw) -> bool | None:
+               is_enabled=enabled, **rclone_kw) -> bool | None:
   """Upload every pending folder. True: all done, False: one failed (tried again next time), None: nothing to do.
   `run(cmd)` returns rclone's exit code (tests swap it). SIGTERM (the car drove off) stops it between or mid-file."""
   dirs = pending(out_dir, active_s)
@@ -114,7 +124,7 @@ def upload_all(out_dir: Path, active_s: float | None = None, run=None, status_pa
   ok = True
   try:
     for i, d in enumerate(dirs):
-      if stopped:
+      if stopped or not is_enabled():  # the car drove off, or the setting was turned off
         raise Stopped
       write_status('uploading', i, len(dirs), d.name, path=status_path)
       code = run(rclone_command(d, **rclone_kw))
@@ -131,8 +141,8 @@ def upload_all(out_dir: Path, active_s: float | None = None, run=None, status_pa
     write_status('uploaded' if ok else 'failed', len(dirs), len(dirs), path=status_path)
     return ok
   except Stopped:
-    write_status('stopped', 0, len(dirs), error='car drove off', path=status_path)
-    cloudlog.info("blindspot upload: stopped, the car drove off; the rest goes next time")
+    write_status('stopped', 0, len(dirs), error='car drove off or upload turned off', path=status_path)
+    cloudlog.info("blindspot upload: stopped; the rest goes next time")
     return False
   finally:
     signal.signal(signal.SIGTERM, old)
@@ -144,6 +154,9 @@ def main():
   ap.add_argument('--list', action='store_true', help="only list what would be uploaded")
   args = ap.parse_args()
   out_dir = args.out_dir or (storage.MOUNT_POINT / storage.CARD_SUBDIR if storage.is_mounted() else storage.INTERNAL_DIR)
+  if not enabled():
+    print("upload is turned off (BlindspotUpload setting)")
+    return
   if not configured():
     print(f"not set up: needs {RCLONE} and {CONFIG} with a [{REMOTE}] remote (see the blindspot README)")
     return

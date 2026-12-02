@@ -304,7 +304,7 @@ def main():
     removable = False
     if args.upload and not drove_off:
       from openpilot.selfdrive.blindspot import upload
-      if upload.configured():
+      if upload.enabled() and upload.configured():
         if result is not None:
           write_status('failed' if result is False else 'saved', 0, 0, card)  # joined; the card is busy uploading
         upload.upload_all(args.out_dir, active_s=args.skip_active)

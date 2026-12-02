@@ -44,19 +44,19 @@ def test_uploads_each_folder_and_marks_it(tmp_path):
   b = _rec(tmp_path, "rec_00000002--20261201_100000")
   calls = []
   st = tmp_path / "st.json"
-  assert upload.upload_all(tmp_path, run=lambda cmd: calls.append(cmd) or 0, status_path=str(st)) is True
+  assert upload.upload_all(tmp_path, is_enabled=lambda: True, run=lambda cmd: calls.append(cmd) or 0, status_path=str(st)) is True
   assert [c[3] for c in calls] == ["gdrive:comma-dashcam/" + a.name, "gdrive:comma-dashcam/" + b.name]
   assert calls[0][:3] == [str(upload.RCLONE), "copy", str(a)] and "*.partial" in calls[0]
   assert (a / upload.MARKER).exists() and (b / upload.MARKER).exists()
   assert json.loads(st.read_text())["state"] == "uploaded"
-  assert upload.upload_all(tmp_path, run=lambda cmd: 1 / 0, status_path=str(st)) is None  # nothing left
+  assert upload.upload_all(tmp_path, is_enabled=lambda: True, run=lambda cmd: 1 / 0, status_path=str(st)) is None  # nothing left
 
 
 def test_failure_is_retried_next_time_and_quota_stops_the_rest(tmp_path):
   a = _rec(tmp_path, "rec_00000001--20261201_090000")
   b = _rec(tmp_path, "rec_00000002--20261201_100000")
   calls = []
-  assert upload.upload_all(tmp_path, run=lambda cmd: calls.append(cmd) or 7, status_path=str(tmp_path / "s")) is False
+  assert upload.upload_all(tmp_path, is_enabled=lambda: True, run=lambda cmd: calls.append(cmd) or 7, status_path=str(tmp_path / "s")) is False
   assert len(calls) == 1  # out of space / unreachable: don't try the rest
   assert not (a / upload.MARKER).exists()
   assert upload.pending(tmp_path) == [a, b]
@@ -72,6 +72,18 @@ def test_car_driving_off_stops_it(tmp_path):
     os.kill(os.getpid(), signal.SIGTERM)  # blindspotd: out of park
     return 143
   st = tmp_path / "st.json"
-  assert upload.upload_all(tmp_path, run=run, status_path=str(st)) is False
+  assert upload.upload_all(tmp_path, is_enabled=lambda: True, run=run, status_path=str(st)) is False
   assert len(calls) == 1 and not (a / upload.MARKER).exists()
   assert json.loads(st.read_text())["state"] == "stopped"
+
+
+def test_turning_the_setting_off_stops_after_the_current_folder(tmp_path):
+  a = _rec(tmp_path, "rec_00000001--20261201_090000")
+  b = _rec(tmp_path, "rec_00000002--20261201_100000")
+  on = [True]
+
+  def run(cmd):
+    on[0] = False  # turned off in settings while the first folder uploads
+    return 0
+  assert upload.upload_all(tmp_path, run=run, is_enabled=lambda: on[0], status_path=str(tmp_path / "s")) is False
+  assert (a / upload.MARKER).exists() and not (b / upload.MARKER).exists()

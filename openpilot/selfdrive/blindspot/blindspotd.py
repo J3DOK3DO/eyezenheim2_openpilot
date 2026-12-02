@@ -330,7 +330,7 @@ def main():
         finished, rec_dir = rec_dir, None
         if unsaved and fmt == VIDEO:
           # joins, uploads (parked on home Wi-Fi, if set up), then unmounts the card
-          stitch_proc = start_stitch(out_dir, on_card, finished, upload=on_home_wifi(sm) and upload.configured())
+          stitch_proc = start_stitch(out_dir, on_card, finished, upload=on_home_wifi(sm) and upload.enabled() and upload.configured())
           if stitch_proc is None and on_card:
             storage.unmount_card()
         elif on_card:
@@ -487,7 +487,7 @@ def main():
                  video_s=recorded_s if (record and fmt == VIDEO) else None)
     # join this drive's 1-minute videos into one file, in the background: it can take longer than the manager waits
     # for us. It unmounts the card when done.
-    up = on_home_wifi(sm) and upload.configured()
+    up = on_home_wifi(sm) and upload.enabled() and upload.configured()
     if not (unsaved and fmt == VIDEO and start_stitch(out_dir, on_card, rec_dir, upload=up)) and on_card:
       storage.unmount_card()  # flush and release the card, so it can be pulled once parked
     for p in (PREVIEW_PATH,):
