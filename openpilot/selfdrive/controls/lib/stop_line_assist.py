@@ -70,6 +70,19 @@ LIGHT_HARD_GAP = 1.0  # m
 # model's point. Still never past the model's own stop point (LIGHT_HARD_GAP): it can only make the stop earlier.
 LEARNED_LIGHT_MATCH = 25.0  # m
 LEARNED_LIGHT_MARGIN = 0.5  # m short of where you stood
+# Curves (CurveSpeedLimit): ease off before a bend so sideways force stays under CURVE_LAT_ACCEL. The bend comes from
+# the map's road shape (up to ~300 m ahead, over crests: map_stopsd) or, without tiles, the model's path (~8 s). On a
+# test drive up a winding hill the model took a tight bend at 26 mph, 2.0 m/s2 sideways; this keeps it to ~1.5.
+CURVE_LAT_ACCEL = 1.5  # m/s2 sideways (relaxed driving is ~1-1.5)
+CURVE_ENGAGE = 0.15  # m/s2: start easing off once the bend needs this much slowing ...
+CURVE_MAX_DECEL = 1.5  # m/s2 ... at most this (eased in like the map slowdown)
+CURVE_MAX_V = 25.0  # m/s (~56 mph): faster than this, leave it alone (freeways)
+CURVE_IGNORE_V = 22.0  # m/s: bends that allow faster than this don't matter
+CURVE_LOOK_S = 8.0  # s of the model's path to look at
+CURVE_MODEL_MAX_DECEL = 1.0  # m/s2: at most this for a bend only the model sees
+CURVE_IN_IT_S = 0.5  # s: the model's tightest point closer than this: we're in the bend (or finishing a turn) ...
+CURVE_IN_IT_OVER = 1.3  # ... then only slow if sideways force is this x CURVE_LAT_ACCEL ...
+CURVE_IN_IT_DECEL = 0.5  # m/s2 ... and gently
 HOLD_SLOW_START = 0.3  # m/s2: with a top speed (add-hold --max-mph), start easing down once getting there needs this ...
 HOLD_SLOW_MAX = 1.2  # m/s2 ... and at most this (eased in like the map slowdown)
 HOLD_OVER_DECEL = 0.5  # m/s2: inside the hold and still over the top speed: ease down
@@ -235,6 +248,10 @@ class StopLineAssist:
     self.hold_before = 0.0  # ... held from this far before it ...
     self.hold_max_v: float | None = None  # ... at most this fast (m/s), or the speed we arrive with
     self.hold_zone = False  # in a hold with a start point: held until map_stopsd says it's over
+    self.curve_at: float | None = None  # odometer position of the bend ahead on the map's road ...
+    self.curve_radius = 0.0  # ... and its radius (m)
+    self.curve_enabled = True
+    self.curve_logged = False
     self.map_time = 0.0
     self.map_next_read = 0.0
     self.map_driving = False  # the current command is the map slowdown: firm up gently
@@ -358,7 +375,7 @@ class StopLineAssist:
     self.map_next_read = now + MAP_READ_EVERY
     d = read_map_stop(now)
     if d is None:
-      self.map_stop_at = self.map_light_at = self.hold_at = None
+      self.map_stop_at = self.map_light_at = self.hold_at = self.curve_at = None
       return
     if d['time'] == self.map_time:
       return
@@ -369,6 +386,8 @@ class StopLineAssist:
     self.hold_before = float(d.get('hold_before') or 0.0)
     self.hold_max_v = None if d.get('hold_max_mph') is None else float(d['hold_max_mph']) / 2.237
     self.hold_zone = bool(d.get('hold_zone'))
+    self.curve_at = None if d.get('curve_dist') is None else self.odo + float(d['curve_dist']) - late
+    self.curve_radius = float(d.get('curve_radius') or 0.0)
     if d.get('stop_dist') is not None and d.get('stop_sure'):
       self.map_stop_at = self.odo + float(d['stop_dist']) - max(v_ego, 0.0) * max(now - float(d['time']), 0.0)
       self.map_node = str(d.get('node') or '')
@@ -412,6 +431,55 @@ class StopLineAssist:
     if self.map_coasting or (room / v_ego <= MAP_COAST_TIME + DOWNHILL_COAST_TIME * down and coast_dist >= COAST_FILL * room):
       self.map_coasting = True  # once lifted off, stay off (until braking takes over or we're slow enough)
       return MAP_COAST_A  # lift off only when it just about gets us there: never slows to a crawl early
+    return None
+
+  def _curve_target(self, sm, v_ego: float) -> float | None:
+    """Ease off before a bend so sideways force stays under CURVE_LAT_ACCEL; never speed up into it. None: no bend that
+    matters (or the setting is off, or we're going freeway speeds)."""
+    if not self.curve_enabled or v_ego > CURVE_MAX_V or v_ego < 3.0:
+      self.curve_logged = False
+      return None
+    bends = []  # (metres ahead, speed that's fine there, from)
+    in_it, over = False, False
+    if self.curve_at is not None and self.map_enabled and self.curve_radius > 0.0:
+      bends.append((self.curve_at - self.odo, math.sqrt(CURVE_LAT_ACCEL * self.curve_radius), 'map'))
+    try:
+      mv = sm['modelV2']
+      t, vp, xp, yr = (np.asarray(mv.velocity.t), np.asarray(mv.velocity.x), np.asarray(mv.position.x),
+                       np.asarray(mv.orientationRate.z))
+      if len(yr) == len(vp) == len(xp) == len(t) and len(t) > 3:
+        k = np.abs(yr) / np.maximum(vp, 1.0)
+        k = np.array([np.median(k[max(0, i - 1):i + 2]) for i in range(len(k))])  # one odd point isn't a bend
+        i = int(np.argmax(np.where(t <= CURVE_LOOK_S, k, 0.0)))
+        if k[i] > 1e-4:
+          if t[i] < CURVE_IN_IT_S:  # tightest right where we are: in the bend or leaving it (a turn we're finishing)
+            in_it = True
+            over = v_ego * v_ego * float(k[i]) > CURVE_IN_IT_OVER * CURVE_LAT_ACCEL
+          bends.append((float(xp[i]), math.sqrt(CURVE_LAT_ACCEL / float(k[i])), 'model'))
+    except (KeyError, AttributeError, TypeError, ValueError):
+      pass
+    need, close_ok, src = 0.0, None, ''
+    for dist, v_ok, where in bends:
+      if v_ok > CURVE_IGNORE_V or dist < -10.0:
+        continue
+      if where == 'model' and in_it:
+        n = CURVE_IN_IT_DECEL if over else 0.0  # don't brake through a bend we're in: just don't speed up
+      else:
+        n = (v_ego - v_ok) / 1.0 if dist <= 3.0 else (v_ego * v_ego - v_ok * v_ok) / (2.0 * max(dist - 0.5 * v_ego, 3.0))
+      if where == 'model':
+        n = min(n, CURVE_MODEL_MAX_DECEL)  # the model sees bends late (~30 m): never brake hard on its word
+      if n > need:
+        need, src = n, where
+      if dist < 120.0:
+        close_ok = v_ok if close_ok is None else min(close_ok, v_ok)
+    if need >= CURVE_ENGAGE:
+      if not self.curve_logged:
+        cloudlog.info(f"stop_line_assist: easing off for a bend ({src}) at {v_ego * 2.237:.0f} mph, {need:.2f} m/s2")
+        self.curve_logged = True
+      return -min(need, CURVE_MAX_DECEL)
+    self.curve_logged = False
+    if close_ok is not None and v_ego >= close_ok - 0.3:
+      return 0.0  # at the speed the bend allows: don't speed up into it
     return None
 
   def _hold_target(self, v_ego: float) -> float | None:
@@ -561,6 +629,7 @@ class StopLineAssist:
       self.sign_enabled = not self.params.get_bool("CaliforniaStop")
       self.wet = self.params.get_bool("WetRoads") and self.params.get_bool("WetRoadsAuto")
       self.map_enabled = self.params.get_bool("MapStopSigns")
+      self.curve_enabled = self.params.get_bool("CurveSpeedLimit")
     self.counter += 1
     self.t += self.dt
     self.odo += max(v_ego, 0.0) * self.dt
@@ -573,11 +642,11 @@ class StopLineAssist:
         self._update_sign(sm)
         self._update_map(v_ego)
         target = self._target(sm, v_ego)
-        hold = self._hold_target(v_ego)
-        if hold is not None:
-          if target is None:
-            self.map_driving = True  # gentle, like the map slowdown
-          target = hold if target is None else min(target, hold)
+        for extra in (self._hold_target(v_ego), self._curve_target(sm, v_ego)):
+          if extra is not None:
+            if target is None:
+              self.map_driving = True  # gentle, like the map slowdown
+            target = extra if target is None else min(target, extra)
       except Exception:
         cloudlog.exception("stop_line_assist: disabled after an error")
         self.failed = True

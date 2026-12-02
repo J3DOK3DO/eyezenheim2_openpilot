@@ -11,6 +11,7 @@ Needs **Experimental Mode** and **Stop Line Assist** on. Commands below run on t
 | map stop signs / Map Stop Signs | `MapStopSigns` | off | map stops, your stops, lights, hold spots |
 | learn stops / Learn Stop Signs and Lights | `LearnStopSigns` | on | learn stop signs and lights as you drive (needs map stop signs) |
 | record my braking / Record My Braking | `RecordBrakingHabits` | on | note how you brake for stops (works without map stop signs) |
+| ease off for curves / Ease Off for Curves | `CurveSpeedLimit` | on | slow before bends (map road shape needs map stop signs) |
 
 All files are in `/data/media/0/osm_stops/`.
 
@@ -108,7 +109,15 @@ python -m openpilot.selfdrive.controls.lib.map_stops remove-hold N
 
 File: `my_holds.json`.
 
-## 6. Braking recorder
+## 6. Easing off for curves
+
+Under ~56 mph, it slows before a bend so the sideways force stays under 1.5 m/s² (relaxed driving), and doesn't speed
+up into it. The bend comes from the **map's road shape** when there's a tile (seen up to ~300 m ahead, even over a
+crest, so the easing off starts early and stays gentle, at most 1.5 m/s²), else from the **model's path**, which sees
+bends later (~30 m), so then it brakes at most 1.0 m/s², and in a bend you're already in (or a turn you're finishing)
+it only keeps the car from speeding up. It never adds speed; freeways (faster than 56 mph) are left alone.
+
+## 7. Braking recorder
 
 With **record my braking** on, each stop **you** make on a surface road (openpilot's gas and brake off for the last
 25 s, between ~13 and 50 mph, no car within 15 m when stopped) adds one line of numbers to `braking_habits.jsonl`:
@@ -124,7 +133,7 @@ python -m openpilot.selfdrive.controls.lib.habit_recorder --clear   # delete it 
 
 The plan: once there are enough of your stops, they replace the fixed numbers in section 2 with yours.
 
-## 7. Checking a drive
+## 8. Checking a drive
 
 In the drive's logs (`rlog`), `map_stopsd` reports what it sees every 30 s (`tiles 3/4 cached, 10 own stops, on a road:
 True, stop ahead: 123 m (mine:Maple St at 2nd) ...`) and every learned sighting; `stop_line_assist` logs each map

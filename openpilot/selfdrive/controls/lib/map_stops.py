@@ -231,6 +231,39 @@ class HoldZones:
     return h, d
 
 
+CURVE_WINDOW = 12.0  # m each side: bends measured over ~25 m, so a single kink in the map's line isn't a hairpin
+CURVE_MIN_RADIUS = 8.0  # m: tighter than this is a corner/junction artifact, not a bend to drive
+
+
+def curve_ahead(path: list, lat_accel: float = 1.5, v_ref: float = 13.0) -> tuple[float, float] | None:
+  """The bend on the road ahead (the walked path: [(lat, lon, along m)]) that would need the most slowing from v_ref
+  to keep sideways force under lat_accel: (metres ahead, radius m). None: no bend that needs slowing from v_ref."""
+  if len(path) < 3:
+    return None
+  lat0 = path[0][0]
+  xs = np.array([(p[1] - path[0][1]) * M_PER_DEG_LON * math.cos(math.radians(lat0)) for p in path])
+  ys = np.array([(p[0] - lat0) * M_PER_DEG_LAT for p in path])
+  along = np.array([p[2] for p in path], dtype=float)
+  best, best_need = None, 0.0
+  for i in range(1, len(path) - 1):
+    j0 = int(np.searchsorted(along, along[i] - CURVE_WINDOW))
+    j1 = min(int(np.searchsorted(along, along[i] + CURVE_WINDOW)), len(path) - 1)
+    j0 = min(j0, i - 1)
+    j1 = max(j1, i + 1)
+    h0 = math.atan2(xs[i] - xs[j0], ys[i] - ys[j0])
+    h1 = math.atan2(xs[j1] - xs[i], ys[j1] - ys[i])
+    turn = abs((h1 - h0 + math.pi) % (2 * math.pi) - math.pi)
+    arc = max((along[j1] - along[j0]) / 2.0, 0.5)  # the two chords' headings are half a window apart along the arc
+    if turn < 1e-3:
+      continue
+    radius = max(arc / turn, CURVE_MIN_RADIUS)
+    v_ok = math.sqrt(lat_accel * radius)
+    need = (v_ref * v_ref - v_ok * v_ok) / (2.0 * max(along[i], 5.0))
+    if v_ok < v_ref and need > best_need:
+      best, best_need = (float(along[i]), float(radius)), need
+  return best
+
+
 def load_my_lights(path: Path = MY_LIGHTS_PATH) -> list[dict]:
   return load_my_stops(path)
 
@@ -283,6 +316,8 @@ class RoadMap:
     self.my_lights = my_lights or []
     self.my_holds = my_holds or []
     self.hold: StopAhead | None = None  # set by stops_ahead(): the nearest hold-speed spot ahead
+    self.curve: tuple[float, float] | None = None  # set by stops_ahead(): (m ahead, radius m) of the bend that matters
+    self.v_ref = 13.0  # m/s: our speed, set by map_stopsd before stops_ahead()
     self.hold_before: float | None = None
     self.hold_max_mph: float | None = None
     self.light: StopAhead | None = None  # set by stops_ahead(): the nearest of your learned lights ahead
@@ -402,6 +437,7 @@ class RoadMap:
         path = [(lat, lon, 0.0), (end[0], end[1], lookahead)]
       self.light = self._my_stop_on(path, lookahead, MY_STOP_ANGLE, self.my_lights)
       self._set_hold(path, lookahead, MY_STOP_ANGLE)
+      self.curve = None  # no road shape from the map: the assist uses the model's path for curves
       return self._my_stop_on(path, lookahead, MY_STOP_ANGLE), None
     wi, i, direction, dist = m
     k = i if direction > 0 else i + 1  # we're heading from node k of way wi toward k + direction
@@ -409,6 +445,7 @@ class RoadMap:
     stop, signal = self._walk(wi, k, direction, dist, lookahead, path)
     self.light = self._my_stop_on(path, lookahead, MY_STOP_ANGLE_ROAD, self.my_lights)
     self._set_hold(path, lookahead, MY_STOP_ANGLE_ROAD)
+    self.curve = curve_ahead(path, v_ref=self.v_ref)
     mine = self._my_stop_on(path, lookahead, MY_STOP_ANGLE_ROAD)
     if mine is not None and (stop is None or mine.dist < stop.dist):
       stop = mine
@@ -503,7 +540,8 @@ class RoadMap:
 
 def write_status(stop: StopAhead | None, signal: float | None, path: str = MAP_STOP_PATH,
                  light: StopAhead | None = None, hold: StopAhead | None = None, hold_before: float | None = None,
-                 hold_max_mph: float | None = None, hold_zone: bool = False) -> None:
+                 hold_max_mph: float | None = None, hold_zone: bool = False,
+                 curve: tuple[float, float] | None = None) -> None:
   data = {'time': time.monotonic(), 'stop_dist': None if stop is None else round(stop.dist, 1),
           'stop_sure': bool(stop and stop.sure), 'node': None if stop is None else stop.node,
           'signal_dist': None if signal is None else round(signal, 1),
@@ -511,7 +549,9 @@ def write_status(stop: StopAhead | None, signal: float | None, path: str = MAP_S
           'hold_dist': None if hold is None else round(hold.dist, 1),  # a hold-speed spot ahead ...
           'hold_before': hold_before,  # ... held this many m before it ...
           'hold_max_mph': hold_max_mph,  # ... at most this fast (None: the speed you arrive with)
-          'hold_zone': hold_zone}  # True: inside a hold with a start point (hold_dist: straight-line m to its point)
+          'hold_zone': hold_zone,  # True: inside a hold with a start point (hold_dist: straight-line m to its point)
+          'curve_dist': None if curve is None else round(curve[0], 1),  # the bend ahead on the map's road ...
+          'curve_radius': None if curve is None else round(curve[1], 1)}  # ... and how tight
   tmp = f"{path}.tmp"
   try:
     with open(tmp, 'w') as f:

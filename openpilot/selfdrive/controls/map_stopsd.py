@@ -223,19 +223,20 @@ def main():
       if sm.seen['modelV2'] and sm.alive['modelV2']:
         pos = sm['modelV2'].position
         model_xy = list(zip(pos.x, pos.y, strict=False))  # follows bends, for your own stops when the map has no road
+      road_map.v_ref = max(float(sm['carState'].vEgo), 5.0) if sm.seen['carState'] else 13.0
       stop, signal = road_map.stops_ahead(gps.latitude, gps.longitude, bearing, model_xy=model_xy)
     except Exception:
       cloudlog.exception("map_stopsd: matching failed")
       stop, signal = None, None
-      road_map.light = road_map.hold = None
+      road_map.light = road_map.hold = road_map.curve = None
     zone = zones.update(gps.latitude, gps.longitude, bearing) if zones is not None else None
     if zone is not None:
       zh, zd = zone
       ms.write_status(stop, signal, light=road_map.light, hold=ms.StopAhead(zd, 'mine:' + zh.get('note', ''), True),
-                      hold_before=zd + 1.0, hold_max_mph=zh['max_mph'], hold_zone=True)
+                      hold_before=zd + 1.0, hold_max_mph=zh['max_mph'], hold_zone=True, curve=road_map.curve)
     else:
       ms.write_status(stop, signal, light=road_map.light, hold=road_map.hold, hold_before=road_map.hold_before,
-                      hold_max_mph=road_map.hold_max_mph)
+                      hold_max_mph=road_map.hold_max_mph, curve=road_map.curve)
     if now >= next_report or (stop is not None and stop.dist < 150):  # for drive logs: what the map saw
       next_report = now + 30.0
       cached = sum(ms.load_tile(t) is not None for t in tiles)

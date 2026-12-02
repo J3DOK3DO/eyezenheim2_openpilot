@@ -153,6 +153,10 @@ class DeveloperLayoutMici(NavScroller):
     self._map_stop_toggle = BigParamControl("map stop signs", "MapStopSigns",
                                             description="Also use OpenStreetMap's stop signs: confirms the stop when the car's " +
                                                         "camera misses the sign, and starts slowing gently earlier.")
+    self._curve_toggle = BigParamControl("ease off for curves", "CurveSpeedLimit",
+                                         description="Slow down before bends so they're taken gently (sideways " +
+                                                     "force under 1.5 m/s2), using the map's road shape or the model's " +
+                                                     "path. Under 56 mph only; it never speeds the car up.")
     self._learn_stops_toggle = BigParamControl("learn stops", "LearnStopSigns",
                                                description="With map stop signs on: a full stop right after the car's " +
                                                            "camera sees a stop sign becomes one of your stops, and a wait first " +
@@ -207,6 +211,7 @@ class DeveloperLayoutMici(NavScroller):
       self._stop_line_assist_toggle,
       self._stop_sign_toggle,
       self._map_stop_toggle,
+      self._curve_toggle,
       self._learn_stops_toggle,
       self._habits_toggle,
       self._upload_toggle,
@@ -235,6 +240,7 @@ class DeveloperLayoutMici(NavScroller):
       ("StopLineAssist", self._stop_line_assist_toggle),
       ("CaliforniaStop", self._stop_sign_toggle),
       ("MapStopSigns", self._map_stop_toggle),
+      ("CurveSpeedLimit", self._curve_toggle),
       ("LearnStopSigns", self._learn_stops_toggle),
       ("RecordBrakingHabits", self._habits_toggle),
       ("BlindspotUpload", self._upload_toggle),

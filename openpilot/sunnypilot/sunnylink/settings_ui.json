@@ -2075,6 +2075,12 @@
               "description": "Use OpenStreetMap's stop signs too: a stop sign on your road confirms the stop even when the car's camera misses it, and the car starts slowing gently earlier, to about 7 mph before the sign. The full stop is still made where the driving model plans it. Downloads small map tiles for the roads you drive (needs internet the first time)."
             },
             {
+              "key": "CurveSpeedLimit",
+              "widget": "toggle",
+              "title": "Ease Off for Curves",
+              "description": "Slow down before bends so they're taken gently (sideways force kept under 1.5 m/s2), using the road shape from the map (sees bends up to ~300 m ahead, even over a crest) or the model's path. Only under 56 mph, eased in gently, and it never speeds the car up. Needs Stop Line Assist and Experimental Mode."
+            },
+            {
               "key": "LearnStopSigns",
               "widget": "toggle",
               "title": "Learn Stop Signs and Lights",

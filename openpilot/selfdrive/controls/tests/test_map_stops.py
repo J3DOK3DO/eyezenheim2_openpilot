@@ -611,3 +611,86 @@ def test_hold_zone_with_a_top_speed_settles_there(monkeypatch):
     v = max(v + acc * 0.05, 0.0)
   assert max(acc for _, acc in out[20:]) <= sla.HOLD_CATCH_UP + 1e-6  # gently
   assert 12.0 < v * 2.237 < 13.6 and max(x for x, _ in out) * 2.237 < 13.6  # up to 13 mph, never past it
+
+
+def _arc_path(bend_at=150.0, radius=30.0, turn_deg=90.0, after=150.0, step=5.0):
+  """The walked road path [(lat, lon, along)]: straight north `bend_at` m, a bend of `radius` m, then straight on."""
+  import math
+  pts, x, y, h, along = [], 0.0, 0.0, 0.0, 0.0
+  def add():
+    pts.append((LAT0 + y / ms.M_PER_DEG_LAT, LON0 + x / (ms.M_PER_DEG_LON * math.cos(math.radians(LAT0))), along))
+  add()
+  for seg_len, dh in ((bend_at, 0.0), (radius * math.radians(turn_deg), math.radians(turn_deg)), (after, 0.0)):
+    n = max(int(seg_len / step), 1)
+    for _ in range(n):
+      h += dh / n
+      x += math.sin(h) * seg_len / n
+      y += math.cos(h) * seg_len / n
+      along += seg_len / n
+      add()
+  return pts
+
+
+def test_curve_ahead_finds_the_bend_on_the_map_road():
+  c = ms.curve_ahead(_arc_path(150.0, 30.0), v_ref=11.6)
+  assert c is not None and 140.0 < c[0] < 200.0 and 20.0 < c[1] < 45.0
+  assert ms.curve_ahead(_arc_path(150.0, 400.0, 20.0), v_ref=11.6) is None  # a sweeper that 26 mph takes easily
+  assert ms.curve_ahead(_arc_path(150.0, 30.0, 0.0), v_ref=11.6) is None  # straight
+
+
+def _curve_assist(monkeypatch, status):
+  monkeypatch.setattr(sla, "Params", lambda: SimpleNamespace(
+    get_bool=lambda k: k in ("StopLineAssist", "MapStopSigns", "CurveSpeedLimit")))
+  clock = [1000.0]
+  monkeypatch.setattr(sla, "read_map_stop", lambda now: None if status is None else dict(status, time=1000.0))
+  return sla.StopLineAssist(0.05), clock
+
+
+def test_eases_off_for_a_bend_the_map_sees_over_a_crest(monkeypatch):
+  # 26 mph, a 30 m-radius bend 150 m ahead that the model can't see yet (straight model path)
+  a, clock = _curve_assist(monkeypatch, {'stop_dist': None, 'stop_sure': False, 'curve_dist': 150.0, 'curve_radius': 30.0})
+  v, odo, out = 26 / 2.237, 0.0, []
+  while odo < 150.0:
+    clock[0] += 0.05
+    a._update_map(v, now=clock[0])
+    acc = a.update(_sm(*_cruise(v)), v, 0.3)  # the model wants a little more speed, like on that hill
+    out.append((150.0 - odo, v, acc))
+    odo += v * 0.05
+    v = max(v + acc * 0.05, 0.0)
+  v_ok = (sla.CURVE_LAT_ACCEL * 30.0) ** 0.5
+  assert v < v_ok + 0.4  # into the bend at ~15 mph, sideways force ~1.5 m/s2
+  assert min(p[2] for p in out) > -0.8  # eased off gently from far out, no hard braking
+  first = next(p for p in out if p[2] < 0.0)
+  assert first[0] > 60.0
+
+
+def test_curve_from_the_model_path_without_the_map(monkeypatch):
+  a, clock = _curve_assist(monkeypatch, None)
+  v = 26 / 2.237
+  vp = np.full_like(T, v)
+  yr = np.where((T > 2.0) & (T < 4.0), v / 30.0, 0.0)  # a 30 m bend 2-4 s ahead
+  model = SimpleNamespace(velocity=SimpleNamespace(x=list(vp), t=list(T)), position=SimpleNamespace(x=list(v * T)),
+                          orientationRate=SimpleNamespace(z=list(yr)))
+  sm = dict(_sm(*_cruise(v)), modelV2=model)
+  out = None
+  for _ in range(40):
+    clock[0] += 0.05
+    out = a.update(sm, v, 0.3)
+  assert out < -0.5  # easing off for it
+
+
+def test_no_curve_slowdown_on_straights_or_at_freeway_speed(monkeypatch):
+  a, clock = _curve_assist(monkeypatch, {'stop_dist': None, 'stop_sure': False, 'curve_dist': 150.0, 'curve_radius': 30.0})
+  out = []
+  for _ in range(60):
+    clock[0] += 0.05
+    a._update_map(29.0, now=clock[0])
+    out.append(a.update(_sm(*_cruise(29.0)), 29.0, 0.2))  # 65 mph: left alone
+  assert all(abs(o - 0.2) < 1e-6 for o in out)
+  a, clock = _curve_assist(monkeypatch, {'stop_dist': None, 'stop_sure': False})
+  out = []
+  for _ in range(60):
+    clock[0] += 0.05
+    a._update_map(11.6, now=clock[0])
+    out.append(a.update(_sm(*_cruise(11.6)), 11.6, 0.2))  # no bend: nothing
+  assert all(abs(o - 0.2) < 1e-6 for o in out)
