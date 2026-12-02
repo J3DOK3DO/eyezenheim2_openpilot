@@ -14,6 +14,7 @@ file named `off` next to it.
 - the files stay where they are: the card still frees space by deleting the oldest drives when it's full
 """
 import argparse
+import fcntl
 import json
 import os
 import signal
@@ -31,6 +32,7 @@ REMOTE = 'gdrive'
 FOLDER = 'comma-dashcam'
 MARKER = '.uploaded'
 STATUS_PATH = '/dev/shm/blindspot_upload.json'
+LOCK_PATH = '/dev/shm/blindspot_upload.lock'
 SKIP = ('*.partial', '*_start.txt', '.*')
 
 
@@ -96,9 +98,25 @@ class Stopped(Exception):
 
 
 def upload_all(out_dir: Path, active_s: float | None = None, run=None, status_path: str = STATUS_PATH,
-               is_enabled=enabled, **rclone_kw) -> bool | None:
+               is_enabled=enabled, lock_path: str = LOCK_PATH, **rclone_kw) -> bool | None:
   """Upload every pending folder. True: all done, False: one failed (tried again next time), None: nothing to do.
-  `run(cmd)` returns rclone's exit code (tests swap it). SIGTERM (the car drove off) stops it between or mid-file."""
+  `run(cmd)` returns rclone's exit code (tests swap it). SIGTERM (the car drove off) stops it between or mid-file.
+  Another upload already running: None, it does the work."""
+  # one upload at a time: two copying the same folder can leave duplicate files on Google Drive (it allows two files
+  # with the same name). The lock goes with the process, so a crash or power cut never leaves it stuck.
+  try:
+    lock = open(lock_path, 'w')
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+  except OSError:
+    cloudlog.info("blindspot upload: another upload is running, leaving it to that one")
+    return None
+  try:
+    return _upload_all(out_dir, active_s, run, status_path, is_enabled, rclone_kw)
+  finally:
+    lock.close()
+
+
+def _upload_all(out_dir, active_s, run, status_path, is_enabled, rclone_kw) -> bool | None:
   dirs = pending(out_dir, active_s)
   if not dirs:
     return None
@@ -163,7 +181,8 @@ def main():
   dirs = pending(out_dir, active_s=10.0)
   print(f"{len(dirs)} recording(s) to upload from {out_dir}: {', '.join(d.name for d in dirs) or '-'}")
   if not args.list:
-    print({True: "all uploaded", False: "some failed, see /dev/shm/blindspot_upload.json", None: "nothing to do"}[
+    print({True: "all uploaded", False: "some failed, see /dev/shm/blindspot_upload.json",
+           None: "nothing to do, or another upload is already running (cat /dev/shm/blindspot_upload.json)"}[
       upload_all(out_dir, active_s=10.0)])
 
 
