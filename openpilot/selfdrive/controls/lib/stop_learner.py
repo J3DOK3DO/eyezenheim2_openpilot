@@ -1,4 +1,9 @@
-"""Learn stop signs from driving: where the car came to a full stop just after its camera saw a stop sign.
+"""Learn stop signs and traffic lights from driving.
+
+Stop signs: where the car came to a full stop just after its camera saw a stop sign.
+Traffic lights: where the car waited at least LIGHT_MIN_WAIT_S first in line (no car close in front) with no stop sign
+seen: a red light. The spot is where it was standing when it moved off, so a stop you corrected by hand teaches the
+right line. Who braked doesn't matter, the car or you.
 
 A stop counts as a sighting when all of these hold:
 - the car's Traffic Sign Recognition reported a stop sign (code 121) within the last SIGN_WITHIN_M metres
@@ -19,6 +24,9 @@ from pathlib import Path
 from openpilot.selfdrive.controls.lib import map_stops as ms
 
 LEARNED_PATH = ms.CACHE_DIR / 'learned_stops.json'  # candidates: [{"lat", "lon", "bearing", "drives", "first", "last"}]
+LEARNED_LIGHTS_PATH = ms.CACHE_DIR / 'learned_lights.json'  # light candidates, same layout
+LIGHT_MIN_WAIT_S = 5.0  # s stopped first in line: a red light (a stop sign is a second or two)
+LIGHT_MAX_WAIT_S = 240.0  # s: longer is parked or something else, not a light
 TSR_VERSION, TSR_STOP = 2, 121
 SIGN_WITHIN_M = 150.0  # the sign was seen at most this far back along the road
 SIGN_WITHIN_S = 30.0  # ... and this long ago
@@ -60,7 +68,7 @@ def save_candidates(cands: list[dict], path: Path = LEARNED_PATH) -> None:
 
 
 def record_sighting(lat: float, lon: float, bearing: float, drive: str, cands_path: Path = LEARNED_PATH,
-                    mine_path: Path = ms.MY_STOPS_PATH, now: float | None = None) -> str:
+                    mine_path: Path = ms.MY_STOPS_PATH, now: float | None = None, what: str = "stop") -> str:
   """Add a sighting. Returns 'new', 'seen' (same drive again: no change), 'counted', or 'learned' (now your own stop)."""
   now = time.time() if now is None else now
   cands = load_candidates(cands_path)
@@ -87,8 +95,11 @@ def record_sighting(lat: float, lon: float, bearing: float, drive: str, cands_pa
   if len(match['drives']) >= CONFIRM_DRIVES:
     cands.remove(match)
     save_candidates(cands, cands_path)
-    ms.add_my_stop(match['lat'], match['lon'], match['bearing'],
-                   f"learned {time.strftime('%Y-%m-%d', time.localtime(now))}", path=mine_path)
+    note = f"learned {time.strftime('%Y-%m-%d', time.localtime(now))}"
+    if what == "light":
+      ms.add_my_light(match['lat'], match['lon'], match['bearing'], note, path=mine_path)
+    else:
+      ms.add_my_stop(match['lat'], match['lon'], match['bearing'], note, path=mine_path)
     return 'learned'
   save_candidates(cands, cands_path)
   return 'counted'
@@ -106,7 +117,8 @@ def signal_near(lat: float, lon: float, signals: list[tuple[float, float]]) -> b
 
 
 class StopLearner:
-  """Fed the car's state ~10x a second; reports a sighting at each full stop that follows a camera stop sign."""
+  """Fed the car's state ~10x a second. update() returns 'sign' at each full stop that follows a camera stop sign, and
+  'light' when the car moves off after waiting first in line at what looks like a red light; else None."""
 
   def __init__(self, drive: str):
     self.drive = drive
@@ -117,9 +129,10 @@ class StopLearner:
     self.moved_since_stop = False
     self.stopped_since: float | None = None
     self.done_this_stop = False
+    self.stop_kind: str | None = None  # this stop: 'sign', or a light candidate ('wait'), or nothing to learn (None)
+    self.lead_while_stopped = False
 
-  def update(self, now: float, v_ego: float, tsr_raw: bytes | None, lead_close: bool) -> bool:
-    """True once per full stop that should count (the caller checks GPS, signals and known stops)."""
+  def update(self, now: float, v_ego: float, tsr_raw: bytes | None, lead_close: bool) -> str | None:
     if self.t is not None:
       self.odo += max(0.0, v_ego) * max(0.0, min(now - self.t, 1.0))
     self.t = now
@@ -128,12 +141,17 @@ class StopLearner:
     if v_ego >= MOVING_V:
       self.moved_since_stop = True
     if v_ego > STOP_V:
-      self.stopped_since = None
-      self.done_this_stop = False
-      return False
+      out = None
+      if self.stopped_since is not None and self.stop_kind == 'wait' and not self.lead_while_stopped:
+        waited = now - self.stopped_since
+        if LIGHT_MIN_WAIT_S <= waited <= LIGHT_MAX_WAIT_S:
+          out = 'light'  # moved off after a wait first in line: the spot it stood on (the caller kept it)
+      self.stopped_since, self.done_this_stop, self.stop_kind, self.lead_while_stopped = None, False, None, False
+      return out
     self.stopped_since = self.stopped_since if self.stopped_since is not None else now
+    self.lead_while_stopped |= lead_close
     if self.done_this_stop or now - self.stopped_since < STOP_HOLD_S:
-      return False
+      return None
     self.done_this_stop = True
     approached = self.moved_since_stop
     self.moved_since_stop = False
@@ -141,4 +159,11 @@ class StopLearner:
                    now - self.sign_t <= SIGN_WITHIN_S)
     if sign_recent:
       self.sign_odo = None  # one sign, one stop
-    return approached and sign_recent and not lead_close
+    if not approached or lead_close:
+      self.stop_kind = None
+      return None
+    if sign_recent:
+      self.stop_kind = 'sign'
+      return 'sign'
+    self.stop_kind = 'wait'  # maybe a red light: decided when we move off
+    return None

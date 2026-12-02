@@ -153,10 +153,11 @@ class DeveloperLayoutMici(NavScroller):
     self._map_stop_toggle = BigParamControl("map stop signs", "MapStopSigns",
                                             description="Also use OpenStreetMap's stop signs: confirms the stop when the car's " +
                                                         "camera misses the sign, and starts slowing gently earlier.")
-    self._learn_stops_toggle = BigParamControl("learn stop signs", "LearnStopSigns",
-                                               description="With map stop signs on: where you come to a full stop just " +
-                                                           "after the car's camera sees a stop sign, on two different drives, " +
-                                                           "it's saved as one of your stops.")
+    self._learn_stops_toggle = BigParamControl("learn stops", "LearnStopSigns",
+                                               description="With map stop signs on: a full stop right after the car's " +
+                                                           "camera sees a stop sign becomes one of your stops, and a wait first " +
+                                                           "in line at a red light teaches where its line is (each after two " +
+                                                           "drives). Your own braking counts too.")
     self._upload_toggle = BigParamControl("dashcam upload", "BlindspotUpload",
                                           description="Upload the camera's drives to Google Drive when parked on home " +
                                                       "Wi-Fi (not a phone hotspot). Needs rclone set up: see the blindspot README.")

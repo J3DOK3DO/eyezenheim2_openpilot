@@ -65,6 +65,14 @@ WET_HORIZON_STOP_RATIO = 0.5
 # LIGHT_HARD_GAP before the model's own stop point (the model would stop there anyway).
 LIGHT_COMFORT_DECEL = 1.6  # m/s2
 LIGHT_HARD_GAP = 1.0  # m
+# A traffic light you've waited at (learned by map_stopsd: where you stood, first in line). When the model stops for a
+# light and its stop point is within LEARNED_LIGHT_MATCH of that line, aim for your line instead of ~5 m short of the
+# model's point. Still never past the model's own stop point (LIGHT_HARD_GAP): it can only make the stop earlier.
+LEARNED_LIGHT_MATCH = 25.0  # m
+LEARNED_LIGHT_MARGIN = 0.5  # m short of where you stood
+GREEN_LOOK_S, GREEN_SPEEDUP = 2.0, 0.5  # s, m/s: the model planning this much faster this soon means green
+LEARNED_LIGHT_LATCH = 35.0  # m: from this close, hold the stop at your line (the model would creep on to its own point
+#                             at walking pace); let go as soon as the model stops planning to stop (it turned green)
 
 # rolling stops (stop signs): the model slows below ROLL_V close ahead and drives on
 ROLL_V = 2.6  # m/s: planned minimum speed that counts as a rolling stop
@@ -200,6 +208,7 @@ class StopLineAssist:
     self.tsr_mono = 0
     self.map_enabled = self.params.get_bool("MapStopSigns")
     self.map_stop_at: float | None = None  # odometer position of the mapped stop sign ahead
+    self.map_light_at: float | None = None  # odometer position of the line at a learned traffic light ahead
     self.map_time = 0.0
     self.map_next_read = 0.0
     self.map_driving = False  # the current command is the map slowdown: firm up gently
@@ -208,6 +217,7 @@ class StopLineAssist:
     self.map_mine = False  # the map stop ahead is one of your own (precise)
     self.map_logged = False  # the map slowdown's start has been logged
     self.sign_mine = False  # the latched stop is at your own mark: steady light braking, not the tail
+    self.sign_light = False  # the latched stop is your line at a traffic light: let go if the model drives on (green)
     self.map_node = ''
 
   # ------------------------------------------------------------ triggers
@@ -246,21 +256,27 @@ class StopLineAssist:
     decel = max(end_decel, HORIZON_DECEL_FLOOR)
     return float(x[-1]) + v_end * v_end / (2.0 * decel)
 
+  def _model_stop_x(self, v_ego: float, v, x, t=None) -> float | None:
+    """Where the model plans to come to a full stop (a light or a line), or None."""
+    stopped = np.nonzero(v < STOP_V)[0]
+    if stopped.size:
+      return float(x[stopped[0]])
+    return (self._horizon_stop_x(v_ego, v, x, t, WET_HORIZON_STOP_V, WET_HORIZON_STOP_RATIO) if self.wet else
+            self._horizon_stop_x(v_ego, v, x, t))
+
   def _full_stop_target(self, sm, v_ego: float, v, x, t=None) -> float | None:
     """Decel to stop before a light/line the model already plans to stop at."""
     if v_ego < MIN_SPEED:
       return None
-    stopped = np.nonzero(v < STOP_V)[0]
-    if stopped.size:
-      stop_x = float(x[stopped[0]])
-    else:
-      stop_x = (self._horizon_stop_x(v_ego, v, x, t, WET_HORIZON_STOP_V, WET_HORIZON_STOP_RATIO) if self.wet else
-                self._horizon_stop_x(v_ego, v, x, t))
-      if stop_x is None:
-        return None
+    stop_x = self._model_stop_x(v_ego, v, x, t)
+    if stop_x is None:
+      return None
     if self._lead_before(sm, stop_x):
       return None
     target = max(MIN_TARGET_DIST, STOP_FRACTION * stop_x - STOP_MARGIN)
+    line = None if self.map_light_at is None else self.map_light_at - self.odo
+    if line is not None and line > 0.0 and abs(line - stop_x) <= LEARNED_LIGHT_MATCH:
+      target = max(MIN_TARGET_DIST, line - LEARNED_LIGHT_MARGIN)  # your line at this light
     if -v_ego * v_ego / (2.0 * target) > (WET_ENGAGE_DECEL if self.wet else ENGAGE_DECEL):
       return None
     comfort = min(WET_LIGHT_COMFORT_DECEL if self.wet else LIGHT_COMFORT_DECEL, _tail_a(v_ego))  # eases off in the last ~7 mph like the stop-sign tail
@@ -306,7 +322,7 @@ class StopLineAssist:
   def _update_map(self, v_ego: float, now: float | None = None) -> None:
     """Take the latest map stop as an odometer position, so it moves smoothly between the once-a-second updates."""
     if not self.map_enabled:
-      self.map_stop_at = None
+      self.map_stop_at = self.map_light_at = None
       return
     now = time.monotonic() if now is None else now
     if now < self.map_next_read:
@@ -314,11 +330,13 @@ class StopLineAssist:
     self.map_next_read = now + MAP_READ_EVERY
     d = read_map_stop(now)
     if d is None:
-      self.map_stop_at = None
+      self.map_stop_at = self.map_light_at = None
       return
     if d['time'] == self.map_time:
       return
     self.map_time = d['time']
+    late = max(v_ego, 0.0) * max(now - float(d['time']), 0.0)
+    self.map_light_at = None if d.get('light_dist') is None else self.odo + float(d['light_dist']) - late
     if d.get('stop_dist') is not None and d.get('stop_sure'):
       self.map_stop_at = self.odo + float(d['stop_dist']) - max(v_ego, 0.0) * max(now - float(d['time']), 0.0)
       self.map_node = str(d.get('node') or '')
@@ -386,6 +404,10 @@ class StopLineAssist:
       remaining = self.sign_stop_at - self.odo
       self.latch_t += self.dt
       overshot = remaining < -OVERSHOOT_RELEASE and v_ego > STANDSTILL_V
+      if self.sign_light and self._model_speeding_up(v, t, v_ego):
+        self.sign_stop_at = None  # the light turned green: the model no longer stops, neither do we
+        cloudlog.info("stop_line_assist: light stop let go, the model drives on (green)")
+        return None
       if self._lead_before(sm, max(remaining, 0.0)) or overshot or self.latch_t > LATCH_TIMEOUT:
         self.sign_stop_at = None
         self.cooldown_until = self.odo + COOLDOWN_DIST
@@ -399,6 +421,15 @@ class StopLineAssist:
         return HOLD_ACCEL
       self.hold_t = 0.0
       return _mine_decel(v_ego, remaining) if self.sign_mine else _sign_decel(v_ego, remaining)
+
+    line = None if self.map_light_at is None else self.map_light_at - self.odo
+    if line is not None and MIN_TARGET_DIST < line <= LEARNED_LIGHT_LATCH and v_ego > MIN_SPEED:
+      stop_x = self._model_stop_x(v_ego, v, x, t)
+      if stop_x is not None and abs(line - stop_x) <= LEARNED_LIGHT_MATCH and not self._lead_before(sm, line):
+        dist = max(line - LEARNED_LIGHT_MARGIN, MIN_TARGET_DIST)
+        self._latch(dist, f"your line at this light (model's stop {stop_x:.0f} m)", v_ego)
+        self.sign_mine = self.sign_light = True
+        return _mine_decel(v_ego, dist)
 
     full = self._full_stop_target(sm, v_ego, v, x, t)
     if full is not None:
@@ -428,9 +459,18 @@ class StopLineAssist:
 
   def _latch(self, dist: float, source: str, v_ego: float) -> None:
     self.sign_stop_at = self.odo + dist
-    self.sign_mine = False
+    self.sign_mine = self.sign_light = False
     self.hold_t = self.latch_t = 0.0
     cloudlog.info(f"stop_line_assist: stop-sign stop {dist:.1f} m ahead at {v_ego * 2.237:.0f} mph, from {source}")
+
+  @staticmethod
+  def _model_speeding_up(v, t, v_ego: float) -> bool:
+    """The model plans to go faster in the next 2 s: at a light, it turned green. (Creeping on toward its own stop
+    point at walking pace is not speeding up, so that doesn't let go of your line.)"""
+    if v.size == 0:
+      return False
+    ahead = float(np.interp(GREEN_LOOK_S, t, v)) if t is not None and len(t) == len(v) else float(v[-1])
+    return ahead > v_ego + GREEN_SPEEDUP
 
   @staticmethod
   def _model_slowing(v, v_ego: float) -> bool:

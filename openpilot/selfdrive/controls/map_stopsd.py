@@ -8,8 +8,9 @@ Tiles around us that aren't cached yet (or are a month old) are fetched from the
 one at a time, with a back-off after failures, so a slow or missing network never holds anything up; until a tile
 arrives there's simply no map stop (the assist then works as before).
 
-With LearnStopSigns on it also learns stop signs as you drive (controls/lib/stop_learner.py): a full stop right after
-the car's camera saw a stop sign, on two different drives, becomes one of your own stops.
+With LearnStopSigns on it also learns as you drive (controls/lib/stop_learner.py): a full stop right after the car's
+camera saw a stop sign, on two different drives, becomes one of your own stops; a wait first in line with no stop sign
+(a red light), on two drives, becomes one of your lights, so the stop for that light ends at your line.
 """
 import secrets
 import threading
@@ -76,10 +77,14 @@ def tiles_around(lat: float, lon: float) -> list[tuple[int, int]]:
 
 
 def my_stops_mtime() -> float:
-  try:
-    return ms.MY_STOPS_PATH.stat().st_mtime
-  except OSError:
-    return 0.0
+  """Changes when your stops or lights change (added, learned, removed)."""
+  t = 0.0
+  for path in (ms.MY_STOPS_PATH, ms.MY_LIGHTS_PATH):
+    try:
+      t += path.stat().st_mtime
+    except OSError:
+      pass
+  return t
 
 
 def map_points(road_map, lat: float, lon: float, kind: str, within: float = 200.0) -> list[tuple[float, float]]:
@@ -93,6 +98,22 @@ def map_points(road_map, lat: float, lon: float, kind: str, within: float = 200.
       if sl.dist_m(lat, lon, la, lo) <= within:
         out.append((la, lo))
   return out
+
+
+def learn_light(fix, learner: sl.StopLearner, road_map, bearing: float | None) -> None:
+  """Moved off after waiting first in line, no stop sign seen: a red light. `fix` is (lat, lon) where we stood."""
+  if bearing is None or fix is None:
+    return
+  lat, lon = fix
+  mine = road_map.my_stops if road_map is not None else ms.load_my_stops()
+  if sl.known_near(lat, lon, bearing, mine, map_points(road_map, lat, lon, 'stop')):
+    return  # a stop sign (the camera missed it this time), not a light
+  lights = road_map.my_lights if road_map is not None else ms.load_my_lights()
+  if sl.known_near(lat, lon, bearing, lights, []):
+    return  # already learned
+  result = sl.record_sighting(lat, lon, bearing, learner.drive, cands_path=sl.LEARNED_LIGHTS_PATH,
+                              mine_path=ms.MY_LIGHTS_PATH, what="light")
+  cloudlog.info(f"map_stopsd: traffic light wait at {lat:.6f}, {lon:.6f} heading {bearing:.0f}: {result}")
 
 
 def learn_stop(sm, learner: sl.StopLearner, road_map, bearing: float | None) -> None:
@@ -122,6 +143,7 @@ def main():
   bearing: float | None = None
   mine_mtime = -1.0
   params_learn = params.get_bool("LearnStopSigns")
+  stopped_fix: tuple[float, float] | None = None
   next_report = 0.0
   next_t = time.monotonic()
   while True:
@@ -131,11 +153,20 @@ def main():
       lead = sm['radarState'].leadOne if sm.seen['radarState'] else None
       lead_close = bool(lead is not None and lead.status and lead.dRel < sl.LEAD_NEAR_M)
       tsr = bytes(sm[TSR_SERVICE]) if sm.updated[TSR_SERVICE] else None
-      if learner.update(now, sm['carState'].vEgo, tsr, lead_close):
-        try:
+      v_ego = sm['carState'].vEgo
+      gps = sm['gpsLocationExternal']
+      if v_ego <= sl.STOP_V and sm.seen['gpsLocationExternal'] and gps.hasFix and gps.horizontalAccuracy <= sl.MAX_ACCURACY:
+        stopped_fix = (gps.latitude, gps.longitude)  # where we stand (the line, at a light we waited at)
+      elif v_ego > 2.0:
+        stopped_fix = None
+      kind = learner.update(now, v_ego, tsr, lead_close)
+      try:
+        if kind == 'sign':
           learn_stop(sm, learner, road_map, bearing)
-        except Exception:
-          cloudlog.exception("map_stopsd: learning a stop failed")
+        elif kind == 'light':
+          learn_light(stopped_fix, learner, road_map, bearing)
+      except Exception:
+        cloudlog.exception("map_stopsd: learning failed")
     if now < next_t:
       continue
     params_learn = params.get_bool("LearnStopSigns")
@@ -156,7 +187,7 @@ def main():
     if road_map is None or set(tiles) != set(loaded) or fetcher.updated.is_set() or mtime != mine_mtime:
       fetcher.updated.clear()
       data = [d for d in (ms.load_tile(t) for t in tiles) if d is not None]
-      road_map, loaded, mine_mtime = ms.RoadMap(data, ms.load_my_stops()), tiles, mtime
+      road_map, loaded, mine_mtime = ms.RoadMap(data, ms.load_my_stops(), ms.load_my_lights()), tiles, mtime
     try:
       model_xy = None
       if sm.seen['modelV2'] and sm.alive['modelV2']:
@@ -166,7 +197,8 @@ def main():
     except Exception:
       cloudlog.exception("map_stopsd: matching failed")
       stop, signal = None, None
-    ms.write_status(stop, signal)
+      road_map.light = None
+    ms.write_status(stop, signal, light=road_map.light)
     if now >= next_report or (stop is not None and stop.dist < 150):  # for drive logs: what the map saw
       next_report = now + 30.0
       cached = sum(ms.load_tile(t) is not None for t in tiles)

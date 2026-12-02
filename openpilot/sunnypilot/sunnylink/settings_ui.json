@@ -2077,8 +2077,8 @@
             {
               "key": "LearnStopSigns",
               "widget": "toggle",
-              "title": "Learn Stop Signs",
-              "description": "Where you come to a full stop just after the car's camera sees a stop sign (no car stopped right in front, no traffic light on the map), on two different drives, it's saved as one of your own stops and the car slows for it from then on. List or remove them on the comma with the map_stops list / remove commands.",
+              "title": "Learn Stop Signs and Lights",
+              "description": "Where you come to a full stop just after the car's camera sees a stop sign (no car stopped right in front, no traffic light on the map), on two different drives, it's saved as one of your own stops and the car slows for it from then on. Where you wait first in line at a red light on two drives, it learns where you stand, and when the model stops for that light it stops at your line (never further than the model would, and it lets go as soon as the light turns green). Your own braking counts too. List or remove them on the comma with the map_stops list / remove / remove-light commands.",
               "enablement": [
                 {
                   "type": "param",

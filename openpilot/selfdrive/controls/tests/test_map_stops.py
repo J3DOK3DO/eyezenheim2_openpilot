@@ -367,3 +367,71 @@ def test_uphill_and_flat_unchanged(monkeypatch):
   up, a1 = _approach_hill(monkeypatch, 13.4, 220.0, 0.08)
   assert a0.downhill == 0.0 and a1.downhill == 0.0
   assert [round(p[2], 3) for p in flat[:200]] == [round(p[2], 3) for p in _approach(monkeypatch, 13.4, 220.0)[:200]]
+
+
+def test_learned_light_ahead_is_reported():
+  lat0, lon0 = 45.0, -93.0
+  light = {'lat': lat0 + 60 / ms.M_PER_DEG_LAT, 'lon': lon0, 'bearing': 0.0, 'note': 'learned'}
+  rm = ms.RoadMap([], [], [light])
+  stop, _ = rm.stops_ahead(lat0, lon0, 0.0)
+  assert stop is None and rm.light is not None and abs(rm.light.dist - 60) < 1.0
+  rm.stops_ahead(lat0, lon0, 180.0)
+  assert rm.light is None  # driving away from it
+
+
+def _red_light_run(monkeypatch, light_dist, model_stop=100.0):
+  """30 mph; the model plans a steady stop for a red light `model_stop` m ahead. Returns where we stop."""
+  status = {'stop_dist': None, 'stop_sure': False}
+  if light_dist is not None:
+    status['light_dist'] = light_dist
+  a, clock = _assist(monkeypatch, status)
+  v, odo = 13.4, 0.0
+  for _ in range(1200):
+    clock[0] += 0.05
+    a._update_map(v, now=clock[0])
+    left = max(model_stop - odo, 0.1)
+    a_req = v * v / (2.0 * left)  # the model's own steady stop
+    plan_v = np.maximum(v - a_req * T, 0.0)
+    plan_x = np.minimum(v * T - 0.5 * a_req * T * T, left)
+    plan_x[plan_v == 0.0] = left
+    acc = a.update(_sm(plan_v, plan_x, T), v, -a_req)
+    odo += v * 0.05
+    v = max(v + acc * 0.05, 0.0)
+    if v == 0.0:
+      break
+  return odo
+
+
+def test_red_light_stops_at_your_line_never_past_the_model(monkeypatch):
+  plain = _red_light_run(monkeypatch, None)
+  yours = _red_light_run(monkeypatch, 98.0)  # you stood 2 m before the model's point
+  short = _red_light_run(monkeypatch, 90.0)  # your line 10 m before it (the model was stopping on the crosswalk)
+  far = _red_light_run(monkeypatch, 115.0)  # a line past the model's stop: the model wins
+  assert 96.0 < yours < 98.0  # at your line
+  assert 88.5 < short < 90.0
+  assert far <= plain + 0.5  # never past the model's own point
+
+
+def test_green_light_lets_go_of_your_line(monkeypatch):
+  a, clock = _assist(monkeypatch, {'stop_dist': None, 'stop_sure': False, 'light_dist': 90.0})
+  v, odo, green = 13.4, 0.0, False
+  for _ in range(1200):
+    clock[0] += 0.05
+    a._update_map(v, now=clock[0])
+    green = green or odo > 70.0  # it turns green 20 m before the line
+    if green:
+      plan_v = np.minimum(v + 1.0 * T, 13.4)
+      plan_x = np.cumsum(np.r_[0.0, np.diff(T) * plan_v[:-1]])
+      a_model = 1.0
+    else:
+      left = max(100.0 - odo, 0.1)
+      a_model = -v * v / (2.0 * left)
+      plan_v = np.maximum(v + a_model * T, 0.0)
+      plan_x = np.minimum(v * T + 0.5 * a_model * T * T, left)
+    acc = a.update(_sm(plan_v, plan_x, T), v, a_model)
+    odo += v * 0.05
+    v = max(v + acc * 0.05, 0.0)
+    if odo > 120.0:
+      break
+  assert odo > 120.0 and v > 3.0  # drove through on green, no stop at the learned line
+  assert a.sign_stop_at is None
