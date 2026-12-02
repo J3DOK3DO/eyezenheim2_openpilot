@@ -17,7 +17,8 @@ line the cameras up in one video on a PC.
 
 - the frames are copied as they are (no re-encoding): reading and writing ~450 MB per hour of driving
 - a file cut off by a power loss (no index) is read up to where it ends
-- longer than MAX_FRAMES (1 hour) continues in drive_<time>_2.avi, ... (AVI files are limited to 1-2 GB)
+- longer than MAX_FRAMES (1 hour) or MAX_BYTES (~45 min at 720p, ~20 at 1080p) continues in drive_<time>_2.avi, ... (AVI files
+  are limited to 1-2 GB)
 - the 1-minute files are deleted only after the joined file is complete, with every frame in it
 - a folder left half-done (the comma lost power mid-join) is joined again next time
 - with --unmount, unmounts the USB card at the end. While this runs (RUNNING_PATH), blindspotd leaves the card alone
@@ -39,7 +40,8 @@ from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 
 CAMERAS = ('left', 'rear', 'right')
 SEGMENT_RE = re.compile(r'^(?:(left|rear|right)_)?(\d{4})_(\d{6})\.avi$')
-MAX_FRAMES = 10 * 60 * 60  # 1 hour at 10 fps, ~450 MB
+MAX_FRAMES = 10 * 60 * 60  # 1 hour at 10 fps, ~450 MB at 480p
+MAX_BYTES = 950_000_000  # and under 1 GB per file whatever the size (720p ~1.3, 1080p ~3 GB an hour): AVI's limit
 RUNNING_PATH = '/dev/shm/blindspot_stitch.pid'
 STATUS_PATH = '/dev/shm/blindspot_stitch.json'
 
@@ -167,7 +169,7 @@ def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES, on_segment=None) -> 
 
 
 def _stitch_camera(rec_dir: Path, cam: str | None, segs: list[Path], start: str, max_frames: int,
-                   on_segment) -> tuple[list[Path], int, float]:
+                   on_segment, max_bytes: int | None = None) -> tuple[list[Path], int, float]:
   """One camera's files -> drive_<start>[_<cam>][_2].avi. Returns (files, frames, overall fps)."""
   suffix = f'_{cam}' if cam else ''
   outputs: list[Path] = []
@@ -188,7 +190,7 @@ def _stitch_camera(rec_dir: Path, cam: str | None, segs: list[Path], start: str,
       cloudlog.warning(f"blindspot stitch: skipping unreadable {seg}")
       continue
     for frame in frames:
-      if writer is None or writer.frames >= max_frames:
+      if writer is None or writer.frames >= max_frames or writer.f.tell() + len(frame) > (max_bytes or MAX_BYTES):
         if writer is not None:
           close_writer()
           seconds = 0.0

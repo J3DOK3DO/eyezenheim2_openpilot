@@ -80,3 +80,12 @@ def test_probe_round_trip():
   q = bytearray(p)
   struct.pack_into('<II', q, 18, 614400, 3072)
   assert probe_sizes(bytes(q)) == (614400, 3072)
+
+
+def test_biggest_wanted_size_the_camera_offers():
+  from openpilot.tools.blindspot.uvc_grab import pick_size
+  wanted = [(1920, 1080), (1280, 720), (640, 480)]
+  assert pick_size(wanted, {(640, 480): 1, (1280, 720): 3, (1920, 1080): 4}) == (1920, 1080)
+  assert pick_size(wanted, {(640, 480): 1, (1280, 720): 3}) == (1280, 720)
+  assert pick_size(wanted, {(640, 480): 1, (320, 240): 2}) == (640, 480)
+  assert pick_size(wanted, {(320, 240): 2}) is None

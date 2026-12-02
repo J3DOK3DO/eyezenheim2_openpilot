@@ -6,7 +6,7 @@ Recordings are video by default (BlindspotCamFormat 0: MJPEG .avi at 10 fps, wri
 and joined into one drive_<time>.avi per drive (stitch.py, in the background; 1-hour max per file) as soon as the car
 is in park for 2 s, since many commas lose power when the car turns off. Recording pauses in park and starts a new
 folder when you drive off. The driving screen shows "Saving video" / "Video saved" / "Card safe to pull"), the camera's JPEGs
-stored as they are, ~450 MB/hour, play in VLC), or 2 JPEG frames a second for detector tests (format 1, ~200 MB/hour).
+stored as they are, the biggest of 1920x1080 (~3 GB/hour), 1280x720 (~1.3 GB/hour) and 640x480 (~450 MB/hour) the camera offers, play in VLC), or 2 JPEG frames a second for detector tests (format 1, ~200 MB/hour).
 Sentry mode (BlindspotCamSentry): keeps recording in park and after the car turns off (the manager keeps blindspotd
 running offroad), an hour per folder, each finished hour joined in the background; stops below 12.2 V car battery for
 60 s (the comma itself shuts down at 11.8 V) or after 12 h (BlindspotSentryStopped, cleared on the next drive). Needs the comma and the hub powered with the car off.
@@ -80,7 +80,7 @@ comma four (USB-C)
             └─ rear camera    (inside the rear window, looking back)
 ```
 
-- Sonix 0c45:636b UVC webcams, MJPEG 640x480. AGNOS has no uvcvideo, so they're read over libusb
+- Sonix 0c45:636b UVC webcams, MJPEG 1920x1080, else 1280x720, else 640x480. AGNOS has no uvcvideo, so they're read over libusb
   (`tools/blindspot/uvc_grab.py`, `selfdrive/blindspot/blindspotd.py`).
 - Unpowered, the camera reset when streaming started and when the car started: power the hub.
 - The 12V socket should switch off with the car (check the splitter's display goes dark after parking).

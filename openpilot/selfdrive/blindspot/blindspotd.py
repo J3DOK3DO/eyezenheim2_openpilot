@@ -38,8 +38,9 @@ CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /dat
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'
 ACTIVE_S = 10.0  # joining skips a folder with a file written this recently: a recording still going (10 fps = 0.1 s)
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
-PREVIEW_SIZE = (320, 240)  # big enough to fill the driving screen on the blinker
-SIZE, FPS = (640, 480), 10
+PREVIEW_SIZE = (320, 240)  # big enough to fill the driving screen on the blinker (at 16:9: 320x180)
+# the biggest the camera offers of these: 1080p for the dashcam (plates, signs), else 720p, else 480p
+SIZES, FPS = ((1920, 1080), (1280, 720), (640, 480)), 10
 RECORD_FPS = 2.0  # frames mode
 VIDEO_SEGMENT = 60.0  # s per .avi file: a power cut loses at most the end of one file's index
 VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
@@ -92,6 +93,13 @@ def open_camera_node(vid: int, pid: int) -> bool:
   if not os.access(node, os.R_OK | os.W_OK):
     subprocess.run(['sudo', '-n', 'chmod', '666', node], check=False, timeout=5, capture_output=True)
   return os.access(node, os.R_OK | os.W_OK)
+
+
+def preview_size(cam_size: tuple[int, int] | None) -> tuple[int, int]:
+  """PREVIEW_SIZE's width, the camera's shape: 320x240 for 480p, 320x180 for 720p (the screen reads the size)."""
+  if not cam_size:
+    return PREVIEW_SIZE
+  return PREVIEW_SIZE[0], round(PREVIEW_SIZE[0] * cam_size[1] / cam_size[0])
 
 
 def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE) -> bytes | None:
@@ -249,6 +257,7 @@ def main():
   volt_filter = VoltageFilter()
   sentry_rearmed = False  # BlindspotSentryStopped cleared for this drive
   rec_started = 0.0
+  size: tuple[int, int] | None = None  # what the camera streams (1080p, else 720p, else 480p)
   park_since: float | None = None
   paused = False  # in park and this drive's video saved: wait for the next drive
   unsaved = False  # something recorded since the last save
@@ -362,8 +371,18 @@ def main():
         try:
           if not open_camera_node(vid, pid):
             raise LookupError("camera not on the bus")
-          cam = Camera(usb1, ctx, vid, pid, SIZE, FPS, asm, verbose=False)
+          cam = Camera(usb1, ctx, vid, pid, SIZES, FPS, asm, verbose=False)
           cam.start()
+          if cam.size != size:
+            if video is not None:  # another size mid-drive (a different camera plugged in): a new recording
+              try:
+                video.close()
+              except OSError:
+                pass
+              video, rec_dir = None, None
+            if size is not None or cam.size != SIZES[0]:
+              cloudlog.info(f"blindspotd: recording at {cam.size[0]}x{cam.size[1]}")
+            size = cam.size
           cam_opened_t = now
           if last_frame_t is not None:
             reconnects += 1
@@ -425,7 +444,7 @@ def main():
                 if video is not None:
                   video.close()
                   storage.trim(out_dir, on_card, keep=rec_dir)
-                video = MjpegAviWriter(rec_dir / f"{video_seg:04d}_{time.strftime('%H%M%S')}.avi", SIZE[0], SIZE[1], FPS, measure=True)
+                video = MjpegAviWriter(rec_dir / f"{video_seg:04d}_{time.strftime('%H%M%S')}.avi", size[0], size[1], FPS, measure=True)
                 video_seg += 1
                 video_end = now + VIDEO_SEGMENT
               # constant frame rate, so the video plays at real speed: the camera gives ~8-10 fps, so repeat the
@@ -460,9 +479,10 @@ def main():
             next_card_check = now + 30.0  # don't retry a failing card right away
           next_rec = now + 1.0 / RECORD_FPS
         if view and now >= next_preview:
-          if (rgba := preview_rgba(ensure_dht(frame))) is not None:
+          psize = preview_size(size)
+          if (rgba := preview_rgba(ensure_dht(frame), psize)) is not None:
             previews += 1
-            write_preview(rgba, previews)
+            write_preview(rgba, previews, psize)
           next_preview = now + 1.0 / PREVIEW_FPS
       if len(asm.frames) > 50:
         asm.frames = asm.frames[-1:]

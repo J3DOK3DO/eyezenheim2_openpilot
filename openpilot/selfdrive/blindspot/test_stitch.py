@@ -179,3 +179,14 @@ def test_one_bad_camera_keeps_its_files_and_the_others_join(tmp_path, monkeypatc
     stitch.stitch_dir(rec)
   names = sorted(p.name for p in rec.iterdir())
   assert "drive_100000_left.avi" in names and "rear_0000_100000.avi" in names
+
+
+def test_a_big_file_continues_in_the_next_before_1_gb(tmp_path, monkeypatch):
+  rec = tmp_path / "rec_00000001--20261202_100000"
+  rec.mkdir()
+  frames = [_jpeg(i) for i in range(30)]
+  _segment(rec / "0000_100000.avi", frames)
+  monkeypatch.setattr(stitch, "MAX_BYTES", 10 * len(frames[0]) + 2000)  # ~10 frames a file (720p: ~45 min)
+  out = stitch.stitch_dir(rec)
+  assert len(out) >= 3 and out[1].name == "drive_100000_2.avi"
+  assert sum((_frames(p) for p in out), []) == frames

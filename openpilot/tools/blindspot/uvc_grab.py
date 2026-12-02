@@ -59,6 +59,11 @@ def mjpeg_frames(extra: bytes) -> tuple[int | None, dict[tuple[int, int], int]]:
   return fmt_index, frames
 
 
+def pick_size(wanted: list[tuple[int, int]], offered) -> tuple[int, int] | None:
+  """The first size in `wanted` that the camera offers as MJPEG, else None."""
+  return next((s for s in wanted if s in offered), None)
+
+
 def packet_bytes(w_max_packet_size: int) -> int:
   """Bytes per (micro)frame of a high-speed isochronous endpoint: size bits 0-10 times (1 + extra transactions, bits 11-12)."""
   return (w_max_packet_size & 0x7FF) * (1 + ((w_max_packet_size >> 11) & 0x3))
@@ -187,8 +192,10 @@ def write_status(state: str, frames: int, last_frame_age: float | None, reconnec
 
 class Camera:
   """One open session with the camera: descriptors, probe/commit, streaming transfers feeding a FrameAssembler."""
-  def __init__(self, usb1, ctx, vid: int, pid: int, size: tuple[int, int], fps: int, asm: FrameAssembler, verbose: bool):
+  def __init__(self, usb1, ctx, vid: int, pid: int, size, fps: int, asm: FrameAssembler, verbose: bool):
+    """size: (w, h), or several in order of preference: the first one the camera offers is used (self.size)."""
     self.usb1, self.ctx, self.asm = usb1, ctx, asm
+    self.size: tuple[int, int] | None = None
     self.handle = ctx.openByVendorIDAndProductID(vid, pid)
     if self.handle is None:
       raise LookupError(f"camera {vid:04x}:{pid:04x} not found or not accessible (run with sudo)")
@@ -205,7 +212,7 @@ class Camera:
       self.close()  # release what was claimed, so the retry can open it again
       raise
 
-  def _setup(self, size: tuple[int, int], fps: int, verbose: bool):
+  def _setup(self, size, fps: int, verbose: bool):
     usb1, asm = self.usb1, self.asm
     vc_if, fmt_index, frames, alts, bulk_ep = None, None, {}, [], None
     for st in self.handle.getDevice().iterSettings():
@@ -226,8 +233,11 @@ class Camera:
             alts.append((st.getAlternateSetting(), ep.getAddress(), packet_bytes(ep.getMaxPacketSize())))
           elif kind == 2 and ep.getAddress() & 0x80:
             bulk_ep = ep.getAddress()
-    if self.vs_if is None or fmt_index is None or size not in frames:
-      raise ValueError(f"no MJPEG {size[0]}x{size[1]} on this camera; MJPEG sizes: {sorted(frames)}")
+    wanted = [tuple(size)] if isinstance(size[0], int) else [tuple(s) for s in size]
+    size = pick_size(wanted, frames)
+    if self.vs_if is None or fmt_index is None or size is None:
+      raise ValueError(f"no MJPEG {' or '.join(f'{w}x{h}' for w, h in wanted)} on this camera; MJPEG sizes: {sorted(frames)}")
+    self.size = size
     if verbose:
       print(f"video control if {vc_if}, streaming if {self.vs_if}, MJPEG format {fmt_index}, {size[0]}x{size[1]} = frame {frames[size]}")
       print("isochronous alt settings (alt, endpoint, bytes/packet):", alts or "none", "| bulk endpoint:", bulk_ep)
