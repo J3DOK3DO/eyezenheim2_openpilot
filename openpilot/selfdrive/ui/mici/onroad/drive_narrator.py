@@ -71,6 +71,7 @@ WHITE, BLUE, GREEN, AMBER, ORANGE, RED, TEAL = ((200, 210, 225), (90, 170, 255),
                                                 (255, 150, 30), (255, 90, 70), (60, 220, 200))
 TIME_ACCENT = (200, 210, 225)
 POTHOLE_ACCENT = (255, 205, 0)  # the pothole sign's road-sign yellow (not openpilot's orange/red alert colors)
+ROAD_WARNING_TITLES = (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE, BUMP_CAPTION[0], BUMPS_CAPTION_TITLE)
 ACCENT = {
   Msg.PLANTED: TEAL, Msg.LANES_FADED: AMBER, Msg.WAITING: WHITE, Msg.PULLING_AWAY: GREEN, Msg.GOING: GREEN,
   Msg.SIGN_GO: GREEN, Msg.GREEN_LIGHT: GREEN, Msg.ROAD_CLEAR: GREEN, Msg.SET_SPEED_UP: GREEN, Msg.SET_SPEED_DOWN: BLUE,
@@ -469,6 +470,7 @@ class DriveNarrator(Widget):
     self._lane_nudge = LaneNudgePrompt()
     self._pothole_said: str | None = None  # id of the last pothole warning handled (potholed writes a new one per approach)
     self._pothole_wait: tuple[str, float] | None = None  # (warning id, when it started waiting for a line to finish)
+    self._saying_curve = False  # the line playing is the curve one (a road warning cuts it off)
     self._lane_nudge_mode = False  # sunnypilot lane change set to Nudge (AutoLaneChangeTimer 0)
     self._small_model = (DEFAULT_MODEL, "")  # (display name, short name) of the small model modeld falls back to
     self._live = LiveFeeds()
@@ -695,12 +697,13 @@ class DriveNarrator(Widget):
     w = read_warning(time.monotonic())
     if w is None or w['id'] == self._pothole_said:
       return
-    if now < self._speaking_until:  # another line is playing: give it a moment
+    if now < self._speaking_until and not self._saying_curve:  # another line is playing: give it a moment (not a curve)
       if self._pothole_wait is None or self._pothole_wait[0] != w['id']:
         self._pothole_wait = (w['id'], now)
       if now - self._pothole_wait[1] < POTHOLE_MAX_WAIT_S:
         return
     self._pothole_said = w['id']
+    self._saying_curve = False
     if w['kind'] == 'bump':
       line = SPEED_BUMPS_AHEAD if w['count'] > 1 else SPEED_BUMP_AHEAD
       caption = (BUMPS_CAPTION_TITLE, f"{w['count']} ahead") if w['count'] > 1 else BUMP_CAPTION
@@ -876,16 +879,21 @@ class DriveNarrator(Widget):
     if sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none:
       msg = Msg.NONE
 
+    time_up = (self._time_caption is not None and now < self._time_caption_until and
+               sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none)
+    road_warning = time_up and self._time_caption[0] in ROAD_WARNING_TITLES
+    if road_warning and msg == Msg.CURVE:
+      msg = Msg.NONE  # a pothole/speed bump warning is up: it beats "Curve ahead" (not said, not shown)
+
     if self._voice and (parts := self._speech.update(msg, self._logic.value, now, in_traffic)):
       self._say(parts)
+      self._saying_curve = msg == Msg.CURVE
     self._update_live(now, msg)
 
     visible = msg != Msg.NONE
-    time_up = (self._time_caption is not None and now < self._time_caption_until and
-               sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none)
-    if time_up and msg in (Msg.NONE, Msg.WAITING):  # the time is said while waiting in traffic: show it over "Waiting for"
-      warning_titles = (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE, BUMP_CAPTION[0], BUMPS_CAPTION_TITLE)
-      accent = POTHOLE_ACCENT if self._time_caption[0] in warning_titles else TIME_ACCENT
+    # the time (said while waiting in traffic) shows over "Waiting for"; a road warning over those too
+    if time_up and msg in (Msg.NONE, Msg.WAITING):
+      accent = POTHOLE_ACCENT if road_warning else TIME_ACCENT
       self._shown, visible = (*self._time_caption, accent), True
     elif visible:
       self._shown = (*fill_text(msg, self._logic.value), ACCENT[msg])
