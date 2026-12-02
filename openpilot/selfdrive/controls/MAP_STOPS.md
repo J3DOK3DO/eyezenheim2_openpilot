@@ -50,6 +50,10 @@ Coming toward a known stop sign (from the map, or one of yours), like a driver d
 10 % hill it's at about 9 mph some 27 m out (up to 15 m earlier than on the flat, scaled by the slope), then one long
 gentle brake to the sign. It lifts off only when that just gets it there, never long before. Flat and uphill are unchanged.
 
+**Coming in slowly** to one of your own stops (less than ~10 mph above that ~7 mph): no early lift-off. It keeps your
+speed until a steady stop to your mark needs about 0.85 m/s², then makes one steady stop (at 15 mph that's ~28 m out,
+about 15 s from 70 m instead of 20), so cars behind aren't left waiting.
+
 Your own stops count only going **your way** (the heading you gave, within 60° on a mapped road, 45° without tiles),
 so a cross street or the other direction never stops.
 

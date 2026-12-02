@@ -694,3 +694,33 @@ def test_no_curve_slowdown_on_straights_or_at_freeway_speed(monkeypatch):
     a._update_map(11.6, now=clock[0])
     out.append(a.update(_sm(*_cruise(11.6)), 11.6, 0.2))  # no bend: nothing
   assert all(abs(o - 0.2) < 1e-6 for o in out)
+
+
+def test_slow_approach_to_your_stop_doesnt_dawdle(monkeypatch):
+  """15 mph, your stop 96 m ahead down a 10 % hill: on a test drive the car lifted off 70 m out and took 20 s to stop
+  (cars behind). Now it keeps going and makes one steady stop, like the driver (~1 m/s2 from ~22-28 m)."""
+  import math
+  for grade in (-0.11, 0.0):
+    a, clock = _assist(monkeypatch, {'stop_dist': 96.0, 'stop_sure': True, 'node': 'mine:Cedar Rd'})
+    pitch = math.atan(grade)
+    v, odo, tm, t70, at35, peak = 6.7, 0.0, 0.0, None, None, 0.0
+    for _ in range(4000):
+      rem = 96.0 - odo
+      vs = np.maximum(np.minimum(v, 1.5 + 0.6 * np.abs(v * T - rem)), 0.0)
+      x = np.concatenate([[0.0], np.cumsum(np.diff(T) * (vs[1:] + vs[:-1]) / 2)])
+      clock[0] += 0.05
+      a._update_map(v, now=clock[0])
+      sm = dict(_sm(vs, x, T), carControl=SimpleNamespace(orientationNED=[0.0, pitch, 0.0]))
+      acc = a.update(sm, v, min(0.0, float(vs[2] - v)))
+      peak = min(peak, acc)
+      if t70 is None and rem <= 70.0:
+        t70 = tm
+      if at35 is None and rem <= 35.0:
+        at35 = v
+      odo += v * 0.05
+      v = max(v + acc * 0.05, 0.0)
+      tm += 0.05
+      if v == 0.0 or rem < -5.0:
+        break
+    assert tm - t70 < 16.5, grade  # was ~20 s
+    assert at35 * 2.237 > 13.0 and 0.5 < 96.0 - odo < 4.5 and peak > -1.2, grade

@@ -159,6 +159,10 @@ DOWNHILL_TARGET_MIN, DOWNHILL_TARGET_MAX = 3.0, 4.2  # m/s: then one long gentle
 # -1.7 m/s2 jab came ~13 m short of the sign; the driver pressed the gas.
 MY_LATCH_DIST = MAP_MARGIN + 6.0  # m: within this of your own stop (as the map slowdown ends), lock the stop onto it
 MY_STOP_MARGIN = 1.5  # m short of your mark
+MINE_LATCH_NEED = 0.85  # m/s2: your own stop also locks on once a steady stop to the mark needs this (like a driver
+#                         picking their moment: ~1.0 m/s2 from ~22 m at 18 mph in the braking recorder) ...
+MINE_SLOWDOWN_EXCESS = 4.5  # m/s ... and coming in less than this above the hand-over speed, there's no early
+#                             slowdown: on a test drive 15 mph from 70 m out took 20 s at 0.35 m/s2 (cars behind)
 MY_SLOWING_RATIO = 0.7  # the model must still plan to slow (to below ROLL_V or this part of our speed) ahead
 MY_DECEL = (0.3, 2.0)  # m/s2: the steady stop to your mark, at least / at most
 MY_FLOOR_NEAR = 6.0  # m: the "at least" applies from here in
@@ -408,9 +412,15 @@ class StopLineAssist:
     rem = self._map_remaining()
     down = self.downhill
     margin = MAP_MARGIN + self._downhill_extra()
-    target_v = float(np.clip(MAP_TARGET_V - DOWNHILL_TARGET_V * down, DOWNHILL_TARGET_MIN, DOWNHILL_TARGET_MAX))
+    target_v = self._handover_v()
     if rem is None or not (margin < rem < MAP_MAX_DIST) or v_ego <= target_v or not self.sign_enabled:
       self.map_braking = self.map_coasting = False
+      return None
+    if self.map_mine and v_ego - target_v < MINE_SLOWDOWN_EXCESS and not (self.map_braking or self.map_coasting):
+      # your own stop, coming in slowly: no early slowdown, it's one steady stop when the time comes (the lock-on).
+      # If it's time and the model doesn't see the stop yet (so no lock-on), lift off: the map slows us, never stops us.
+      if MINE_LATCH_NEED is not None and v_ego * v_ego / (2.0 * max(rem - MY_STOP_MARGIN, 0.5)) >= MINE_LATCH_NEED:
+        return MAP_COAST_A
       return None
     if self._lead_before(sm, rem):
       self.map_braking = self.map_coasting = False
@@ -513,6 +523,12 @@ class StopLineAssist:
       self.hold_logged = True
     return a
 
+  def _handover_v(self) -> float:
+    """Speed the map slowdown brings us down to before the stop itself (faster downhill: then one long gentle brake)."""
+    if self.downhill <= 0.0:
+      return MAP_TARGET_V
+    return float(np.clip(MAP_TARGET_V - DOWNHILL_TARGET_V * self.downhill, DOWNHILL_TARGET_MIN, DOWNHILL_TARGET_MAX))
+
   def _downhill_extra(self) -> float:
     """Metres earlier the slowdown ends (and your own stop locks on) going downhill."""
     return min(DOWNHILL_MARGIN * self.downhill, DOWNHILL_MARGIN)
@@ -578,8 +594,14 @@ class StopLineAssist:
 
     if self.sign_enabled and self.map_mine:
       rem = self._map_remaining()
-      if rem is not None and MIN_TARGET_DIST < rem <= MY_LATCH_DIST + self._downhill_extra() and v_ego > MIN_SPEED and \
-         self._model_slowing(v, v_ego) and not self._lead_before(sm, rem):
+      need = v_ego * v_ego / (2.0 * max((rem or 0.0) - MY_STOP_MARGIN, 0.5))  # a steady stop to the mark from here
+      handed = v_ego <= self._handover_v() + 0.5  # the downhill slowdown brought us down: lock on where it ended
+      by_dist = rem is not None and rem <= MY_LATCH_DIST + (self._downhill_extra() if handed else 0.0) and \
+        self._model_slowing(v, v_ego)
+      by_need = rem is not None and rem < MAP_MAX_DIST and MINE_LATCH_NEED is not None and need >= MINE_LATCH_NEED and \
+        self._model_slowing(v, v_ego)  # the map alone slows us, never stops us: the model has to see something too
+      if rem is not None and MIN_TARGET_DIST < rem and v_ego > MIN_SPEED and (by_dist or by_need) and \
+         not self._lead_before(sm, rem):
         dist = max(rem - MY_STOP_MARGIN, MIN_TARGET_DIST)
         self._latch(dist, f"your own stop ({self.map_node[5:]})", v_ego)
         self.sign_mine = True
