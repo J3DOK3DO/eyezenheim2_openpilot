@@ -324,3 +324,46 @@ def test_tiles_near_the_new_stops():
   pts = [(45.006696, -93.017683), (45.009564, -93.001646)]
   tiles = ms.tiles_near(pts)
   assert (2250, -4651) in tiles and (2250, -4651) in tiles and len(set(tiles)) == len(tiles)
+
+
+def _approach_hill(monkeypatch, v0, stop_dist, grade):
+  """Like _approach, on a slope (grade < 0 downhill). The car gets what's asked for only partly at first: the
+  controller's correction for the slope builds up over ~2 s, so downhill it slows less than asked meanwhile."""
+  import math
+  a, clock = _assist(monkeypatch, {'stop_dist': stop_dist, 'stop_sure': True})
+  pitch = math.atan(grade)
+  push = -sla.G * math.sin(pitch)  # downhill > 0
+  v, odo, out, comp = v0, 0.0, [], 0.0
+  while stop_dist - odo > sla.MAP_MARGIN and v > 0.5:
+    clock[0] += 0.05
+    a._update_map(v, now=clock[0])
+    sm = dict(_sm(*_cruise(v)), carControl=SimpleNamespace(orientationNED=[0.0, pitch, 0.0]))
+    acc = a.update(sm, v, 0.0)
+    comp += (push - comp) * 0.05 / 2.0 if acc < -0.01 else -comp * 0.05 / 2.0
+    out.append((stop_dist - odo, v, acc))
+    odo += v * 0.05
+    v = max(v + (acc + push - comp) * 0.05, 0.0)
+  return out, a
+
+
+def test_downhill_starts_sooner_and_brakes_steadier(monkeypatch):
+  flat, _ = _approach_hill(monkeypatch, 13.4, 220.0, 0.0)
+  hill, a = _approach_hill(monkeypatch, 13.4, 220.0, -0.09)  # 9 % down, like the roads in drive 30
+  assert 0.8 < a.downhill < 0.95
+
+  def first(prof, cond):
+    return next(p for p in prof if cond(p[2]))
+  # lifts off and starts braking steadily further from the sign
+  assert first(hill, lambda x: x < -0.05)[0] > first(flat, lambda x: x < -0.05)[0] + 20.0
+  assert first(hill, lambda x: x < sla.MAP_COAST_A - 0.05)[0] > first(flat, lambda x: x < sla.MAP_COAST_A - 0.05)[0] + 20.0
+  # and still gets down to the hand-over speed before the stop, without braking hard
+  end_dist, end_v, _ = hill[-1]
+  assert end_v < sla.MAP_TARGET_V + 1.0 and end_dist <= sla.MAP_MARGIN + 7.0
+  assert min(p[2] for p in hill) > -1.3
+
+
+def test_uphill_and_flat_unchanged(monkeypatch):
+  flat, a0 = _approach_hill(monkeypatch, 13.4, 220.0, 0.0)
+  up, a1 = _approach_hill(monkeypatch, 13.4, 220.0, 0.08)
+  assert a0.downhill == 0.0 and a1.downhill == 0.0
+  assert [round(p[2], 3) for p in flat[:200]] == [round(p[2], 3) for p in _approach(monkeypatch, 13.4, 220.0)[:200]]

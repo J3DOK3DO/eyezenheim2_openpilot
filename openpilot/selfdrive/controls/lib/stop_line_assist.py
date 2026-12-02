@@ -22,6 +22,7 @@ Only ever adds braking, never throttle: the output is min(model accel, assist co
 (speed-dependent, -3.0 m/s2 at speed easing to -1.8 near standstill) and jerk-limited. Gas, a lead appearing before the
 stop, leaving Experimental Mode or disengaging cancels it. Any internal error disables it for the drive.
 """
+import math
 import time
 
 import numpy as np
@@ -104,6 +105,16 @@ MAP_COAST_A = -0.35  # m/s2 ... to about what letting go of the pedal gives
 MAP_BRAKE_A = 1.0  # m/s2: once a steady stop needs this much, brake that steadily (a relaxed stop)
 MAP_MAX_DECEL = 1.8  # m/s2: only if the stop turns up late (e.g. the tile arrived late)
 MAP_JERK = 0.8  # m/s3: how fast the map slowdown may firm up (the assist's own JERK is 2.5)
+# Downhill (pitch from the comma's gyro and accelerometer, carControl.orientationNED; positive is uphill, checked against
+# GPS altitude on drives 2d/2e/30): gravity pushes the car on, g x sin(slope), 0.9 m/s2 on a 9 % grade, more than the
+# lift-off coast slows it. Like a driver does there: start sooner, brake steadily sooner (so gentler), done a bit earlier.
+G = 9.81
+PITCH_TAU = 1.0  # s: smoothing (bumps and braking dive aren't the slope)
+DOWNHILL_MAX = 2.0  # m/s2 counted at most (~20 %)
+DOWNHILL_COAST_TIME = 4.0  # s more coasting time per m/s2 downhill
+DOWNHILL_BRAKE = 0.6  # MAP_BRAKE_A lowered this much per m/s2 downhill ...
+DOWNHILL_BRAKE_MIN = 0.45  # ... to at least this
+DOWNHILL_MARGIN = 6.0  # m earlier per m/s2 downhill, at most 6 m (stays within MY_LATCH_DIST)
 # Your own stops (map_stops "mine:"): you marked them where the car should stop and GPS is good to ~1 m, so the final
 # stop goes to the mark instead of the model's slow point. Test drive 0000002e/0000002f (Birch Ln at Cedar Rd,
 # 13:25:38): the map slowdown had us at ~7 mph, just under ROLL_SPEED, the rolling-stop trigger never latched, and a
@@ -168,6 +179,8 @@ def _sign_decel(v_ego: float, remaining: float) -> float:
 class StopLineAssist:
   def __init__(self, dt: float):
     self.dt = dt
+    self.pitch = 0.0  # rad, smoothed; positive uphill
+    self.downhill = 0.0  # m/s2 gravity pushes us on
     self.params = Params()
     self.enabled = self.params.get_bool("StopLineAssist")
     self.sign_enabled = not self.params.get_bool("CaliforniaStop")
@@ -324,20 +337,39 @@ class StopLineAssist:
     """Early slowdown toward a mapped stop sign on our road, the way a driver does it from afar: coast, then brake
     steadily and gently down to MAP_TARGET_V by MAP_MARGIN before the sign, where the stop-sign stop takes over."""
     rem = self._map_remaining()
-    if rem is None or not (MAP_MARGIN < rem < MAP_MAX_DIST) or v_ego <= MAP_TARGET_V or not self.sign_enabled:
+    down = self.downhill
+    margin = MAP_MARGIN + min(DOWNHILL_MARGIN * down, DOWNHILL_MARGIN)
+    if rem is None or not (margin < rem < MAP_MAX_DIST) or v_ego <= MAP_TARGET_V or not self.sign_enabled:
       self.map_braking = False
       return None
     if self._lead_before(sm, rem):
       self.map_braking = False
       return None
-    room = max(rem - MAP_MARGIN, 1.0)
+    room = max(rem - margin, 1.0)
     need = (v_ego * v_ego - MAP_TARGET_V * MAP_TARGET_V) / (2.0 * room)  # steady braking that just makes it
-    if need >= MAP_BRAKE_A or self.map_braking:  # once braking, stay on it (no flicking back to coasting)
+    brake_at = max(MAP_BRAKE_A - DOWNHILL_BRAKE * down, DOWNHILL_BRAKE_MIN)
+    if need >= brake_at or self.map_braking:  # once braking, stay on it (no flicking back to coasting)
+      if not self.map_braking and down > 0.1:
+        cloudlog.info(f"stop_line_assist: map stop {rem:.0f} m, downhill {down:.2f} m/s2: braking steadily at "
+                      f"{need:.2f} m/s2 from {v_ego:.1f} m/s")
       self.map_braking = True
       return -min(need, MAP_MAX_DECEL)
-    if room / v_ego <= MAP_COAST_TIME:
+    if room / v_ego <= MAP_COAST_TIME + DOWNHILL_COAST_TIME * down:
       return MAP_COAST_A
     return None
+
+  def _update_pitch(self, sm) -> None:
+    """Smoothed downhill push (m/s2, 0 on the flat or uphill) from the comma's pitch."""
+    try:
+      ned = sm['carControl'].orientationNED
+      pitch = float(ned[1]) if len(ned) == 3 else None
+    except (KeyError, AttributeError, TypeError, IndexError):
+      pitch = None
+    if pitch is None or not math.isfinite(pitch):
+      return
+    a = min(1.0, self.dt / PITCH_TAU)
+    self.pitch += a * (pitch - self.pitch)
+    self.downhill = min(max(-G * math.sin(self.pitch), 0.0), DOWNHILL_MAX)
 
   # ------------------------------------------------------------ update
   def _target(self, sm, v_ego: float) -> float | None:
@@ -418,6 +450,7 @@ class StopLineAssist:
     self.counter += 1
     self.t += self.dt
     self.odo += max(v_ego, 0.0) * self.dt
+    self._update_pitch(sm)
 
     target = None
     self.map_driving = False
