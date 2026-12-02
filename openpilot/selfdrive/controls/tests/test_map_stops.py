@@ -358,7 +358,7 @@ def test_downhill_starts_sooner_and_brakes_steadier(monkeypatch):
   assert first(hill, lambda x: x < sla.MAP_COAST_A - 0.05)[0] > first(flat, lambda x: x < sla.MAP_COAST_A - 0.05)[0] + 20.0
   # and still gets down to the hand-over speed before the stop, without braking hard
   end_dist, end_v, _ = hill[-1]
-  assert end_v < sla.MAP_TARGET_V + 1.0 and end_dist <= sla.MAP_MARGIN + 7.0
+  assert end_v < sla.DOWNHILL_TARGET_MAX + 1.0 and end_dist <= sla.MAP_MARGIN + sla.DOWNHILL_MARGIN + 1.0
   assert min(p[2] for p in hill) > -1.3
 
 
@@ -456,7 +456,7 @@ def _own_stop_downhill(monkeypatch, grade, v0=11.5, stop=123.0):
     acc = a.update(sm, v, min(0.0, float(vs[2] - v)))
     peak = min(peak, acc)
     comp += (push - comp) * 0.05 / 0.7
-    for m in (35, 25):
+    for m in (35, 29, 25):
       if rem <= m and m not in marks:
         marks[m] = v
     odo += v * 0.05
@@ -468,7 +468,7 @@ def _own_stop_downhill(monkeypatch, grade, v0=11.5, stop=123.0):
 
 def test_steep_downhill_own_stop_arrives_slow_and_stops_at_the_mark(monkeypatch):
   marks, short, firmest = _own_stop_downhill(monkeypatch, -0.13)
-  assert marks[35] < 10.5 / 2.237 and marks[25] < 7.6 / 2.237  # 12 mph at 35 m felt too fast on a test drive
+  assert marks[35] < 12.2 / 2.237 and marks[25] < 10.2 / 2.237  # 12.7 mph at 35 m felt too fast on a test drive
   assert 0.5 < short < 4.5  # stopped just before the mark, not past it, not crawling to a halt far short
   assert firmest < 1.2
   flat_marks, flat_short, _ = _own_stop_downhill(monkeypatch, 0.0)
@@ -543,3 +543,10 @@ def test_hold_with_top_speed_saved_and_listed(tmp_path):
   rm = ms.RoadMap([], [], [], ms.load_my_holds(p))
   rm.stops_ahead(45.0 - 100 / ms.M_PER_DEG_LAT * 0.766, -93.0 + 100 / (ms.M_PER_DEG_LON * 0.7071) * 0.643, 320.0)
   assert rm.hold is not None and rm.hold_max_mph == 20.0
+
+
+def test_slow_downhill_approach_doesnt_crawl(monkeypatch):
+  """13 mph, your stop 75 m ahead, 11 % down: on a test drive the car was at 6 mph 29 m out and the driver gassed it."""
+  marks, short, firmest = _own_stop_downhill(monkeypatch, -0.11, v0=5.8, stop=75.0)
+  assert marks[29] > 8.0 / 2.237  # rolling in, not crawling
+  assert 0.5 < short < 4.5 and firmest < 1.2

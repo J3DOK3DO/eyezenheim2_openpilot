@@ -118,6 +118,8 @@ MAP_READ_EVERY = 0.25  # s
 # Like a driver who sees the sign from afar: lift off and coast first, then one steady, gentle brake, eased in and out.
 MAP_COAST_TIME = 8.0  # s: within this much driving time of the slow point, lift off ...
 MAP_COAST_A = -0.35  # m/s2 ... to about what letting go of the pedal gives
+SIGN_NEED_FACTOR = 1.6  # the slowdown never brakes more than this x a steady stop at the sign itself (or MAP_BRAKE_A)
+COAST_FILL = 0.85  # ... and only once lifting off takes about all the room left (not done long before the sign)
 MAP_BRAKE_A = 1.0  # m/s2: once a steady stop needs this much, brake that steadily (a relaxed stop)
 MAP_MAX_DECEL = 1.8  # m/s2: only if the stop turns up late (e.g. the tile arrived late)
 MAP_JERK = 0.8  # m/s3: how fast the map slowdown may firm up (the assist's own JERK is 2.5)
@@ -130,11 +132,12 @@ DOWNHILL_MAX = 2.0  # m/s2 counted at most (~20 %)
 DOWNHILL_COAST_TIME = 4.0  # s more coasting time per m/s2 downhill
 DOWNHILL_BRAKE = 0.6  # MAP_BRAKE_A lowered this much per m/s2 downhill ...
 DOWNHILL_BRAKE_MIN = 0.45  # ... to at least this
-DOWNHILL_MARGIN = 12.0  # m earlier per m/s2 downhill, at most 12 m; your own stop's lock moves out with it
-DOWNHILL_TARGET_V = 1.0  # m/s slower hand-over per m/s2 downhill ...
-DOWNHILL_TARGET_MIN = 2.0  # m/s (~4.5 mph) ... at least this. On a 15 % downhill test the slowdown was on
-#                            plan at 12 mph 35 m out, which felt too fast on that hill: a brake tap handed it back and
-#                            the car sped up again. Downhill now: about 5 mph by ~25 m, then a gentle roll to the mark.
+DOWNHILL_MARGIN = 15.0  # m earlier per m/s2 downhill, at most 15 m; your own stop's lock moves out with it ...
+DOWNHILL_TARGET_V = -1.0  # m/s per m/s2 downhill: ... and the hand-over is FASTER (about 9 mph at 27 m on a 10 % hill),
+DOWNHILL_TARGET_MIN, DOWNHILL_TARGET_MAX = 3.0, 4.2  # m/s: then one long gentle brake (~0.3 m/s2) to the mark.
+# Two test drives pulled opposite ways: arriving at 12 mph 35 m out on a 15 % hill felt too fast, while slowing to 6 mph
+# 29 m out on a 10 % hill (hand-over at 4.5 mph) felt like crawling: the driver gassed it, then braked hard. A driver
+# downhill starts the final stop earlier rather than slowing early and creeping: ~11.6 and ~8.8 mph there now.
 # Your own stops (map_stops "mine:"): you marked them where the car should stop and GPS is good to ~1 m, so the final
 # stop goes to the mark instead of the model's slow point. On a test drive the map slowdown had us at ~7 mph,
 # just under ROLL_SPEED, the rolling-stop trigger never latched, and a
@@ -233,7 +236,8 @@ class StopLineAssist:
     self.map_next_read = 0.0
     self.map_driving = False  # the current command is the map slowdown: firm up gently
     self.map_releasing = False  # the map slowdown ended: let go as gently as it came on
-    self.map_braking = False  # past the coasting stage for this stop: keep braking steadily to the hand-off
+    self.map_braking = False
+    self.map_coasting = False  # past the coasting stage for this stop: keep braking steadily to the hand-off
     self.map_mine = False  # the map stop ahead is one of your own (precise)
     self.map_logged = False  # the map slowdown's start has been logged
     self.sign_mine = False  # the latched stop is at your own mark: steady light braking, not the tail
@@ -381,15 +385,18 @@ class StopLineAssist:
     rem = self._map_remaining()
     down = self.downhill
     margin = MAP_MARGIN + self._downhill_extra()
-    target_v = max(MAP_TARGET_V - DOWNHILL_TARGET_V * down, DOWNHILL_TARGET_MIN)
+    target_v = float(np.clip(MAP_TARGET_V - DOWNHILL_TARGET_V * down, DOWNHILL_TARGET_MIN, DOWNHILL_TARGET_MAX))
     if rem is None or not (margin < rem < MAP_MAX_DIST) or v_ego <= target_v or not self.sign_enabled:
-      self.map_braking = False
+      self.map_braking = self.map_coasting = False
       return None
     if self._lead_before(sm, rem):
-      self.map_braking = False
+      self.map_braking = self.map_coasting = False
       return None
     room = max(rem - margin, 1.0)
-    need = (v_ego * v_ego - target_v * target_v) / (2.0 * room)  # steady braking that just makes it
+    need = (v_ego * v_ego - target_v * target_v) / (2.0 * room)  # steady braking that just makes it ...
+    to_sign = v_ego * v_ego / (2.0 * max(rem - MY_STOP_MARGIN, 1.0))  # stopping right at the sign
+    need = min(need, max(SIGN_NEED_FACTOR * to_sign, MAP_BRAKE_A))  # ... never far more than that
+    # (the downhill margin grows with the slope: entering a hill close to the sign, room collapsed to 1 m: "9 m/s2")
     brake_at = max(MAP_BRAKE_A - DOWNHILL_BRAKE * down, DOWNHILL_BRAKE_MIN)
     if need >= brake_at or self.map_braking:  # once braking, stay on it (no flicking back to coasting)
       if not self.map_braking and down > 0.1:
@@ -397,8 +404,10 @@ class StopLineAssist:
         cloudlog.info(f"stop_line_assist: {msg}")
       self.map_braking = True
       return -min(need, MAP_MAX_DECEL)
-    if room / v_ego <= MAP_COAST_TIME + DOWNHILL_COAST_TIME * down:
-      return MAP_COAST_A
+    coast_dist = (v_ego * v_ego - target_v * target_v) / (2.0 * -MAP_COAST_A)  # how far lifting off takes to get there
+    if self.map_coasting or (room / v_ego <= MAP_COAST_TIME + DOWNHILL_COAST_TIME * down and coast_dist >= COAST_FILL * room):
+      self.map_coasting = True  # once lifted off, stay off (until braking takes over or we're slow enough)
+      return MAP_COAST_A  # lift off only when it just about gets us there: never slows to a crawl early
     return None
 
   def _hold_target(self, v_ego: float) -> float | None:

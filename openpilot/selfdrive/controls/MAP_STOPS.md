@@ -45,8 +45,9 @@ Coming toward a known stop sign (from the map, or one of yours), like a driver d
    mark, 1.5 m short of it).
 
 **Downhill** (pitch from the comma's sensors, checked against GPS altitude): gravity pushes the car on (0.9 m/s² on a
-9 % grade, more than lifting off slows it), so it lifts off sooner, brakes steadily sooner and gentler, and is down to
-**~5 mph by ~25 m** (up to 12 m earlier, scaled by the slope). Flat and uphill are unchanged.
+9 % grade, more than lifting off slows it). Like a driver, it starts the final stop earlier but doesn't creep: on a
+10 % hill it's at about 9 mph some 27 m out (up to 15 m earlier than on the flat, scaled by the slope), then one long
+gentle brake to the sign. It lifts off only when that just gets it there, never long before. Flat and uphill are unchanged.
 
 Your own stops count only going **your way** (the heading you gave, within 60° on a mapped road, 45° without tiles),
 so a cross street or the other direction never stops.
