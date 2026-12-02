@@ -1,0 +1,154 @@
+# Shared pothole map for comma
+
+Your comma can feel potholes. Its motion sensor notices the sharp jolt when a wheel hits one, and it saves where that
+happened. After a rough spot shows up on two of your drives, the comma warns you about 5 seconds before you reach it:
+the narrator voice says **"Pothole ahead."** and a caption shows on screen.
+
+With sharing turned on, a few commas pool their **freeway** potholes in one Google Drive folder. Then you get warned
+about a pothole someone else found, before your first time over it.
+
+## What gets shared (and what doesn't)
+
+Shared:
+- **Only spots felt on 2 or more drives.** A one-off bump isn't shared.
+- **Only hits at 50 mph or more.** That means freeways and expressways. Neighborhood streets, parking lots and the
+  roads around your home never get shared.
+- **Only spots hit in the last 60 days.** Once a pothole has been fixed, it drops off the map.
+- For each spot: its location, which direction, how many drives, how hard the hit was, and the day it was last hit.
+
+Never shared: your routes, your trips, times of day, or anything else from the comma. Your file is named with a
+random ID, not your comma's ID or your name.
+
+The warnings never steer or brake the car. They're voice and screen only.
+
+## What you need
+
+- A comma running this fork: `installer.comma.ai/eyezenheim2/planted_steering2`. If you're already on your own fork,
+  merge the `selfdrive/potholes` commits into it.
+- A Google account, plus access to the shared **pothole-map** folder. Ask the folder's owner to add you as an Editor.
+- rclone on the comma, set up as described below. This takes about 20 minutes, once.
+- SSH access to your comma.
+
+## Setup
+
+### 1. Get access to the folder
+
+Ask the owner to share **pothole-map** with your Google account as an **Editor**. Then open it from
+"Shared with me" in Google Drive and copy the **folder ID**. That's the last part of the address in your
+browser, after `/folders/`:
+
+```
+https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz
+                                       └──────── folder ID ───────┘
+```
+
+*Owner:* use the pothole-map folder that already holds your comma's `spots_….json` file. Share it with each person
+as an Editor.
+
+### 2. Make your own Google client ID (about 10 minutes)
+
+Follow https://rclone.org/drive/#making-your-own-client-id. At console.cloud.google.com:
+
+1. Create a new project and enable the **Google Drive API**.
+2. Set up the OAuth consent screen as **External**.
+3. Under **Data Access**, add the scope `https://www.googleapis.com/auth/drive`. The comma needs this to read the
+   other people's files in the shared folder.
+4. Go to Clients → Create client → **Desktop app**, and copy the client ID and secret.
+5. Go to Audience → **Publish app**. If you leave it in Testing, the sign-in expires every week and sharing stops.
+   If "Publish" is greyed out, add a home page and privacy link under Branding (a GitHub URL works for a personal
+   app).
+
+If you already set this up for the dashcam upload, reuse that project and just add the `drive` scope from step 3.
+
+### 3. Make the `potholes` remote on your PC
+
+Install rclone (https://rclone.org/install/). On Windows, unzip it and open a terminal in that folder. Then run:
+
+```
+rclone config
+```
+
+Choose these options:
+- `n` (new remote), and name it **`potholes`**
+- Storage: **drive**
+- client_id / client_secret: paste the values from step 2
+- Scope: **1** (`drive`, full access)
+- service_account_file: leave empty
+- Edit advanced config: **y**, then set **root_folder_id** to the folder ID from step 1. Leave everything else at
+  its default.
+- Use web browser to authenticate: **y**. Sign in with the Google account the folder was shared with. On the
+  "unverified app" warning, choose Advanced → Go to rclone. It's your own app.
+
+`root_folder_id` locks this remote to the pothole-map folder: the comma can't see anything else in your Drive.
+
+Check it from your PC:
+
+```
+rclone lsf potholes:
+```
+
+It should list the `spots_….json` files that are already in the folder.
+
+### 4. Put rclone on the comma
+
+If rclone is already on the comma (from the dashcam upload), skip to copying the config.
+
+Over SSH on the comma, run:
+
+```
+mkdir -p /data/rclone && cd /data/rclone
+curl -LO https://downloads.rclone.org/rclone-current-linux-arm64.zip
+python3 -c "import zipfile; z = zipfile.ZipFile('rclone-current-linux-arm64.zip'); n = [x for x in z.namelist() if x.endswith('/rclone')][0]; open('rclone', 'wb').write(z.read(n))"
+chmod +x rclone && rm rclone-current-linux-arm64.zip
+```
+
+Then copy your rclone.conf to the comma (`rclone config file` on the PC shows where it is). On Windows:
+
+```
+scp -i "%USERPROFILE%\.ssh\comma_ed25519" "%APPDATA%\rclone\rclone.conf" comma@COMMA_IP:/data/rclone/rclone.conf
+```
+
+Replace `COMMA_IP` with your comma's IP address, then run `chmod 600 /data/rclone/rclone.conf` on the comma.
+
+The file holds your Google sign-in. Never put it in the openpilot folder, in a commit, or in a message.
+
+### 5. Turn it on
+
+On the comma, go to **Settings → Developer** and turn on both **pothole map** and **share potholes**. You can also
+do this from sunnylink.
+
+### 6. Check it
+
+```
+cd /data/openpilot
+python -m openpilot.selfdrive.potholes.share now
+```
+
+You should see `synced`, how many freeway spots you share, and how many came from other commas. Your file
+`spots_<id>.json` now appears in the shared folder. It starts out tiny, because spots get added as your freeway
+drives confirm them.
+
+## Commands (on the comma)
+
+```
+cd /data/openpilot
+python -m openpilot.selfdrive.potholes.jolts list --min-drives 1   # everything your comma has felt
+python -m openpilot.selfdrive.potholes.jolts list                  # spots felt on 2+ drives (these warn)
+python -m openpilot.selfdrive.potholes.jolts export /data/media/0/potholes/spots.kml   # open in Google My Maps
+python -m openpilot.selfdrive.potholes.share now                   # sync with the shared folder now
+python -m openpilot.selfdrive.potholes.share status                # what's been downloaded
+```
+
+The comma also syncs by itself at the start of each drive, in the background. The files are tiny, so a phone
+hotspot is fine.
+
+## Troubleshooting
+
+- **"no [potholes] remote"**: the comma's rclone.conf doesn't include the `potholes` remote. Copy the updated
+  rclone.conf from your PC again (step 4).
+- **"sync failed"**: there's no internet, the sign-in expired (the app was left in Testing, see step 2), or the
+  folder ID in `root_folder_id` is wrong. On the PC, run `rclone lsf potholes:` to test.
+- **No warnings yet**: a spot only warns after it's been felt on 2 drives (yours or someone else's). Warnings play on
+  the narration voice, so check that the voice isn't muted (tap the speaker icon by the speedometer).
+- **Speed bumps get flagged too**: they jolt every time, so your comma warns you about the ones on your own regular
+  roads. They're never shared, because nobody goes over them at 50 mph.

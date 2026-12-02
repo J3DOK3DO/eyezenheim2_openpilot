@@ -42,12 +42,23 @@ def test_sync_uploads_ours_then_downloads_everyones(tmp_path):
   jp = tmp_path / 'jolts.jsonl'
   for d in ('a', 'b'):
     jolts.write_jolt(jolts.Jolt(45.0, -93.0, 0.0, 29.0, 6.0, d, time=NOW), jp)
+  conf = tmp_path / 'rclone.conf'
+  conf.write_text('[gdrive]\ntype = drive\n\n[potholes]\ntype = drive\nscope = drive\n')
   calls = []
   ok, n = share.sync(run=lambda cmd: calls.append(cmd) or 0, jolts_path=jp, share_dir=tmp_path / 'shared',
-                     id_path=tmp_path / 'id')
+                     id_path=tmp_path / 'id', config=conf)
   sid = (tmp_path / 'id').read_text().strip()
   assert ok and n <= 1 and len(sid) == 8
-  assert calls[0][1] == 'copyto' and calls[0][3] == f'gdrive:pothole-map/spots_{sid}.json'
-  assert calls[1][1:4] == ['copy', 'gdrive:pothole-map', str(tmp_path / 'shared')] and 'spots_*.json' in calls[1]
+  assert calls[0][1] == 'copyto' and calls[0][3] == f'potholes:spots_{sid}.json'  # the shared folder is its root
+  assert calls[1][1:4] == ['copy', 'potholes:', str(tmp_path / 'shared')] and 'spots_*.json' in calls[1]
   assert json.loads((tmp_path / 'my_shared_spots.json').read_text())['version'] == 1
   assert share.device_id(tmp_path / 'id') == sid  # the same id every time
+
+
+def test_where_the_shared_files_are(tmp_path):
+  conf = tmp_path / 'rclone.conf'
+  assert share.share_path(conf) is None  # rclone not set up
+  conf.write_text('[gdrive]\ntype = drive\nscope = drive.file\n')
+  assert share.share_path(conf) == 'gdrive:pothole-map'  # dashcam remote only: ours goes up, others' aren't visible
+  conf.write_text('[gdrive]\ntype = drive\n\n[potholes]\ntype = drive\n')
+  assert share.share_path(conf) == 'potholes:'

@@ -9,10 +9,10 @@ no routes, no times of day, no trips. The id is random, not the comma's.
 At the start of each drive potholed runs sync() in the background: upload ours, download everyone's into SHARE_DIR.
 Other commas' spots warn like our own ("Pothole ahead."), even before we've hit them.
 
-Set up: rclone as for the dashcam upload (selfdrive/blindspot/README.md, "Upload to Google Drive"). The folder's owner
-makes a folder named pothole-map in their Google Drive and shares it (Editor) with each person's Google account; each
-person opens "Shared with me", right-clicks it, Organize > Add shortcut > My Drive, so rclone finds it as
-<REMOTE>:pothole-map. Then turn on the SharePotholes setting.
+Set up (selfdrive/potholes/SHARING.md): an rclone remote named `potholes` with scope `drive` and root_folder_id set
+to the shared pothole-map folder, so it can read everyone's files there and nothing else. The dashcam's `gdrive`
+remote (scope drive.file) only sees files it made itself: without a `potholes` remote, gdrive:pothole-map is used,
+which uploads ours but can't read anyone else's.
 
   python -m openpilot.selfdrive.potholes.share now   # sync now and say what's there
 """
@@ -28,8 +28,8 @@ from openpilot.selfdrive.potholes import jolts
 RCLONE_DIR = Path('/data/rclone')
 RCLONE = RCLONE_DIR / 'rclone'
 CONFIG = RCLONE_DIR / 'rclone.conf'
-REMOTE = 'gdrive'  # the dashcam upload's remote
-FOLDER = 'pothole-map'
+SHARE_REMOTE = 'potholes'  # scope drive, root_folder_id = the shared folder: everyone's files, nothing else
+FALLBACK = 'gdrive:pothole-map'  # the dashcam's remote (drive.file): uploads ours, sees only what it made
 SHARE_DIR = Path('/data/media/0/potholes/shared')
 ID_PATH = Path('/data/media/0/potholes/share_id')
 SHARE_MIN_SPEED = 22.0  # m/s (~50 mph): only hits this fast are shared
@@ -84,11 +84,22 @@ def load_shared(share_dir: Path = SHARE_DIR, own_id: str | None = None) -> list[
   return out
 
 
-def configured(rclone: Path = RCLONE, config: Path = CONFIG, remote: str = REMOTE) -> bool:
+def share_path(config: Path = CONFIG) -> str | None:
+  """Where the shared files are: the `potholes` remote's root, else the dashcam remote's pothole-map folder, else None
+  (rclone not set up)."""
   try:
-    return rclone.is_file() and f'[{remote}]' in config.read_text()
+    text = config.read_text()
   except OSError:
-    return False
+    return None
+  if f'[{SHARE_REMOTE}]' in text:
+    return f'{SHARE_REMOTE}:'
+  if f"[{FALLBACK.split(':', 1)[0]}]" in text:
+    return FALLBACK
+  return None
+
+
+def configured(rclone: Path = RCLONE, config: Path = CONFIG) -> bool:
+  return rclone.is_file() and share_path(config) is not None
 
 
 def _opts(config: Path) -> list[str]:
@@ -97,10 +108,12 @@ def _opts(config: Path) -> list[str]:
 
 
 def sync_commands(own: Path, sid: str, share_dir: Path = SHARE_DIR, rclone: Path = RCLONE, config: Path = CONFIG,
-                  remote: str = REMOTE, folder: str = FOLDER) -> list[list[str]]:
+                  where: str | None = None) -> list[list[str]]:
   """Upload ours (replacing the last one), then download everyone's."""
-  return [[str(rclone), 'copyto', str(own), f'{remote}:{folder}/spots_{sid}.json'] + _opts(config),
-          [str(rclone), 'copy', f'{remote}:{folder}', str(share_dir), '--include', 'spots_*.json'] + _opts(config)]
+  where = where or share_path(config) or FALLBACK
+  sep = '' if where.endswith(':') else '/'
+  return [[str(rclone), 'copyto', str(own), f'{where}{sep}spots_{sid}.json'] + _opts(config),
+          [str(rclone), 'copy', where, str(share_dir), '--include', 'spots_*.json'] + _opts(config)]
 
 
 def sync(run=None, jolts_path: Path = jolts.JOLTS_PATH, share_dir: Path = SHARE_DIR, id_path: Path = ID_PATH,
@@ -128,8 +141,10 @@ def main(argv: list[str] | None = None) -> None:
   args = ap.parse_args(argv)
   if args.cmd == 'now':
     if not configured():
-      print(f"not set up: needs {RCLONE} and {CONFIG} with a [{REMOTE}] remote (the dashcam upload's)")
+      print(f"not set up: needs {RCLONE} and {CONFIG} with a [{SHARE_REMOTE}] remote (see SHARING.md)")
       return
+    if share_path() == FALLBACK:
+      print(f"no [{SHARE_REMOTE}] remote: uploading ours with {FALLBACK}, but it can't read other commas' files")
     ok, n = sync()
     print(f"{'synced' if ok else 'sync failed (no internet, or no pothole-map folder in your Drive?)'}: " +
           f"we share {n} freeway spot(s)")
