@@ -118,7 +118,7 @@ def learn_stop(sm, learner: sl.StopLearner, road_map, bearing: float | None) -> 
 
 def main():
   params = Params()
-  sm = messaging.SubMaster(['gpsLocationExternal', 'carState', 'radarState', TSR_SERVICE])
+  sm = messaging.SubMaster(['gpsLocationExternal', 'carState', 'radarState', 'modelV2', TSR_SERVICE])
   learner = sl.StopLearner(drive=secrets.token_hex(4))  # one id per drive (map_stopsd runs onroad only)
   fetcher = TileFetcher()
   road_map: ms.RoadMap | None = None
@@ -162,7 +162,11 @@ def main():
       data = [d for d in (ms.load_tile(t) for t in tiles) if d is not None]
       road_map, loaded, mine_mtime = ms.RoadMap(data, ms.load_my_stops()), tiles, mtime
     try:
-      stop, signal = road_map.stops_ahead(gps.latitude, gps.longitude, bearing)
+      model_xy = None
+      if sm.seen['modelV2'] and sm.alive['modelV2']:
+        pos = sm['modelV2'].position
+        model_xy = list(zip(pos.x, pos.y, strict=False))  # follows bends, for your own stops when the map has no road
+      stop, signal = road_map.stops_ahead(gps.latitude, gps.longitude, bearing, model_xy=model_xy)
     except Exception:
       cloudlog.exception("map_stopsd: matching failed")
       stop, signal = None, None

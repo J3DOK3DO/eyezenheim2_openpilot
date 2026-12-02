@@ -258,3 +258,42 @@ def test_own_stop_stops_at_the_mark(monkeypatch):
 def test_own_stop_needs_the_model_to_see_something(monkeypatch):
   prof = _approach_with_model(monkeypatch, 7.5, 80.0, model_stop=False)
   assert min(p[1] for p in prof) > 1.0  # map alone slows us, never stops us
+
+
+def _bend_model_path(radius=60.0, straight=40.0, n=33):
+  """The model's path: 40 m straight north, then a right-hand bend of radius 60 m (x forward, y right)."""
+  import math
+  out = []
+  for i in range(1, n):
+    s = i * 6.0
+    if s <= straight:
+      out.append((s, 0.0))
+    else:
+      a = (s - straight) / radius
+      out.append((straight + radius * math.sin(a), radius * (1 - math.cos(a))))
+  return out
+
+
+def test_own_stop_around_a_bend_found_on_the_model_path_without_map_tiles():
+  import math
+  lat0, lon0 = 45.0, -93.0
+  path = _bend_model_path()
+  # the stop is on the bend, 90 deg around it: heading east there; x north, y east (bearing 0)
+  x, y = 40.0 + 60.0 * math.sin(math.pi / 2), 60.0 * (1 - math.cos(math.pi / 2))
+  stop_lat = lat0 + x / ms.M_PER_DEG_LAT
+  stop_lon = lon0 + y / (ms.M_PER_DEG_LON * math.cos(math.radians(lat0)))
+  rm = ms.RoadMap([], [{'lat': stop_lat, 'lon': stop_lon, 'bearing': 80.0, 'note': 'bend'}])
+  stop, _ = rm.stops_ahead(lat0, lon0, 0.0)
+  assert stop is None  # straight ahead along our heading: the bend hides it
+  stop, _ = rm.stops_ahead(lat0, lon0, 0.0, model_xy=path)
+  assert stop is not None and abs(stop.dist - (40.0 + 60.0 * math.pi / 2)) < 8.0  # ~134 m along the road
+
+
+def test_rough_bearing_ok_on_a_mapped_road_but_still_picks_the_direction():
+  lat0, lon0 = 45.0, -93.0
+  rm = ms.RoadMap([], [])
+  rm.my_stops = [{'lat': 0, 'lon': 0, 'bearing': 0.0}]
+  path = [(lat0, lon0, 0.0), (lat0 + 200 / ms.M_PER_DEG_LAT, lon0, 200.0)]  # road heading north
+  for saved, found in ((0.0, True), (55.0, True), (85.0, False), (180.0, False)):
+    rm.my_stops = [{'lat': lat0 + 100 / ms.M_PER_DEG_LAT, 'lon': lon0, 'bearing': saved, 'note': ''}]
+    assert (rm._my_stop_on(path, 300.0, ms.MY_STOP_ANGLE_ROAD) is not None) == found, saved

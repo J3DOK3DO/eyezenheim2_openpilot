@@ -36,7 +36,9 @@ CACHE_DIR = Path('/data/media/0/osm_stops')
 MAP_STOP_PATH = '/dev/shm/map_stop.json'  # map_stopsd -> stop_line_assist
 MY_STOPS_PATH = CACHE_DIR / 'my_stops.json'  # [{"lat", "lon", "bearing", "note"}, ...]
 MY_STOP_WIDTH = 15.0  # m either side of the road ahead
-MY_STOP_ANGLE = 45.0  # deg between our heading there and the stop's bearing
+MY_STOP_ANGLE = 45.0  # deg between our heading there and the stop's bearing (no road from the map: straight or model path)
+MY_STOP_ANGLE_ROAD = 60.0  # on a road from the map: a rough bearing is fine, but a cross street (90 deg) never matches
+MODEL_MIN_SPAN = 20.0  # m: a model path shorter than this isn't used
 OVERPASS_URL = 'https://overpass-api.de/api/interpreter'
 ROAD_RANK = {  # bigger number: bigger road
   'motorway': 9, 'trunk': 8, 'primary': 7, 'secondary': 6, 'tertiary': 5, 'unclassified': 3, 'residential': 3,
@@ -129,6 +131,31 @@ def add_my_stop(lat: float, lon: float, bearing: float, note: str = '', path: Pa
   tmp.write_text(json.dumps(stops, indent=1))
   tmp.replace(path)
   return stops
+
+
+def model_path(lat: float, lon: float, bearing: float, model_xy: list, lookahead: float = LOOKAHEAD) -> list | None:
+  """The driving model's path ahead as [(lat, lon, distance along)], carried on straight past its end to `lookahead`.
+  model_xy: [(x forward, y right) m] in the car's frame (modelV2.position). None if it's too short to use."""
+  b = math.radians(bearing)
+  cos_lat = M_PER_DEG_LON * math.cos(math.radians(lat))
+  pts = [(0.0, 0.0)] + [(float(x), float(y)) for x, y in model_xy if x > 0.5]
+  if len(pts) < 3 or pts[-1][0] < MODEL_MIN_SPAN:
+    return None
+  path, along = [], 0.0
+  for i, (x, y) in enumerate(pts):
+    if i:
+      along += math.hypot(x - pts[i - 1][0], y - pts[i - 1][1])
+    north, east = x * math.cos(b) - y * math.sin(b), x * math.sin(b) + y * math.cos(b)
+    path.append((lat + north / M_PER_DEG_LAT, lon + east / cos_lat, along))
+  if along < lookahead:  # past the model's end, straight on in its last direction
+    (x0, y0), (x1, y1) = pts[-2], pts[-1]
+    seg = math.hypot(x1 - x0, y1 - y0) or 1.0
+    ux, uy = (x1 - x0) / seg, (y1 - y0) / seg
+    rest = lookahead - along
+    x, y = x1 + ux * rest, y1 + uy * rest
+    north, east = x * math.cos(b) - y * math.sin(b), x * math.sin(b) + y * math.cos(b)
+    path.append((lat + north / M_PER_DEG_LAT, lon + east / cos_lat, lookahead))
+  return path
 
 
 class RoadMap:
@@ -234,27 +261,33 @@ class RoadMap:
     ours = self.ways[wi][0]
     return all(self.ways[o][0] > ours for o in ways_here if o != wi)
 
-  def stops_ahead(self, lat: float, lon: float, bearing: float, lookahead: float = LOOKAHEAD):
+  def stops_ahead(self, lat: float, lon: float, bearing: float, lookahead: float = LOOKAHEAD,
+                  model_xy: list | None = None):
     """(first sure stop sign ahead, distance to the first traffic signal ahead) on our road, following it straight on
-    through intersections. (None, None) when we can't place ourselves on a road."""
+    through intersections. (None, None) when we can't place ourselves on a road.
+    model_xy: the driving model's path ahead, [(x forward, y right) m]: used for your own stops when there's no road
+    from the map, so a stop around a bend is found as early as on a mapped road."""
     m = self.match(lat, lon, bearing)
     if m is None:
-      # no road to follow (tiles not downloaded yet, or off the map): your own stops still count, straight ahead along
-      # our heading (fine for the last ~150 m before a stop, which is when they matter)
-      b = math.radians(bearing)
-      end = [lat + lookahead * math.cos(b) / M_PER_DEG_LAT,
-             lon + lookahead * math.sin(b) / (M_PER_DEG_LON * math.cos(math.radians(lat)))]
-      return self._my_stop_on([(lat, lon, 0.0), (end[0], end[1], lookahead)], lookahead), None
+      # no road to follow (tiles not downloaded yet, or off the map): your own stops still count, along the model's
+      # path (it follows bends), else straight ahead along our heading
+      path = model_path(lat, lon, bearing, model_xy, lookahead) if model_xy else None
+      if path is None:
+        b = math.radians(bearing)
+        end = [lat + lookahead * math.cos(b) / M_PER_DEG_LAT,
+               lon + lookahead * math.sin(b) / (M_PER_DEG_LON * math.cos(math.radians(lat)))]
+        path = [(lat, lon, 0.0), (end[0], end[1], lookahead)]
+      return self._my_stop_on(path, lookahead, MY_STOP_ANGLE), None
     wi, i, direction, dist = m
     k = i if direction > 0 else i + 1  # we're heading from node k of way wi toward k + direction
     path = [(lat, lon, 0.0)]  # the road ahead: points and the distance along it
     stop, signal = self._walk(wi, k, direction, dist, lookahead, path)
-    mine = self._my_stop_on(path, lookahead)
+    mine = self._my_stop_on(path, lookahead, MY_STOP_ANGLE_ROAD)
     if mine is not None and (stop is None or mine.dist < stop.dist):
       stop = mine
     return stop, signal
 
-  def _my_stop_on(self, path: list, lookahead: float) -> StopAhead | None:
+  def _my_stop_on(self, path: list, lookahead: float, max_angle: float = MY_STOP_ANGLE) -> StopAhead | None:
     """The nearest of your own stops on the road ahead (the walked path), going its way."""
     if not self.my_stops or len(path) < 2:
       return None
@@ -275,7 +308,7 @@ class RoadMap:
         if float(np.hypot(*(a + ab * u - q))) > MY_STOP_WIDTH:
           continue
         heading = math.degrees(math.atan2(ab[0], ab[1])) % 360
-        if abs((heading - st['bearing'] + 180) % 360 - 180) > MY_STOP_ANGLE:
+        if abs((heading - st['bearing'] + 180) % 360 - 180) > max_angle:
           continue
         d = path[j][2] + u * (path[j + 1][2] - path[j][2])
         if d <= lookahead and (best is None or d < best.dist):
