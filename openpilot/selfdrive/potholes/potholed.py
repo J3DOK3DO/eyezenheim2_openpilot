@@ -73,9 +73,9 @@ def main():
           next_last_fix = now + 5.0
         track.add(sm.logMonoTime['gpsLocationExternal'] * 1e-9, gps.latitude, gps.longitude, bearing, gps.speed)
         if enabled:
-          for spot, dist in warner.update(gps.latitude, gps.longitude, bearing, gps.speed):
-            jolts.write_warning(spot, dist, time.monotonic())
-            cloudlog.info(f"potholed: known rough spot {dist:.0f} m ahead")
+          for w in warner.update(gps.latitude, gps.longitude, bearing, gps.speed, now):
+            jolts.write_warning(w, time.monotonic())
+            cloudlog.info(f"potholed: {w.kind} ahead, {w.count} spot(s) from {w.dist:.0f} m")
     v_ego = sm['carState'].vEgo if sm.seen['carState'] else 0.0
     for m in msgs:
       ev = m.accelerometer

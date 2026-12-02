@@ -33,6 +33,7 @@ from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, PLEASE_REENGAGE, SWITCHING_TO,
                                                                Msg, TEXT, VOICES, SpeechTrigger, LaneNudgePrompt,
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
+                                                               ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD,
                                                                greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
@@ -684,23 +685,26 @@ class DriveNarrator(Widget):
       self._time_caption, self._time_caption_until = LANE_CAPTION, now + LANE_CAPTION_S
 
   def _update_pothole(self, now: float) -> None:
-    """A known rough spot ~5 s ahead (potholed's note): "Pothole ahead." once, with a caption. Said with drive narration
+    """A known rough spot ~5 s ahead (potholed's note): "Pothole ahead." once, with a caption; a rough stretch (several
+    close together): "Rough road ahead." once for the whole stretch, the caption up until we're past it. Said with drive narration
     off too (it's a warning, not commentary); not while the voice is muted by a tap. Waits up to POTHOLE_MAX_WAIT_S for
     a line that's playing, then says it anyway."""
     if not ui_state.started:
       return
     w = read_warning(time.monotonic())
-    if w is None or w[0] == self._pothole_said:
+    if w is None or w['id'] == self._pothole_said:
       return
     if now < self._speaking_until:  # another line is playing: give it a moment
-      if self._pothole_wait is None or self._pothole_wait[0] != w[0]:
-        self._pothole_wait = (w[0], now)
+      if self._pothole_wait is None or self._pothole_wait[0] != w['id']:
+        self._pothole_wait = (w['id'], now)
       if now - self._pothole_wait[1] < POTHOLE_MAX_WAIT_S:
         return
-    self._pothole_said = w[0]
-    self._say([POTHOLE_AHEAD])
-    self._time_caption, self._time_caption_until = POTHOLE_CAPTION, now + POTHOLE_CAPTION_S
-    cloudlog.info(f"narrator: pothole ahead, {w[1]:.0f} m")
+    self._pothole_said = w['id']
+    rough = w['kind'] == 'rough'
+    self._say([ROUGH_ROAD_AHEAD if rough else POTHOLE_AHEAD])
+    caption = (ROUGH_CAPTION_TITLE, f"{w['count']} potholes") if rough else POTHOLE_CAPTION
+    self._time_caption, self._time_caption_until = caption, now + max(POTHOLE_CAPTION_S, w['show'])
+    cloudlog.info(f"narrator: {w['kind']} ahead, {w['count']} spot(s) from {w['dist']:.0f} m")
 
   def _update_chestnut(self, now: float) -> None:
     """After the greeting: "Chestnut connecting." while the big model loads on the chestnut, then "Chestnut connected."
@@ -874,7 +878,7 @@ class DriveNarrator(Widget):
     time_up = (self._time_caption is not None and now < self._time_caption_until and
                sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none)
     if time_up and msg in (Msg.NONE, Msg.WAITING):  # the time is said while waiting in traffic: show it over "Waiting for"
-      accent = POTHOLE_ACCENT if self._time_caption == POTHOLE_CAPTION else TIME_ACCENT
+      accent = POTHOLE_ACCENT if self._time_caption[0] in (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE) else TIME_ACCENT
       self._shown, visible = (*self._time_caption, accent), True
     elif visible:
       self._shown = (*fill_text(msg, self._logic.value), ACCENT[msg])

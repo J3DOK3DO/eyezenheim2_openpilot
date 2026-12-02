@@ -1,6 +1,7 @@
 """A road-sign-yellow diamond with a pothole on it while a known rough spot is coming up (selfdrive/potholes).
 
-Yellow, not orange or red: openpilot's orange alerts mean "do something now" and red "take over now"; a pothole is a
+A rough stretch (several close together) keeps it up until we're past the last one, with the count under it
+("x4"). Yellow, not orange or red: openpilot's orange alerts mean "do something now" and red "take over now"; a pothole is a
 heads-up, like a yellow BUMP sign. Shown for SHOW_S from potholed's warning, on the left at mid-height (open road view,
 clear of the speed, clock, lead car column and gear block), fading in and out. Hidden while openpilot shows an alert.
 The narrator says "Pothole ahead." at the same time. Drawn on both onroad views, ours and the stock sunnypilot one
@@ -13,8 +14,9 @@ import numpy as np
 import raylib_nb as rl
 
 from openpilot.selfdrive.potholes.jolts import read_warning
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.polygon import draw_polygon
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
 SHOW_S = 4.0
@@ -61,6 +63,7 @@ class PotholeSign(Widget):
     self._until = 0.0
     self._next_check = 0.0
     self._alpha = 0.0
+    self._count = 1  # potholes in the stretch: "x4" under the sign for 2 or more
     self.hidden = False  # openpilot is showing an alert
 
   def _render(self, rect: rl.Rectangle) -> None:
@@ -68,8 +71,9 @@ class PotholeSign(Widget):
     if now >= self._next_check:
       self._next_check = now + CHECK_EVERY
       w = read_warning(now)
-      if w is not None and w[0] != self._seen:
-        self._seen, self._until = w[0], now + SHOW_S
+      if w is not None and w['id'] != self._seen:
+        self._seen, self._until = w['id'], now + max(SHOW_S, w['show'])  # a rough stretch: until we're past it
+        self._count = w['count']
     target = 1.0 if now < self._until and not self.hidden else 0.0
     self._alpha += (target - self._alpha) * (0.35 if target else 0.15)
     if self._alpha < 0.02:
@@ -92,6 +96,14 @@ class PotholeSign(Widget):
     wx, wy, wr = wheel(cx, cy, r)
     rl.draw_ring(rl.Vector2(wx, wy), wr - 4.0, wr, 0, 360, 32, black)
     rl.draw_circle_v(rl.Vector2(wx, wy), 2.5, black)
+    if self._count >= 2:  # how many in this stretch, under the sign
+      font = gui_app.font(FontWeight.BOLD)
+      text = f"x{self._count}"
+      size = 22
+      ext = measure_text_cached(font, text, size, 0)
+      box = rl.Rectangle(cx - ext.x / 2 - 7, cy + r + 4, ext.x + 14, ext.y + 2)
+      rl.draw_rectangle_rounded(box, 0.5, 8, rl.Color(0, 0, 0, a(0.75)))
+      rl.draw_text_ex(font, text, rl.Vector2(box.x + 7, box.y + 1), size, 0, rl.Color(*SIGN_YELLOW, a(1.0)))
 
   @staticmethod
   def _fill(pts: list[tuple[float, float]], color) -> None:

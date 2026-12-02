@@ -17,7 +17,9 @@ rough spot. `spots()` groups jolts within SPOT_RADIUS m and SPOT_HEADING degrees
 Speed bumps show up too: they jolt every time. It never affects driving; it only writes the file.
 
 Warnings: spots felt on WARN_MIN_DRIVES+ drives are watched while driving. One WARN_AHEAD_S ahead on our road, going
-our way, gets "Pothole ahead." from the narrator voice (potholed writes WARN_PATH, the narrator says it once).
+our way, gets "Pothole ahead." from the narrator voice (potholed writes WARN_PATH, the narrator says it once). Spots
+close together (GROUP_GAP_M) are one stretch: ROUGH_MIN or more gets "Rough road ahead." once, with the sign up until
+we're past the last one; at most one warning every WARN_COOLDOWN_S.
 """
 import argparse
 import json
@@ -49,6 +51,10 @@ WARN_LATERAL_M = 10.0  # m off our line of travel: further is another road or th
 WARN_HEADING = 30.0  # degrees between our heading and the spot's
 WARN_REARM_M = 300.0  # m: past this (or behind us) a spot can warn again on the next approach
 WARN_FRESH_S = 2.0  # s a warning note stays good for
+GROUP_GAP_M = 80.0  # m: known spots on our road closer together than this are one stretch
+ROUGH_MIN = 3  # spots in one stretch to call it a rough stretch ("Rough road ahead." once, not one per pothole)
+WARN_COOLDOWN_S = 10.0  # s: at most one warning this often
+WARN_SHOW_S = 4.0  # s the sign stays up for a single pothole
 
 
 class JoltDetector:
@@ -248,50 +254,76 @@ def offset_m(lat: float, lon: float, lat2: float, lon2: float) -> tuple[float, f
           math.radians(lon2 - lon) * EARTH_R * math.cos(math.radians((lat + lat2) / 2)))
 
 
+@dataclass
+class PotholeWarning:
+  spot: int  # the first spot of the stretch (index into Warner.spots)
+  dist: float  # m ahead
+  kind: str  # 'pothole' (one or two close together) or 'rough' (a rough stretch: ROUGH_MIN or more)
+  count: int  # spots in the stretch
+  show_s: float  # how long the sign stays up: until we're past the last one
+
+
 class Warner:
-  """Which known spots are coming up: on our line of travel, going our way, WARN_AHEAD_S ahead. Each spot warns once
-  per approach."""
+  """Which known spots are coming up: on our line of travel, going our way, WARN_AHEAD_S ahead. Spots close together
+  are warned about together, once, as one stretch. A spot warns again on the next approach."""
   def __init__(self, found: list[Spot], min_drives: int = WARN_MIN_DRIVES):
     self.spots = [s for s in found if len(s.drives) >= min_drives]
     self.warned: set[int] = set()
+    self.next_ok = 0.0
 
-  def update(self, lat: float, lon: float, bearing: float | None, speed: float) -> list[tuple[int, float]]:
-    """(spot index, metres ahead) for each spot to warn about now."""
+  def update(self, lat: float, lon: float, bearing: float | None, speed: float, now: float = 0.0) -> list[PotholeWarning]:
+    """The warning to give now, if any (at most one)."""
     if bearing is None or speed < MIN_SPEED:
       return []
     ahead_m = max(WARN_MIN_M, speed * WARN_AHEAD_S)
     hx, hy = math.cos(math.radians(bearing)), math.sin(math.radians(bearing))
-    out = []
+    on_road = []  # (metres ahead, index) of spots on our line of travel, going our way
     for i, s in enumerate(self.spots):
       n, e = offset_m(lat, lon, s.lat, s.lon)
       along, across = n * hx + e * hy, abs(-n * hy + e * hx)
       if along < -5.0 or math.hypot(n, e) > WARN_REARM_M:
         self.warned.discard(i)  # behind us or far away: the next approach warns again
         continue
-      if i in self.warned or along > ahead_m or across > WARN_LATERAL_M or heading_diff(s.bearing, bearing) > WARN_HEADING:
+      if across <= WARN_LATERAL_M and heading_diff(s.bearing, bearing) <= WARN_HEADING:
+        on_road.append((along, i))
+    due = [(along, i) for along, i in on_road if i not in self.warned and along <= ahead_m]
+    if not due or now < self.next_ok:
+      return []
+    first_along, first = min(due)
+    # the stretch: from the first one on, each next spot on our road within GROUP_GAP_M of the one before
+    group, last = [first], first_along
+    for along, i in sorted(on_road):
+      if along <= first_along or i == first:
         continue
-      self.warned.add(i)
-      out.append((i, along))
-    return out
+      if along - last > GROUP_GAP_M:
+        break
+      group.append(i)
+      last = along
+    self.warned.update(group)
+    self.next_ok = now + WARN_COOLDOWN_S
+    show = max(WARN_SHOW_S, min(60.0, (last + 10.0) / max(speed, 1.0)))
+    return [PotholeWarning(first, first_along, 'rough' if len(group) >= ROUGH_MIN else 'pothole', len(group), show)]
 
 
-def write_warning(spot: int, dist: float, now: float, path: str = WARN_PATH) -> None:
+def write_warning(w: PotholeWarning, now: float, path: str = WARN_PATH) -> None:
   tmp = f"{path}.{os.getpid()}.tmp"
   try:
     with open(tmp, 'w') as f:
-      json.dump({'time': now, 'id': f"{spot}-{now:.1f}", 'dist': round(dist)}, f)
+      json.dump({'time': now, 'id': f"{w.spot}-{now:.1f}", 'dist': round(w.dist), 'kind': w.kind, 'count': w.count,
+                 'show': round(w.show_s, 1)}, f)
     os.replace(tmp, path)
   except OSError:
     pass
 
 
-def read_warning(now: float, path: str = WARN_PATH) -> tuple[str, float] | None:
-  """(warning id, metres ahead) if a warning was written in the last WARN_FRESH_S (time.monotonic), else None."""
+def read_warning(now: float, path: str = WARN_PATH) -> dict | None:
+  """The warning written in the last WARN_FRESH_S (time.monotonic): {'id', 'dist', 'kind', 'count', 'show'}, else None."""
   try:
     with open(path) as f:
       w = json.load(f)
     if 0.0 <= now - float(w['time']) <= WARN_FRESH_S:
-      return str(w['id']), float(w['dist'])
+      return {'id': str(w['id']), 'dist': float(w['dist']), 'kind': str(w.get('kind', 'pothole')),
+              'count': int(w.get('count', 1)), 'show': float(w.get('show', WARN_SHOW_S))}
   except (OSError, ValueError, KeyError, TypeError):
     pass
   return None

@@ -96,12 +96,13 @@ def _spot(lat, lon, bearing, drives):
   return s
 
 
-def _drive_north(w, lat0, speed=27.0, seconds=20.0):
-  """Drive north from lat0 at speed, GPS 10 times a second; (seconds into the drive, metres ahead) of each warning."""
+def _drive_north(w, lat0, speed=27.0, seconds=20.0, t0=0.0, full=False):
+  """Drive north from lat0 at speed, GPS 10 times a second; (seconds into the drive, metres ahead) of each warning
+  (with full: (seconds, the warning))."""
   out = []
   for k in range(int(seconds * 10)):
     lat = lat0 + (speed * k * 0.1) / jolts.EARTH_R * 180 / math.pi
-    out += [(k * 0.1, d) for _, d in w.update(lat, -93.0, 0.0, speed)]
+    out += [(k * 0.1, x if full else x.dist) for x in w.update(lat, -93.0, 0.0, speed, t0 + k * 0.1)]
   return out
 
 
@@ -127,14 +128,39 @@ def test_warns_again_on_the_next_approach():
   m = 180 / math.pi / jolts.EARTH_R
   w = jolts.Warner([_spot(45.0 + 200 * m, -93.0, 0, drives=2)])
   assert len(_drive_north(w, 45.0)) == 1
-  w.update(45.0 + 2000 * m, -93.0, 0.0, 27.0)  # far past it
-  assert len(_drive_north(w, 45.0)) == 1  # next time round
+  w.update(45.0 + 2000 * m, -93.0, 0.0, 27.0, 100.0)  # far past it
+  assert len(_drive_north(w, 45.0, t0=200.0)) == 1  # next time round
 
 
 def test_warning_note_round_trip(tmp_path):
   p = str(tmp_path / 'ahead.json')
-  jolts.write_warning(4, 133.4, 100.0, p)
-  wid, d = jolts.read_warning(100.5, p)
-  assert wid.startswith('4-') and d == 133
+  jolts.write_warning(jolts.PotholeWarning(4, 133.4, 'rough', 5, 12.34), 100.0, p)
+  w = jolts.read_warning(100.5, p)
+  assert w['id'].startswith('4-') and w['dist'] == 133 and w['kind'] == 'rough' and w['count'] == 5 and w['show'] == 12.3
   assert jolts.read_warning(103.0, p) is None  # stale
   assert jolts.read_warning(100.0, str(tmp_path / 'none.json')) is None
+
+
+def test_a_rough_stretch_is_one_warning_until_past_it():
+  m = 180 / math.pi / jolts.EARTH_R
+  holes = [_spot(45.0 + (300 + 40 * k) * m, -93.0, 0, drives=2) for k in range(5)]  # 5 potholes, 40 m apart
+  hits = _drive_north(jolts.Warner(holes), 45.0, speed=13.0, seconds=40.0, full=True)  # 30 mph through all of them
+  assert len(hits) == 1
+  t, w = hits[0]
+  assert w.kind == 'rough' and w.count == 5
+  assert abs(w.dist - 65.0) < 2.0 and 15.0 < w.show_s < 22.0  # 5 s ahead; up until past the last one (~225 m on)
+
+
+def test_two_close_together_say_pothole_once_and_a_lone_one_later_still_warns():
+  m = 180 / math.pi / jolts.EARTH_R
+  holes = [_spot(45.0 + 300 * m, -93.0, 0, drives=2), _spot(45.0 + 340 * m, -93.0, 0, drives=2),  # a pair
+           _spot(45.0 + 1000 * m, -93.0, 0, drives=2)]  # a lone one, well after
+  hits = _drive_north(jolts.Warner(holes), 45.0, speed=27.0, seconds=40.0, full=True)
+  assert [(w.kind, w.count) for _, w in hits] == [('pothole', 2), ('pothole', 1)]
+
+
+def test_at_most_one_warning_every_10_seconds():
+  m = 180 / math.pi / jolts.EARTH_R
+  holes = [_spot(45.0 + 300 * m, -93.0, 0, drives=2), _spot(45.0 + 420 * m, -93.0, 0, drives=2)]  # 120 m apart: two
+  hits = _drive_north(jolts.Warner(holes), 45.0, speed=27.0, seconds=30.0, full=True)
+  assert len(hits) == 1  # the second came up 4.4 s after the first: within the 10 s, and passed before it was over
