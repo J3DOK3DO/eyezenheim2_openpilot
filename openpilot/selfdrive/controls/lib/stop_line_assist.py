@@ -350,8 +350,8 @@ class StopLineAssist:
     brake_at = max(MAP_BRAKE_A - DOWNHILL_BRAKE * down, DOWNHILL_BRAKE_MIN)
     if need >= brake_at or self.map_braking:  # once braking, stay on it (no flicking back to coasting)
       if not self.map_braking and down > 0.1:
-        cloudlog.info(f"stop_line_assist: map stop {rem:.0f} m, downhill {down:.2f} m/s2: braking steadily at "
-                      f"{need:.2f} m/s2 from {v_ego:.1f} m/s")
+        msg = f"map stop {rem:.0f} m, downhill {down:.2f} m/s2: braking steadily at {need:.2f} m/s2 from {v_ego:.1f} m/s"
+        cloudlog.info(f"stop_line_assist: {msg}")
       self.map_braking = True
       return -min(need, MAP_MAX_DECEL)
     if room / v_ego <= MAP_COAST_TIME + DOWNHILL_COAST_TIME * down:
