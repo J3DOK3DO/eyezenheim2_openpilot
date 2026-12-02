@@ -13,6 +13,8 @@ file named `off` next to it.
 - each folder is marked .uploaded once rclone has copied all of it; a folder cut off midway is copied again next time
   (rclone skips the files already there)
 - only folders with nothing left to join, and not being recorded into
+- first, recordings that start within 10 minutes of the last one ending (a stop in Park, a reboot) are joined into one
+  video (trips.py), so a trip with stops is one file
 - the files stay where they are: the card still frees space by deleting the oldest drives when it's full
 """
 import argparse
@@ -26,7 +28,7 @@ import time
 from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.blindspot import stitch, storage
+from openpilot.selfdrive.blindspot import stitch, storage, trips
 
 RCLONE_DIR = Path('/data/rclone')
 RCLONE = RCLONE_DIR / 'rclone'
@@ -155,6 +157,9 @@ def upload_all(out_dir: Path, active_s: float | None = None, run=None, status_pa
 
 
 def _upload_all(out_dir, active_s, run, status_path, is_enabled, rclone_kw) -> bool | None:
+  if is_enabled():
+    write_status('joining trips', 0, 0, path=status_path)
+    trips.join_trips(out_dir, active_s=active_s)  # recordings minutes apart (stops in Park) -> one video
   dirs = pending(out_dir, active_s)
   if not dirs:
     return None
@@ -299,6 +304,8 @@ def main():
     print(f"{moved} video(s) moved into {FOLDER}/, {removed} folder(s) removed")
     return
   for d in dirs:
+    for trip in trips.plan(d, active_s=10.0):
+      print(f"joins into one video: {', '.join(r.name for r in trip)}")
     recs = pending(d, active_s=10.0)
     print(f"{len(recs)} recording(s) to upload from {d}: {', '.join(r.name for r in recs) or '-'}")
   if not args.list:
