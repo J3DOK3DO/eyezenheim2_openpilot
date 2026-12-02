@@ -23,7 +23,7 @@ def test_confirmed_recent_spots_on_any_road_are_shared():
   out = share.shareable_spots(js, _ends('a', 'b'), now=NOW)
   assert len(out) == 1
   s = out[0]
-  assert abs(s['lat'] - 45.0) < 1e-4 and s['drives'] == 2 and set(s) == {'lat', 'lon', 'bearing', 'drives', 'worst', 'day'}
+  assert abs(s['lat'] - 45.0) < 1e-4 and s['drives'] == 2 and set(s) == {'lat', 'lon', 'bearing', 'drives', 'worst', 'day', 'kind'}
 
 
 def test_nothing_near_where_drives_start_or_end():

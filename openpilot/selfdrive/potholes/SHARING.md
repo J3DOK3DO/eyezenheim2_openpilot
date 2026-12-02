@@ -152,5 +152,6 @@ hotspot is fine.
   folder ID in `root_folder_id` is wrong. On the PC, run `rclone lsf potholes:` to test.
 - **No warnings yet**: a spot only warns after it's been felt on 2 drives (yours or someone else's). Warnings play on
   the narration voice, so check that the voice isn't muted (tap the speaker icon by the speedometer).
-- **Speed bumps get flagged too**: they jolt every time, so they get warned about like potholes. The ones near home
-  are never shared.
+- **Speed bumps**: the comma tells them apart from potholes (you slow down for them, cross them slowly, and the car
+  is pushed up first rather than dropping), and says "Speed bump ahead." with a hump on the sign instead. The ones
+  near home are never shared.

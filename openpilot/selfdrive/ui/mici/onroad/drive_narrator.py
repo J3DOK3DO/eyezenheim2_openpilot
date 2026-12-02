@@ -33,7 +33,8 @@ from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, PLEASE_REENGAGE, SWITCHING_TO,
                                                                Msg, TEXT, VOICES, SpeechTrigger, LaneNudgePrompt,
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
-                                                               ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD,
+                                                               ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD, BUMP_CAPTION, BUMPS_CAPTION_TITLE,
+                                                               SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD,
                                                                greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
@@ -700,9 +701,14 @@ class DriveNarrator(Widget):
       if now - self._pothole_wait[1] < POTHOLE_MAX_WAIT_S:
         return
     self._pothole_said = w['id']
-    rough = w['kind'] == 'rough'
-    self._say([ROUGH_ROAD_AHEAD if rough else POTHOLE_AHEAD])
-    caption = (ROUGH_CAPTION_TITLE, f"{w['count']} potholes") if rough else POTHOLE_CAPTION
+    if w['kind'] == 'bump':
+      line = SPEED_BUMPS_AHEAD if w['count'] > 1 else SPEED_BUMP_AHEAD
+      caption = (BUMPS_CAPTION_TITLE, f"{w['count']} ahead") if w['count'] > 1 else BUMP_CAPTION
+    elif w['kind'] == 'rough':
+      line, caption = ROUGH_ROAD_AHEAD, (ROUGH_CAPTION_TITLE, f"{w['count']} potholes")
+    else:
+      line, caption = POTHOLE_AHEAD, POTHOLE_CAPTION
+    self._say([line])
     self._time_caption, self._time_caption_until = caption, now + max(POTHOLE_CAPTION_S, w['show'])
     cloudlog.info(f"narrator: {w['kind']} ahead, {w['count']} spot(s) from {w['dist']:.0f} m")
 
@@ -878,7 +884,8 @@ class DriveNarrator(Widget):
     time_up = (self._time_caption is not None and now < self._time_caption_until and
                sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none)
     if time_up and msg in (Msg.NONE, Msg.WAITING):  # the time is said while waiting in traffic: show it over "Waiting for"
-      accent = POTHOLE_ACCENT if self._time_caption[0] in (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE) else TIME_ACCENT
+      warning_titles = (POTHOLE_CAPTION[0], ROUGH_CAPTION_TITLE, BUMP_CAPTION[0], BUMPS_CAPTION_TITLE)
+      accent = POTHOLE_ACCENT if self._time_caption[0] in warning_titles else TIME_ACCENT
       self._shown, visible = (*self._time_caption, accent), True
     elif visible:
       self._shown = (*fill_text(msg, self._logic.value), ACCENT[msg])

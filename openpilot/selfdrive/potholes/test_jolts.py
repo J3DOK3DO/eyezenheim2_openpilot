@@ -37,8 +37,7 @@ def test_a_pothole_is_one_jolt_at_the_moment_it_hit():
     return tuple(a + b for a, b in zip(_pulse(5.0, 9.0)(t), _pulse(5.15, 6.0)(t), strict=True))
   hits = _run(det, 8.0, shake=hole)
   assert len(hits) == 1
-  t_hit, peak = hits[0]
-  assert abs(t_hit - 5.0) < 0.02 and peak > 6.0
+  assert abs(hits[0].t - 5.0) < 0.02 and hits[0].peak > 6.0
 
 
 def test_two_potholes_a_second_apart_are_two():
@@ -164,3 +163,46 @@ def test_at_most_one_warning_every_10_seconds():
   holes = [_spot(45.0 + 300 * m, -93.0, 0, drives=2), _spot(45.0 + 420 * m, -93.0, 0, drives=2)]  # 120 m apart: two
   hits = _drive_north(jolts.Warner(holes), 45.0, speed=27.0, seconds=30.0, full=True)
   assert len(hits) == 1  # the second came up 4.4 s after the first: within the 10 s, and passed before it was over
+
+
+def _shake(t0, kind):
+  """A speed bump: the car pushed up, then down, over ~0.35 s. A pothole: a sharp drop, then the hit, in ~0.08 s.
+  Along gravity's direction (G is mostly +z)."""
+  def f(t):
+    u = t - t0
+    if kind == 'bump' and 0 <= u < 0.35:
+      return (0.0, 0.0, 5.0 * math.sin(2 * math.pi * u / 0.35))
+    if kind == 'hole' and 0 <= u < 0.08:
+      return (0.0, 0.0, -7.0 * math.sin(2 * math.pi * u / 0.08))
+    return (0.0, 0.0, 0.0)
+  return f
+
+
+def test_which_way_the_car_went_first_and_for_how_long():
+  bump = _run(jolts.JoltDetector(), 4.0, shake=_shake(2.0, 'bump'))
+  hole = _run(jolts.JoltDetector(), 4.0, shake=_shake(2.0, 'hole'))
+  assert len(bump) == 1 and len(hole) == 1
+  assert bump[0].up_first is True and hole[0].up_first is False
+  assert bump[0].dur > 2 * hole[0].dur
+
+
+def test_speed_bump_or_pothole():
+  c = jolts.classify
+  assert c([5.0, 6.0], [3.0, 2.5], [1, 1]) == 'bump'  # slowed down for it, up first, slow
+  assert c([7.0, 8.0], [None, None], [1, 1]) == 'bump'  # up first and slow (didn't brake much)
+  assert c([7.0, 8.0], [0.2, 0.0], [0, 0]) == 'pothole'  # slow, but no slowing and dropped first: a hole
+  assert c([12.0, 14.0], [3.0, 3.0], [1, 1]) == 'pothole'  # at 30 mph: not a speed bump
+  assert c([5.0], [None], [None]) == 'bump' and c([8.0], [None], [None]) == 'pothole'  # older jolts: only speed known
+
+
+def test_speed_bumps_and_potholes_are_warned_about_separately():
+  m = 180 / math.pi / jolts.EARTH_R
+  bump = _spot(45.0 + 300 * m, -93.0, 0, drives=2)
+  bump.speeds, bump.slowed, bump.ups = [5.0, 6.0], [3.0, 3.0], [1, 1]
+  hole = _spot(45.0 + 340 * m, -93.0, 0, drives=2)  # 40 m on: close, but a different kind
+  hole.speeds, hole.ups = [12.0, 12.0], [0, 0]
+  hits = _drive_north(jolts.Warner([bump, hole]), 45.0, speed=13.0, seconds=40.0, full=True)
+  assert [(w.kind, w.count) for _, w in hits] == [('bump', 1), ('pothole', 1)]  # a different kind: both, 3 s apart
+  assert 2.5 <= hits[1][0] - hits[0][0] < 3.5
+  hits = _drive_north(jolts.Warner([hole]), 45.0, speed=13.0, seconds=40.0, full=True)
+  assert [(w.kind, w.count) for _, w in hits] == [('pothole', 1)]

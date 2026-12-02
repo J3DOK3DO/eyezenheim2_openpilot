@@ -1,4 +1,5 @@
-"""A road-sign-yellow diamond with a pothole on it while a known rough spot is coming up (selfdrive/potholes).
+"""A road-sign-yellow diamond while a known pothole (a hole and a wheel) or speed bump (a hump) is coming up
+(selfdrive/potholes).
 
 A rough stretch (several close together) keeps it up until we're past the last one, with the count under it
 ("x4"). Yellow, not orange or red: openpilot's orange alerts mean "do something now" and red "take over now"; a pothole is a
@@ -44,6 +45,15 @@ def pothole_shape(cx: float, cy: float, r: float) -> list[tuple[float, float]]:
   return out
 
 
+def bump_shape(cx: float, cy: float, r: float) -> list[tuple[float, float]]:
+  """A speed bump: a smooth hump on the road line, wider than tall."""
+  y0, out = cy + ROAD_Y * r, []
+  for k in range(17):
+    a = math.pi * k / 16  # 0..pi: right foot, over the top, to the left foot
+    out.append((cx + 0.42 * r * math.cos(a), y0 - 0.3 * r * math.sin(a) ** 1.3))
+  return out
+
+
 def road_segments(cx: float, cy: float, r: float) -> list[tuple[tuple[float, float], tuple[float, float]]]:
   """The road surface on either side of the hole."""
   y0 = cy + ROAD_Y * r
@@ -64,6 +74,7 @@ class PotholeSign(Widget):
     self._next_check = 0.0
     self._alpha = 0.0
     self._count = 1  # potholes in the stretch: "x4" under the sign for 2 or more
+    self._kind = 'pothole'  # 'pothole', 'rough' or 'bump' (a hump instead of a hole)
     self.hidden = False  # openpilot is showing an alert
 
   def _render(self, rect: rl.Rectangle) -> None:
@@ -74,6 +85,7 @@ class PotholeSign(Widget):
       if w is not None and w['id'] != self._seen:
         self._seen, self._until = w['id'], now + max(SHOW_S, w['show'])  # a rough stretch: until we're past it
         self._count = w['count']
+        self._kind = w['kind']
     target = 1.0 if now < self._until and not self.hidden else 0.0
     self._alpha += (target - self._alpha) * (0.35 if target else 0.15)
     if self._alpha < 0.02:
@@ -88,14 +100,18 @@ class PotholeSign(Widget):
     for i in range(4):
       p, q = inset[i], inset[(i + 1) % 4]
       rl.draw_line_ex(rl.Vector2(*p), rl.Vector2(*q), 2.5, rl.Color(0, 0, 0, a(1.0)))
-    # the road with a hole in it, and a wheel coming up to it
     black = rl.Color(0, 0, 0, a(1.0))
-    for p, q in road_segments(cx, cy, r):
-      rl.draw_line_ex(rl.Vector2(*p), rl.Vector2(*q), 3.5, black)
-    self._fill(pothole_shape(cx, cy, r), black)
-    wx, wy, wr = wheel(cx, cy, r)
-    rl.draw_ring(rl.Vector2(wx, wy), wr - 4.0, wr, 0, 360, 32, black)
-    rl.draw_circle_v(rl.Vector2(wx, wy), 2.5, black)
+    if self._kind == 'bump':  # the road with a hump on it
+      y0 = cy + ROAD_Y * r
+      rl.draw_line_ex(rl.Vector2(cx - 0.64 * r, y0), rl.Vector2(cx + 0.64 * r, y0), 3.5, black)
+      self._fill(bump_shape(cx, cy, r), black)
+    else:  # the road with a hole in it, and a wheel coming up to it
+      for p, q in road_segments(cx, cy, r):
+        rl.draw_line_ex(rl.Vector2(*p), rl.Vector2(*q), 3.5, black)
+      self._fill(pothole_shape(cx, cy, r), black)
+      wx, wy, wr = wheel(cx, cy, r)
+      rl.draw_ring(rl.Vector2(wx, wy), wr - 4.0, wr, 0, 360, 32, black)
+      rl.draw_circle_v(rl.Vector2(wx, wy), 2.5, black)
     if self._count >= 2:  # how many in this stretch, under the sign
       font = gui_app.font(FontWeight.BOLD)
       text = f"x{self._count}"

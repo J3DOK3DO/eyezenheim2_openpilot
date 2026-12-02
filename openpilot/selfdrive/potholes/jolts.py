@@ -14,7 +14,8 @@ rough spot. `spots()` groups jolts within SPOT_RADIUS m and SPOT_HEADING degrees
   python -m openpilot.selfdrive.potholes.jolts export spots.kml  # for Google My Maps / Google Earth
   python -m openpilot.selfdrive.potholes.jolts clear             # start over
 
-Speed bumps show up too: they jolt every time. It never affects driving; it only writes the file.
+Speed bumps are told apart (classify): taken slowly, usually after slowing down, pushing the car up first; they're
+warned about separately ("Speed bump ahead."). It never affects driving; it only writes files.
 
 Warnings: spots felt on WARN_MIN_DRIVES+ drives are watched while driving. One WARN_AHEAD_S ahead on our road, going
 our way, gets "Pothole ahead." from the narrator voice (potholed writes WARN_PATH, the narrator says it once). Spots
@@ -38,8 +39,15 @@ LAST_FIX_PATH = Path('/data/media/0/potholes/last_fix.json')
 MAX_FILE_BYTES = 20_000_000  # ~100k jolts: past this the oldest half goes
 HIGHPASS_TAU = 0.25  # s: slower than this (braking, turns, hills, gravity) isn't a jolt
 JOLT_MIN = 3.0  # m/s^2 of shake to count (normal road texture stays under ~1.5)
-MIN_SPEED = 4.0  # m/s (~9 mph): slower (parking, a door, getting in) isn't counted
+MIN_SPEED = 4.0  # m/s (~9 mph): no warnings slower than this
+RECORD_MIN_SPEED = 2.5  # m/s (~6 mph): jolts slower than this (parking, a door, getting in) aren't counted; speed bumps
+                        # are often crossed at 5-10 mph
+GRAVITY_TAU = 2.0  # s: the slow average that says which way is up
+VERT_MIN = 1.0  # m/s^2 up or down at the start of a jolt to say which way the car went first
 REFRACTORY_S = 0.6  # s: one hit's ringing (and the rear wheels over the same hole) is one jolt
+BUMP_MAX_SPEED = 9.0  # m/s (~20 mph): speed bumps are taken slower than this
+BUMP_SLOWED = 1.5  # m/s: slowed down at least this much in the few seconds before: braking for a bump
+BUMP_ONLY_SPEED = 6.0  # m/s (~13 mph): with nothing else known, this slow is a bump
 SPOT_RADIUS = 12.0  # m: jolts this close are the same spot
 SPOT_HEADING = 45.0  # degrees: and going the same way (the other side of the road is another lane)
 EARTH_R = 6_371_000.0
@@ -54,40 +62,65 @@ WARN_FRESH_S = 2.0  # s a warning note stays good for
 GROUP_GAP_M = 80.0  # m: known spots on our road closer together than this are one stretch
 ROUGH_MIN = 3  # spots in one stretch to call it a rough stretch ("Rough road ahead." once, not one per pothole)
 WARN_COOLDOWN_S = 10.0  # s: at most one warning this often
+WARN_OTHER_KIND_S = 2.5  # s after a warning about the other kind (a speed bump, then a pothole): the line has finished
 WARN_SHOW_S = 4.0  # s the sign stays up for a single pothole
 
 
+@dataclass
+class Hit:
+  t: float  # when it hit (s, the detector's clock)
+  peak: float  # m/s^2
+  up_first: bool | None  # the car was pushed up first (a bump) or dropped first (a hole); None: couldn't tell
+  dur: float  # s the shake stayed over the threshold: a bump is a longer, rounder heave than a hole's sharp hit
+
+
 class JoltDetector:
-  """Accelerometer samples in, jolt peaks (m/s^2) out. Orientation-free: each axis is high-passed and the result's
-  length is the shake, so it works however the comma is mounted."""
+  """Accelerometer samples in, jolts out. Orientation-free: each axis is high-passed and the result's length is the
+  shake, so it works however the comma is mounted. Which way is up comes from a slow average of the readings (gravity),
+  so which way the car moved first works however it's mounted too."""
   def __init__(self, tau: float = HIGHPASS_TAU, threshold: float = JOLT_MIN, refractory: float = REFRACTORY_S):
     self.tau, self.threshold, self.refractory = tau, threshold, refractory
     self.low: list[float] | None = None
+    self.grav: list[float] | None = None  # ~2 s average: points up (what the sensor feels against gravity)
     self.t_prev: float | None = None
     self.peak = 0.0
     self.peak_t: float | None = None
+    self.last_over = 0.0
+    self.up_first: bool | None = None
     self.quiet_until = 0.0
 
-  def update(self, t: float, acc: list[float] | tuple[float, ...]) -> tuple[float, float] | None:
-    """t: seconds, acc: (x, y, z) m/s^2. Once a jolt is over (REFRACTORY_S after it): (when it hit, its peak), else
-    None. Where it hit is where the car was then, not when this returns (15 m further at highway speed)."""
+  def update(self, t: float, acc: list[float] | tuple[float, ...]) -> Hit | None:
+    """t: seconds, acc: (x, y, z) m/s^2. Once a jolt is over (REFRACTORY_S after it), the Hit, else None. Where it hit
+    is where the car was at Hit.t, not when this returns (15 m further at highway speed)."""
     if self.low is None or self.t_prev is None or not 0.0 < t - self.t_prev < 0.5:
-      self.low, self.t_prev, self.peak, self.peak_t = [float(a) for a in acc], t, 0.0, None  # (re)start: settle first
+      self.low, self.grav, self.t_prev = [float(a) for a in acc], [float(a) for a in acc], t  # (re)start: settle first
+      self.peak, self.peak_t, self.up_first = 0.0, None, None
       self.quiet_until = t + 1.0
       return None
     dt = t - self.t_prev
     self.t_prev = t
     k = dt / (self.tau + dt)
     self.low = [lo + k * (a - lo) for lo, a in zip(self.low, acc, strict=True)]
-    shake = math.sqrt(sum((a - lo) ** 2 for a, lo in zip(acc, self.low, strict=True)))
+    hp = [a - lo for a, lo in zip(acc, self.low, strict=True)]
+    shake = math.sqrt(sum(h * h for h in hp))
     out = None
     if self.peak_t is not None and t - self.peak_t >= self.refractory:
-      out, self.peak, self.peak_t = (self.peak_t, self.peak), 0.0, None
+      out = Hit(self.peak_t, self.peak, self.up_first, max(dt, self.last_over - self.peak_t + dt))
+      self.peak, self.peak_t, self.up_first = 0.0, None, None
       self.quiet_until = t
-    if t >= self.quiet_until and shake >= self.threshold and shake > self.peak:
-      self.peak = shake
-      if self.peak_t is None:
+    if t >= self.quiet_until and shake >= self.threshold:
+      if self.peak_t is None:  # a jolt starts: which way did the car go first?
         self.peak_t = t
+        g = math.sqrt(sum(x * x for x in self.grav)) or 1.0
+        vertical = sum(h * x for h, x in zip(hp, self.grav, strict=True)) / g  # + up, - down
+        self.up_first = None if abs(vertical) < VERT_MIN else vertical > 0
+      if shake > self.peak:
+        self.peak = shake
+    if self.peak_t is not None and shake >= self.threshold:
+      self.last_over = t
+    if self.peak_t is None:  # gravity: only between jolts
+      kg = dt / (GRAVITY_TAU + dt)
+      self.grav = [gv + kg * (a - gv) for gv, a in zip(self.grav, acc, strict=True)]
     return out
 
 
@@ -100,6 +133,9 @@ class Jolt:
   peak: float
   drive: str
   time: float = field(default_factory=time.time)  # noqa: TID251  (when it happened, for the map: wall time)
+  up_first: bool | None = None
+  dur: float | None = None
+  slowed: float | None = None  # m/s we slowed down in the few seconds before (braking for a bump)
 
 
 def write_jolt(j: Jolt, path: Path = JOLTS_PATH) -> None:
@@ -113,7 +149,9 @@ def write_jolt(j: Jolt, path: Path = JOLTS_PATH) -> None:
   with open(path, 'a') as f:
     f.write(json.dumps({'t': round(j.time, 1), 'drive': j.drive, 'lat': round(j.lat, 6), 'lon': round(j.lon, 6),
                         'bearing': None if j.bearing is None else round(j.bearing), 'v': round(j.speed, 1),
-                        'peak': round(j.peak, 1)}) + '\n')
+                        'peak': round(j.peak, 1), 'up': None if j.up_first is None else int(j.up_first),
+                        'dur': None if j.dur is None else round(j.dur, 2),
+                        'slowed': None if j.slowed is None else round(j.slowed, 1)}) + '\n')
 
 
 def write_end(drive: str, kind: str, lat: float, lon: float, path: Path = ENDS_PATH) -> None:
@@ -211,6 +249,35 @@ class Spot:
   drives: set = field(default_factory=set)
   worst: float = 0.0
   last: float = 0.0
+  speeds: list = field(default_factory=list)  # m/s at each hit
+  slowed: list = field(default_factory=list)  # m/s slowed down before each hit (where known)
+  ups: list = field(default_factory=list)  # 1 pushed up first, 0 dropped first (where known)
+  fixed_kind: str | None = None  # from another comma's file
+
+  @property
+  def kind(self) -> str:
+    return self.fixed_kind or classify(self.speeds, self.slowed, self.ups)
+
+
+def _median(xs: list) -> float | None:
+  xs = sorted(x for x in xs if x is not None)
+  return xs[len(xs) // 2] if xs else None
+
+
+def classify(speeds: list, slowed: list, ups: list) -> str:
+  """'bump' or 'pothole'. A speed bump is taken slowly (under BUMP_MAX_SPEED), usually after slowing down for it, and
+  pushes the car up first; a pothole is a hit at any speed that drops the car first. Slow and (slowed down for it, or
+  up first on most hits) is a bump; anything else is a pothole. With no slowdown/direction known (jolts from before
+  these were noted), only very slow ones count as bumps."""
+  v = _median(speeds)
+  if v is None or v > BUMP_MAX_SPEED:
+    return 'pothole'
+  slow = _median(slowed)
+  known_ups = [u for u in ups if u is not None]
+  up_most = bool(known_ups) and sum(known_ups) * 2 > len(known_ups)
+  if slow is None and not known_ups:
+    return 'bump' if v <= BUMP_ONLY_SPEED else 'pothole'
+  return 'bump' if (slow is not None and slow >= BUMP_SLOWED) or up_most else 'pothole'
 
 
 def spots(jolts: list[dict], radius: float = SPOT_RADIUS, heading: float = SPOT_HEADING) -> list[Spot]:
@@ -242,6 +309,9 @@ def spots(jolts: list[dict], radius: float = SPOT_RADIUS, heading: float = SPOT_
       if s.bearing is None:
         s.bearing = j.get('bearing')
     s.hits += 1
+    s.speeds.append(j.get('v'))
+    s.slowed.append(j.get('slowed'))
+    s.ups.append(j.get('up'))
     s.drives.add(j.get('drive'))
     s.worst = max(s.worst, j.get('peak', 0.0))
     s.last = max(s.last, j.get('t', 0.0))
@@ -258,7 +328,7 @@ def offset_m(lat: float, lon: float, lat2: float, lon2: float) -> tuple[float, f
 class PotholeWarning:
   spot: int  # the first spot of the stretch (index into Warner.spots)
   dist: float  # m ahead
-  kind: str  # 'pothole' (one or two close together) or 'rough' (a rough stretch: ROUGH_MIN or more)
+  kind: str  # 'pothole' (one or two close together), 'rough' (a rough stretch: ROUGH_MIN or more), 'bump' (speed bumps)
   count: int  # spots in the stretch
   show_s: float  # how long the sign stays up: until we're past the last one
 
@@ -269,7 +339,7 @@ class Warner:
   def __init__(self, found: list[Spot], min_drives: int = WARN_MIN_DRIVES):
     self.spots = [s for s in found if len(s.drives) >= min_drives]
     self.warned: set[int] = set()
-    self.next_ok = 0.0
+    self.last_at, self.last_kind = -1e9, None
 
   def update(self, lat: float, lon: float, bearing: float | None, speed: float, now: float = 0.0) -> list[PotholeWarning]:
     """The warning to give now, if any (at most one)."""
@@ -287,22 +357,31 @@ class Warner:
       if across <= WARN_LATERAL_M and heading_diff(s.bearing, bearing) <= WARN_HEADING:
         on_road.append((along, i))
     due = [(along, i) for along, i in on_road if i not in self.warned and along <= ahead_m]
-    if not due or now < self.next_ok:
+    if not due:
       return []
     first_along, first = min(due)
-    # the stretch: from the first one on, each next spot on our road within GROUP_GAP_M of the one before
+    kind = self.spots[first].kind
+    # at most one warning every WARN_COOLDOWN_S; a different kind (a pothole right after a speed bump) sooner
+    if now < self.last_at + (WARN_COOLDOWN_S if kind == self.last_kind else WARN_OTHER_KIND_S):
+      return []
+    # the stretch: from the first one on, each next spot of the same kind on our road within GROUP_GAP_M of the one
+    # before (speed bumps and potholes are warned about separately)
     group, last = [first], first_along
     for along, i in sorted(on_road):
-      if along <= first_along or i == first:
+      if along <= first_along or i == first or self.spots[i].kind != kind:
         continue
       if along - last > GROUP_GAP_M:
         break
       group.append(i)
       last = along
     self.warned.update(group)
-    self.next_ok = now + WARN_COOLDOWN_S
+    self.last_at, self.last_kind = now, kind
     show = max(WARN_SHOW_S, min(60.0, (last + 10.0) / max(speed, 1.0)))
-    return [PotholeWarning(first, first_along, 'rough' if len(group) >= ROUGH_MIN else 'pothole', len(group), show)]
+    if kind == 'bump':
+      what = 'bump'
+    else:
+      what = 'rough' if len(group) >= ROUGH_MIN else 'pothole'
+    return [PotholeWarning(first, first_along, what, len(group), show)]
 
 
 def write_warning(w: PotholeWarning, now: float, path: str = WARN_PATH) -> None:
@@ -335,7 +414,8 @@ def to_kml(found: list[Spot]) -> str:
     when = time.strftime('%Y-%m-%d', time.localtime(s.last)) if s.last else '?'
     desc = (f"felt on {len(s.drives)} drive(s), {s.hits} jolt(s), hardest {s.worst:.1f} m/s2, last {when}" +
             (f", heading {s.bearing:.0f}" if s.bearing is not None else ""))
-    marks.append(f"<Placemark><name>Rough spot {i}</name><description>{desc}</description>" +
+    name = "Speed bump" if s.kind == 'bump' else "Pothole"
+    marks.append(f"<Placemark><name>{name} {i}</name><description>{desc}</description>" +
                  f"<Point><coordinates>{s.lon:.6f},{s.lat:.6f},0</coordinates></Point></Placemark>")
   return ('<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document>' +
           '<name>Rough spots</name>' + ''.join(marks) + '</Document></kml>\n')
@@ -365,7 +445,8 @@ def main(argv: list[str] | None = None) -> None:
         f"{len(found)} spot(s) felt on {args.min_drives}+ drives")
   for i, s in enumerate(found, 1):
     head = f"heading {s.bearing:3.0f}" if s.bearing is not None else "heading  ? "
-    print(f"{i:3d}. {s.lat:.6f}, {s.lon:.6f}  {head}  drives {len(s.drives):2d}  jolts {s.hits:3d}  " +
+    kind = "speed bump" if s.kind == 'bump' else "pothole   "
+    print(f"{i:3d}. {kind}  {s.lat:.6f}, {s.lon:.6f}  {head}  drives {len(s.drives):2d}  jolts {s.hits:3d}  " +
           f"hardest {s.worst:4.1f} m/s2")
 
 

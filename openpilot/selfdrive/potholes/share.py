@@ -76,7 +76,7 @@ def shareable_spots(all_jolts: list[dict], ends: dict[str, dict[str, tuple[float
       continue
     out.append({'lat': round(s.lat, 5), 'lon': round(s.lon, 5),
                 'bearing': None if s.bearing is None else round(s.bearing), 'drives': len(s.drives),
-                'worst': round(s.worst, 1), 'day': time.strftime('%Y-%m-%d', time.localtime(s.last))})
+                'worst': round(s.worst, 1), 'day': time.strftime('%Y-%m-%d', time.localtime(s.last)), 'kind': s.kind})
   return out
 
 
@@ -96,6 +96,7 @@ def load_shared(share_dir: Path = SHARE_DIR, own_id: str | None = None) -> list[
         s = jolts.Spot(float(d['lat']), float(d['lon']), d.get('bearing'))
         s.drives = {f"{f.stem}:{i}" for i in range(int(d.get('drives', 0)))}
         s.hits, s.worst = len(s.drives), float(d.get('worst', 0.0))
+        s.fixed_kind = 'bump' if d.get('kind') == 'bump' else 'pothole'
         out.append(s)
     except (OSError, ValueError, KeyError, TypeError):
       continue  # a broken or half-synced file: skip it
