@@ -154,6 +154,10 @@ class DeveloperLayoutMici(NavScroller):
                                             description="Note each sharp jolt the comma feels while driving " +
                                                         "(potholes, bad patches, bumps) with where it happened. " +
                                                         "Kept on the comma; spots felt on several drives are the real ones.")
+    self._share_potholes_toggle = BigParamControl("share potholes", "SharePotholes",
+                                                  description="Swap freeway rough spots (50 mph+, felt on 2+ drives) " +
+                                                              "with other commas through the shared pothole-map " +
+                                                              "Google Drive folder. Needs rclone set up.")
     self._upload_toggle = BigParamControl("dashcam upload", "BlindspotUpload",
                                           description="Upload the camera's drives to Google Drive when parked on home " +
                                                       "Wi-Fi (not a phone hotspot). Needs rclone set up: see the blindspot README.")
@@ -199,6 +203,7 @@ class DeveloperLayoutMici(NavScroller):
       self._stop_line_assist_toggle,
       self._stop_sign_toggle,
       self._potholes_toggle,
+      self._share_potholes_toggle,
       self._upload_toggle,
       self._lane_centering_toggle,
       self._lane_centering_pause_toggle,
@@ -225,6 +230,7 @@ class DeveloperLayoutMici(NavScroller):
       ("StopLineAssist", self._stop_line_assist_toggle),
       ("CaliforniaStop", self._stop_sign_toggle),
       ("RecordPotholes", self._potholes_toggle),
+      ("SharePotholes", self._share_potholes_toggle),
       ("BlindspotUpload", self._upload_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)

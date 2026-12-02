@@ -164,6 +164,17 @@ sections:
       with where it happened, from the comma's own motion sensor. Numbers only, kept on the comma. A spot felt on
       several drives going the same way is a real rough spot; list or export them on the comma with the
       potholes jolts list / export commands. Never affects driving.
+  - key: SharePotholes
+    widget: toggle
+    title: Share Potholes
+    description: Swap rough spots on freeways with other commas through a shared Google Drive folder named pothole-map
+      (rclone, as for the dashcam upload). Only spots felt on two or more drives at 50 mph or more, hit in the last
+      60 days, are shared, with where, which way and how hard; no routes or times. Their spots warn you too, even
+      before you've hit them.
+    enablement:
+    - type: param
+      key: RecordPotholes
+      equals: true
 - id: blindspot_camera
   title: Blind-Spot Camera (test)
   description: USB webcams on the hub looking back along the sides and out the rear window. They can only add caution;

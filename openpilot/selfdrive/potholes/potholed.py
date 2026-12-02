@@ -4,16 +4,18 @@
 Every accelerometer sample (104 a second, none skipped) goes through jolts.JoltDetector; a jolt while moving faster
 than jolts.MIN_SPEED is written with the GPS position at the moment it hit (jolts.Track). With each GPS fix,
 jolts.Warner looks for a known spot (felt on 2+ drives) ~5 s ahead and leaves a note for the narrator to say
-"Pothole ahead." Runs onroad while the RecordPotholes setting is on. It only writes files; nothing here affects
+"Pothole ahead." With SharePotholes on, other commas' freeway spots (share.py, synced in the background at the start
+of the drive) warn too. Runs onroad while the RecordPotholes setting is on. It only writes files; nothing here affects
 driving.
 See jolts.py for the list/export commands.
 """
+import threading
 import time
 
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.potholes import jolts
+from openpilot.selfdrive.potholes import jolts, share
 
 MIN_BEARING_SPEED = 2.0  # m/s: below this the GPS heading wanders
 MAX_ACCURACY = 15.0  # m: a worse fix isn't good enough to place a jolt
@@ -25,8 +27,21 @@ def main():
   sm = messaging.SubMaster(['gpsLocationExternal', 'carState'])
   detector = jolts.JoltDetector()
   track = jolts.Track()
-  warner = jolts.Warner(jolts.spots(jolts.read_jolts()))  # the map as it was when this drive started
+  own_spots = jolts.spots(jolts.read_jolts())  # the map as it was when this drive started
+  sharing = params.get_bool("SharePotholes")
+  sid = share.device_id() if sharing else None
+  warner = jolts.Warner(own_spots + (share.load_shared(own_id=sid) if sharing else []))  # last drive's download
   cloudlog.info(f"potholed: {len(warner.spots)} known spot(s) to warn about")
+  synced = threading.Event()
+  if sharing and share.configured():
+    def do_sync():
+      try:
+        ok, n = share.sync()
+        cloudlog.info(f"potholed: shared {n} freeway spot(s), sync {'done' if ok else 'failed'}")
+      except Exception as e:
+        cloudlog.warning(f"potholed: sharing failed: {e!r}")
+      synced.set()
+    threading.Thread(target=do_sync, daemon=True).start()
   drive = time.strftime('%Y%m%d_%H%M%S')  # this process runs once per drive
   written, next_param = 0, 0.0
   enabled = True
@@ -38,6 +53,10 @@ def main():
     if now >= next_param:
       enabled = params.get_bool("RecordPotholes")
       next_param = now + 5.0
+    if synced.is_set():  # everyone's spots just came in: watch for them too
+      synced.clear()
+      warner = jolts.Warner(own_spots + share.load_shared(own_id=sid))
+      cloudlog.info(f"potholed: {len(warner.spots)} known spot(s) to warn about, with shared ones")
     if sm.updated['gpsLocationExternal']:
       gps = sm['gpsLocationExternal']
       if gps.hasFix and gps.horizontalAccuracy <= MAX_ACCURACY:

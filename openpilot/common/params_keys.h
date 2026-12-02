@@ -343,7 +343,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OnroadStyle", {PERSISTENT | BACKUP, INT, "2"}},  // 0 normal, 1 gta, 2 top view
     {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
-    {"RecordPotholes", {PERSISTENT | BACKUP, BOOL, "1"}},  // note sharp jolts (potholes, bumps) with GPS, kept on the comma (potholed)
+    {"RecordPotholes", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"SharePotholes", {PERSISTENT | BACKUP, BOOL, "0"}},  // swap freeway pothole spots with other commas via a shared Google Drive folder (potholes/share.py)  // note sharp jolts (potholes, bumps) with GPS, kept on the comma (potholed)
     {"BlindspotCam", {PERSISTENT | BACKUP, BOOL, "0"}},  // USB blind-spot camera test: run blindspotd while onroad
     {"BlindspotCamRecord", {PERSISTENT | BACKUP, BOOL, "1"}},  // record while onroad (USB card if plugged in, else /data/media/0/blindspot)
     {"BlindspotCamFormat", {PERSISTENT | BACKUP, INT, "0"}},
