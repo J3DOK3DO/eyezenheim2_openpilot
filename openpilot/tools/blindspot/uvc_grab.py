@@ -32,6 +32,9 @@ NUM_TRANSFERS = 16  # 16 x 16 ms = 256 ms queued: the stream survives the reader
                     # startup, a slow write); 6 (96 ms) broke it
 TIMEOUT_MS = 1000
 STATUS_PATH = '/dev/shm/blindspot_status.json'  # read by the driving screen's camera icon (mici/onroad/blindspot_indicator.py)
+# this tool run by hand (often with sudo) keeps its status apart: a root-owned file in /dev/shm (sticky) can't be
+# replaced by the recorder, which then can't tell the screen anything (sentry showed "no camera" for good)
+TOOL_STATUS_PATH = '/dev/shm/uvc_grab_status.json'
 STATUS_EVERY = 0.5  # s
 
 # ---------------------------------------------------------------- descriptors
@@ -124,6 +127,19 @@ def find_uvc_camera(sys_usb=None) -> tuple[int, int] | None:
     except (OSError, ValueError):
       continue
   return None
+
+
+def recorder_running(proc=None) -> bool:
+  """blindspotd is running (onroad, or sentry mode): it has the camera, and two users knock each other off."""
+  from pathlib import Path
+  root = Path(proc or '/proc')
+  for d in root.glob('[0-9]*'):
+    try:
+      if b'blindspotd' in (d / 'cmdline').read_bytes():
+        return True
+    except OSError:
+      continue
+  return False
 
 
 def packet_cap(failed_in_a_row: int) -> int | None:
@@ -467,6 +483,7 @@ def main():
   ap.add_argument('--size', default='640x480')
   ap.add_argument('--fps', type=int, default=10)
   ap.add_argument('--seconds', type=float, default=10.0)
+  ap.add_argument('--force', action='store_true', help="run even while the recorder (blindspotd) has the camera")
   ap.add_argument('--max-packet', type=int, default=0,
                   help=f'largest USB packet to use, bytes (default: what the camera asks for, and {SAFE_PACKET} on every ' +
                        'other try if it keeps dropping off)')
@@ -475,6 +492,9 @@ def main():
   ap.add_argument('--record', type=float, default=0.0, help='also save frames at this rate (fps) for the whole run, ' +
                   'for testing a detector offline, e.g. --record 2 --seconds 300')
   args = ap.parse_args()
+  if recorder_running() and not args.force:
+    sys.exit("the recorder (blindspotd) is using the camera (car on, or sentry mode): turn the car off and sentry mode " +
+             "off first, or test its recordings instead (--force runs anyway, and both lose the camera)")
   if args.vid_pid == 'auto':
     found = find_uvc_camera()
     if found is None:
@@ -497,14 +517,14 @@ def main():
   saved, next_save, recorded, next_rec, seen, sizes = [], 0.5, 0, 0.0, 0, []
   r0, t0 = resource.getrusage(resource.RUSAGE_SELF), time.monotonic()
   total_frames, last_frame_t, next_status, outcome = 0, None, 0.0, 'failed'
-  write_status('recording', 0, None, 0)
+  write_status('recording', 0, None, 0, path=TOOL_STATUS_PATH)
   try:
     while time.monotonic() - t0 < args.seconds:
       el = time.monotonic() - t0
       if el >= next_status:
         now = time.monotonic()
         write_status('reconnecting' if cam is None else 'recording', total_frames,
-                     None if last_frame_t is None else now - last_frame_t, reconnects)
+                     None if last_frame_t is None else now - last_frame_t, reconnects, path=TOOL_STATUS_PATH)
         next_status = el + STATUS_EVERY
       if cam is None:
         try:
@@ -564,7 +584,7 @@ def main():
   finally:
     if cam is not None:
       cam.close()
-    write_status(outcome, total_frames, None, reconnects)
+    write_status(outcome, total_frames, None, reconnects, path=TOOL_STATUS_PATH)
 
   el = time.monotonic() - t0
   if down_since is not None:

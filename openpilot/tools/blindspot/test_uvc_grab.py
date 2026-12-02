@@ -133,3 +133,13 @@ def test_gimbal_camera_is_pointed_straight_ahead():
   assert recenter_requests(tid, controls, 0) == [(0x0D << 8, (1 << 8) | 0, bytes(8))]  # pan 0, tilt 0
   assert recenter_requests(tid, 1 << 1, 0) == []  # no gimbal (the old Sonix): nothing sent
   assert camera_terminal(header + out) is None
+
+
+def test_knows_when_the_recorder_has_the_camera(tmp_path):
+  from openpilot.tools.blindspot.uvc_grab import recorder_running
+  (tmp_path / '1').mkdir()
+  (tmp_path / '1' / 'cmdline').write_bytes(b'python\0-m\0openpilot.selfdrive.ui.ui\0')
+  assert not recorder_running(tmp_path)
+  (tmp_path / '8625').mkdir()
+  (tmp_path / '8625' / 'cmdline').write_bytes(b'openpilot.selfdrive.blindspot.blindspotd\0')
+  assert recorder_running(tmp_path)
