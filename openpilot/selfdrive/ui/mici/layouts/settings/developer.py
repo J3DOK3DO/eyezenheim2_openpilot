@@ -150,22 +150,6 @@ class DeveloperLayoutMici(NavScroller):
     self._stop_sign_toggle = BigParamControl("california stop", "CaliforniaStop",
                                              description="On: the model's rolling stop at stop signs. Off (default): a full stop " +
                                                          "a few metres before the line when the car's camera recognises the sign.")
-    self._map_stop_toggle = BigParamControl("map stop signs", "MapStopSigns",
-                                            description="Also use OpenStreetMap's stop signs: confirms the stop when the car's " +
-                                                        "camera misses the sign, and starts slowing gently earlier.")
-    self._curve_toggle = BigParamControl("ease off for curves", "CurveSpeedLimit",
-                                         description="Slow down before bends so they're taken gently (sideways " +
-                                                     "force under 1.5 m/s2), using the map's road shape or the model's " +
-                                                     "path. Under 56 mph only; it never speeds the car up.")
-    self._learn_stops_toggle = BigParamControl("learn stops", "LearnStopSigns",
-                                               description="With map stop signs on: a full stop right after the car's " +
-                                                           "camera sees a stop sign becomes one of your stops, and a wait first " +
-                                                           "in line at a red light teaches where its line is (each after two " +
-                                                           "drives). Your own braking counts too.")
-    self._habits_toggle = BigParamControl("record my braking", "RecordBrakingHabits",
-                                          description="For each stop you make yourself on surface roads (openpilot's " +
-                                                      "gas and brake off), note where you lift off and brake and how " +
-                                                      "hard. Numbers only, kept on the comma, to tune stops to you later.")
     self._upload_toggle = BigParamControl("dashcam upload", "BlindspotUpload",
                                           description="Upload the camera's drives to Google Drive when parked on home " +
                                                       "Wi-Fi (not a phone hotspot). Needs rclone set up: see the blindspot README.")
@@ -210,10 +194,6 @@ class DeveloperLayoutMici(NavScroller):
       self._usb_audio_toggle,
       self._stop_line_assist_toggle,
       self._stop_sign_toggle,
-      self._map_stop_toggle,
-      self._curve_toggle,
-      self._learn_stops_toggle,
-      self._habits_toggle,
       self._upload_toggle,
       self._lane_centering_toggle,
       self._lane_centering_pause_toggle,
@@ -239,10 +219,6 @@ class DeveloperLayoutMici(NavScroller):
       ("UsbAudioOutput", self._usb_audio_toggle),
       ("StopLineAssist", self._stop_line_assist_toggle),
       ("CaliforniaStop", self._stop_sign_toggle),
-      ("MapStopSigns", self._map_stop_toggle),
-      ("CurveSpeedLimit", self._curve_toggle),
-      ("LearnStopSigns", self._learn_stops_toggle),
-      ("RecordBrakingHabits", self._habits_toggle),
       ("BlindspotUpload", self._upload_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)

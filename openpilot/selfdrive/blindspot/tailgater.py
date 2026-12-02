@@ -2,7 +2,7 @@
 
 The rear camera sits inside the rear window looking straight back. Each detection result (car boxes in one frame,
 from whichever detector runs) goes into TailgaterTracker.update() with the frame's time and our speed. The answer
-goes to /dev/shm/blindspot_rear.json, which controls/lib/tailgate_gap.py reads to open the gap to the car ahead.
+goes to /dev/shm/blindspot_rear.json (nothing in the driving uses it: the tailgate gap was taken out).
 
 How it decides (tuned so far on town driving only; the numbers marked PLACEHOLDER wait for a highway drive and the
 calibration clip):
@@ -27,7 +27,7 @@ import os
 import time
 from dataclasses import dataclass, field
 
-from openpilot.selfdrive.controls.lib.tailgate_gap import REAR_STATUS_PATH
+REAR_STATUS_PATH = '/dev/shm/blindspot_rear.json'
 
 FRAME_W, FRAME_H = 640, 480
 HFOV_DEG = 70.0  # PLACEHOLDER: the webcam's horizontal field of view, until the calibration clip measures it
@@ -140,7 +140,7 @@ class TailgaterTracker:
 
 
 def write_status(tailgater: bool, gap: float | None, dist: float | None, path: str = REAR_STATUS_PATH) -> None:
-  """For tailgate_gap.py: {"time": CLOCK_MONOTONIC s, "tailgater": bool}, plus the gap and distance for logs."""
+  """Writes {"time": CLOCK_MONOTONIC s, "tailgater": bool}, plus the gap and distance for logs."""
   data = {'time': time.monotonic(), 'tailgater': bool(tailgater),
           'gap': None if gap is None else round(gap, 2), 'dist': None if dist is None else round(dist, 1)}
   tmp = f"{path}.tmp"

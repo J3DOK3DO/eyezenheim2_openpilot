@@ -343,12 +343,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"OnroadStyle", {PERSISTENT | BACKUP, INT, "2"}},  // 0 normal, 1 gta, 2 top view
     {"StopLineAssist", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
-    {"MapStopSigns", {PERSISTENT | BACKUP, BOOL, "0"}},  // OpenStreetMap stop signs confirm stops and start slowing earlier (map_stopsd)
-    {"LearnStopSigns", {PERSISTENT | BACKUP, BOOL, "1"}},  // a full stop after a camera stop sign, on 2 drives, becomes your own stop (map_stopsd)
-    {"RecordBrakingHabits", {PERSISTENT | BACKUP, BOOL, "1"}},  // note how you brake for stops on surface roads (habit_recorder, in map_stopsd)
-    {"CurveSpeedLimit", {PERSISTENT | BACKUP, BOOL, "1"}},  // ease off before bends: sideways force <= 1.5 m/s2 (stop_line_assist, under 56 mph)
-    {"WetRoads", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
-    {"WetRoadsAuto", {PERSISTENT | BACKUP, BOOL, "1"}},  // the wipers turn on WetRoads
     {"BlindspotCam", {PERSISTENT | BACKUP, BOOL, "0"}},  // USB blind-spot camera test: run blindspotd while onroad
     {"BlindspotCamRecord", {PERSISTENT | BACKUP, BOOL, "1"}},  // record while onroad (USB card if plugged in, else /data/media/0/blindspot)
     {"BlindspotCamFormat", {PERSISTENT | BACKUP, INT, "0"}},
@@ -356,7 +350,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BlindspotUpload", {PERSISTENT | BACKUP, BOOL, "1"}},  // upload joined drives to Google Drive when parked on home Wi-Fi (needs rclone set up)
     {"BlindspotSentryStopped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL, "0"}},  // low car battery / time limit  // 0 video (.avi, 10 fps), 1 JPEG frames at 2/s for detector tests
     {"BlindspotCamView", {PERSISTENT | BACKUP, INT, "1"}},  // 0 off, 1 while the left blinker is on, 2 always
-    {"TailgateGap", {PERSISTENT | BACKUP, BOOL, "1"}},  // more room to the lead while the rear camera sees a tailgater
     {"LaneCenteringE2EAuthority", {PERSISTENT | BACKUP, FLOAT, "1.0"}},
     {"LaneCenteringPauseOnSignal", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"LaneCenterOffset", {PERSISTENT | BACKUP, FLOAT, "0.0"}},

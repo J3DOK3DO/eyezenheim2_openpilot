@@ -29,13 +29,6 @@ V_EGO_STATIONARY = 4.   # no stationary object flag below this speed
 
 RADAR_TO_CAMERA = 1.52  # RADAR is ~ 1.5m ahead from center of mesh frame
 
-# vision-only lead deceleration from its measured speed (see VisionLeadDecel)
-VISION_DECEL_WINDOW = 1.5  # s of lead speed to fit
-VISION_DECEL_MARGIN = 0.5  # m/s^2 the fit has to be below the model's accel, plus VISION_DECEL_MARGIN_PER_M per m of range
-VISION_DECEL_MARGIN_PER_M = 0.01  # vision speed gets noisier with range
-VISION_DECEL_MIN = -5.0  # m/s^2
-VISION_DECEL_RESET_JUMP = 10.0  # m: a jump in dRel this big is a different car
-
 
 class KalmanParams:
   def __init__(self, dt: float):
@@ -161,46 +154,6 @@ def get_RadarState_from_vision(lead_msg: capnp._DynamicStructReader, v_ego: floa
   }
 
 
-class VisionLeadDecel:
-  """Faster deceleration estimate for a vision-only lead.
-
-  A vision lead's aLeadK is the model's own lead acceleration, which lags a real slowdown badly: a lead going from
-  22 to 17.5 m/s in 2 s (about -2 m/s^2) read -0.2..-0.4 until the driver took over. This fits a line to the lead's
-  measured speed over the last 1.5 s and uses that slope instead, but only when it says the lead is braking harder than
-  the model does, by a margin that grows with range, while we're closing on it. It never makes a lead look gentler.
-  """
-  def __init__(self, dt: float = DT_MDL):
-    self.dt = dt
-    self.v_hist: deque[float] = deque(maxlen=int(round(VISION_DECEL_WINDOW / dt)))
-    self.last_d_rel: float | None = None
-
-  def reset(self):
-    self.v_hist.clear()
-    self.last_d_rel = None
-
-  def slope(self) -> float | None:
-    if len(self.v_hist) < self.v_hist.maxlen:
-      return None  # only with the whole window: just after a lead appears, far away, vision speed is too noisy
-    t = np.arange(len(self.v_hist)) * self.dt
-    return float(np.polyfit(t, np.array(self.v_hist), 1)[0])
-
-  def update(self, lead_dict: dict[str, Any], v_ego: float) -> dict[str, Any]:
-    if not lead_dict.get('present', False) or lead_dict.get('radar', True):
-      self.reset()
-      return lead_dict
-    if self.last_d_rel is not None and abs(lead_dict['dRel'] - self.last_d_rel) > VISION_DECEL_RESET_JUMP:
-      self.reset()
-    self.last_d_rel = lead_dict['dRel']
-    self.v_hist.append(lead_dict['vLead'])
-
-    slope = self.slope()
-    if slope is not None and slope < 0.0 and lead_dict['vLead'] < v_ego:
-      margin = VISION_DECEL_MARGIN + VISION_DECEL_MARGIN_PER_M * lead_dict['dRel']
-      if slope < lead_dict['aLeadK'] - margin:
-        lead_dict['aLeadK'] = max(slope, VISION_DECEL_MIN)
-    return lead_dict
-
-
 def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capnp._DynamicStructReader,
              model_v_ego: float, lead_prob: float, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
              low_speed_override: bool = True) -> dict[str, Any]:
@@ -247,7 +200,6 @@ class RadarD:
     self.tracks: dict[int, Track] = {}
     self.kalman_params = KalmanParams(DT_MDL)
     self.lead_prob_filters = [FirstOrderFilter(0.0, 0.2, DT_MDL) for _ in range(2)]
-    self.vision_lead_decel = [VisionLeadDecel() for _ in range(2)]
 
     self.v_ego = 0.0
     self.v_ego_hist = deque([0.0], maxlen=int(round(delay / DT_MDL))+1)
@@ -305,12 +257,10 @@ class RadarD:
         else:
           self.lead_prob_filters[i].update(lead_prob)
 
-      lead_one = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego, self.lead_prob_filters[0].x,
-                          self.CP, self.CP_SP, low_speed_override=True)
-      lead_two = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[1], model_v_ego, self.lead_prob_filters[1].x,
-                          self.CP, self.CP_SP, low_speed_override=False)
-      self.radar_state.leadOne = self.vision_lead_decel[0].update(lead_one, self.v_ego)
-      self.radar_state.leadTwo = self.vision_lead_decel[1].update(lead_two, self.v_ego)
+      self.radar_state.leadOne = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego, self.lead_prob_filters[0].x,
+                                          self.CP, self.CP_SP, low_speed_override=True)
+      self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[1], model_v_ego, self.lead_prob_filters[1].x,
+                                          self.CP, self.CP_SP, low_speed_override=False)
 
   def publish(self, pm: messaging.PubMaster):
     assert self.radar_state is not None

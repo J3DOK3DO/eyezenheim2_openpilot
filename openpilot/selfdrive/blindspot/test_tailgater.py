@@ -1,7 +1,6 @@
 import json
 
 from openpilot.selfdrive.blindspot import tailgater as tg
-from openpilot.selfdrive.controls.lib import tailgate_gap
 
 DT = 0.2  # ~5 detector results a second
 HWY = 29.0  # m/s, 65 mph
@@ -76,13 +75,11 @@ def test_slowing_down_ends_it():
   assert not s[-1]
 
 
-def test_status_file_is_what_tailgate_gap_reads(tmp_path, monkeypatch):
+def test_status_file(tmp_path, monkeypatch):
   p = tmp_path / "rear.json"
   tg.write_status(True, 0.52, 15.04, path=str(p))
   data = json.loads(p.read_text())
   assert data['tailgater'] is True and data['gap'] == 0.52 and data['dist'] == 15.0
-  assert tailgate_gap.read_tailgater(data['time'] + 0.1, str(p))
-  assert not tailgate_gap.read_tailgater(data['time'] + 5.0, str(p))  # stale: nothing
 
 
 def test_distance_from_width():

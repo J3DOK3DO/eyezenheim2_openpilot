@@ -22,17 +22,10 @@ lead selection or longitudinal control, so driving behaviour is unchanged.
 Payload: header (uint8 version=2, uint8 tsr_code), then repeated little-endian records of
 (uint8 id, float32 dist_m, float32 lat_left_m, float32 vrel_mps).
 The planner also reads tsr_code, only to confirm a stop sign before turning a rolling stop into a full stop.
-
-Wipers: the wiper stalk is STALK_STATUS.WIPER_SWITCH (bus 0, 0x374, byte 6 bits 4-5; 0 = off, 1 = intermittent,
-higher = low/high). Seen in drive log 00000006--1d1e672ad5/5 (rain): 1 the whole drive until switched off, while
-STALK_STATUS_2.WIPERS (0x37B) pulsed once per sweep, every ~11 s. With the stalk on for WIPER_HOLD seconds this sets
-the WetRoads param (if the WetRoadsAuto toggle is on), which stays on until the next reboot (roads stay wet after the wipers stop). A single mist wipe or
-washer spray doesn't move the stalk into a running position, so it doesn't count.
 """
 import struct
 
 from openpilot.cereal import messaging
-from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 
 OBJ_BUS = 1
@@ -48,29 +41,6 @@ HEADER = struct.Struct('<BB')
 PAYLOAD_VERSION = 2
 TSR_BUS, TSR_ADDR, TSR_BYTE = 2, 0x35E, 2
 TSR_NONE = 125
-WIPER_BUS, WIPER_ADDR, WIPER_BYTE, WIPER_SHIFT = 0, 0x374, 6, 4
-WIPER_HOLD = 3.0  # s the stalk must stay in a running position
-
-
-class WiperWatch:
-  """True once the wiper stalk has been in a running position for WIPER_HOLD seconds."""
-  def __init__(self):
-    self.on_since: float | None = None
-    self.wet = False
-
-  def update(self, dat: bytes, t: float) -> bool:
-    """dat: a STALK_STATUS frame, t: its time in seconds. Returns True only on the update that turns wet mode on."""
-    if self.wet or len(dat) <= WIPER_BYTE:
-      return False
-    if (dat[WIPER_BYTE] >> WIPER_SHIFT) & 0x3:
-      if self.on_since is None:
-        self.on_since = t
-      if t - self.on_since >= WIPER_HOLD:
-        self.wet = True
-        return True
-    else:
-      self.on_since = None
-    return False
 
 
 def decode(dat: bytes):
@@ -92,20 +62,12 @@ def main():
   pm = messaging.PubMaster(['customReservedRawData1'])
   slots: dict[int, tuple] = {}
   tsr_code = TSR_NONE
-  params = Params()
-  wipers = WiperWatch()
-  wipers.wet = params.get_bool("WetRoads")  # already set this boot: nothing to do
   cloudlog.info("honda_objectd: started")
 
   while True:
     for msg in messaging.drain_sock(can_sock, wait_for_one=True):
       publish = False
       for c in msg.can:
-        if c.src == WIPER_BUS and c.address == WIPER_ADDR:
-          if not wipers.wet and params.get_bool("WetRoadsAuto") and wipers.update(bytes(c.dat), msg.logMonoTime / 1e9):
-            params.put_bool("WetRoads", True)
-            cloudlog.event("honda_objectd: wipers on, wet roads mode until reboot")
-          continue
         if c.src == TSR_BUS and c.address == TSR_ADDR:
           dat = bytes(c.dat)
           if len(dat) > TSR_BYTE:

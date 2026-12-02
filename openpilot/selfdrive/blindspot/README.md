@@ -139,9 +139,7 @@ Stuck behind a slower lead well under the set speed for a while: one left-camera
 A car close behind (under ~1 s gap at your speed, distance from its apparent width, ~1.8 m) for
 several seconds turns on a tailgater flag, cleared a few seconds after the gap opens. While on:
 - stop-line assist starts braking earlier and more gradually (like wet roads mode)
-- more room to the car ahead: built (selfdrive/controls/lib/tailgate_gap.py, toggle TailgateGap). The detector
-  writes /dev/shm/blindspot_rear.json {"time": monotonic, "tailgater": bool}; the time gap grows up to +0.5 s at
-  0.04 s/s (made by easing off, not braking), held 8 s after the tailgater leaves, then shrinks back
+- a little more room to the car ahead
 - hard braking stays fully available: a needed hard stop still happens
 
 ## Order of work
