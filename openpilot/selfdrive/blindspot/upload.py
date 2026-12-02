@@ -1,8 +1,9 @@
 """Upload finished recordings to Google Drive (or anything rclone can reach), from the comma, while parked on Wi-Fi.
 
 Set up once (see README, "Upload to Google Drive"): put rclone at RCLONE and its config, with a remote named REMOTE,
-at CONFIG. With both there, every drive's joined video (drive_*.avi, and drive_*.json for several cameras) is copied
-to <REMOTE>:<FOLDER>/<rec folder>/ after the drive. Nothing else in the folder is uploaded.
+at CONFIG. With both there, every drive's joined video is copied straight into <REMOTE>:<FOLDER>/, named for when the
+drive started: 2026-12-02_09-30-06.avi (several cameras: ..._left.avi, ..._rear.avi; over an hour: ..._2.avi). Nothing
+else is uploaded. `flatten` turns folders uploaded the old way (one per drive) into the same named videos.
 To stop uploading, turn off the BlindspotUpload setting (developer settings or sunnylink), delete CONFIG, or put a
 file named `off` next to it.
 
@@ -18,6 +19,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -34,7 +36,8 @@ FOLDER = 'comma-dashcam'
 MARKER = '.uploaded'
 STATUS_PATH = '/dev/shm/blindspot_upload.json'
 LOCK_PATH = '/dev/shm/blindspot_upload.lock'
-UPLOAD = ('drive_*.avi', 'drive_*.json')  # the joined videos (and when each camera started); nothing else
+VIDEO = re.compile(r'^drive_\d{6}(_[a-z]+)?(_\d+)?\.avi$')  # joined videos: drive_<time>[_<camera>][_<part>].avi
+_STARTED = re.compile(r'(\d{8})_(\d{6})$')  # rec_<count>--20261202_093006, or the older rec_20261202_093006
 
 
 def enabled() -> bool:
@@ -84,14 +87,45 @@ def write_status(state: str, done: int, total: int, current: str = '', error: st
     pass
 
 
-def rclone_command(rec_dir: Path, rclone: Path = RCLONE, config: Path = CONFIG, remote: str = REMOTE,
-                   folder: str = FOLDER) -> list[str]:
-  cmd = [str(rclone), 'copy', str(rec_dir), f'{remote}:{folder}/{rec_dir.name}', '--config', str(config),
-         '--transfers', '1', '--checkers', '2', '--drive-chunk-size', '32M', '--retries', '3',
-         '--low-level-retries', '10', '--stats', '0', '--log-level', 'NOTICE']
-  for pattern in UPLOAD:
-    cmd += ['--include', pattern]
-  return cmd
+def videos(rec_dir: Path) -> list[Path]:
+  return sorted(p for p in rec_dir.iterdir() if VIDEO.match(p.name))
+
+
+def video_name(rec_name: str, video: str, fallback: float | None = None) -> str:
+  """What a joined video is called on Drive: when the drive started, then camera and part if any.
+  rec_00000024--20261202_093006 + drive_093006_left_2.avi -> 2026-12-02_09-30-06_left_2.avi. A folder started before
+  the clock was set and never dated (--unsynced) uses `fallback` if given, else keeps the folder in the name."""
+  rest = VIDEO.match(video)
+  tail = ''.join(g for g in rest.groups() if g) if rest else ''
+  m = _STARTED.search(rec_name)
+  if m:
+    d, t = m.groups()
+    stamp = f"{d[:4]}-{d[4:6]}-{d[6:]}_{t[:2]}-{t[2:4]}-{t[4:]}"
+  elif fallback is not None:
+    stamp = time.strftime('%Y-%m-%d_%H-%M-%S', time.localtime(fallback))
+  else:
+    stamp = f"{rec_name}_{Path(video).stem}"
+    tail = ''
+  return f"{stamp}{tail}.avi"
+
+
+def _rclone_opts(config: Path) -> list[str]:
+  return ['--config', str(config), '--retries', '3', '--low-level-retries', '10', '--stats', '0',
+          '--log-level', 'NOTICE']
+
+
+def rclone_commands(rec_dir: Path, rclone: Path = RCLONE, config: Path = CONFIG, remote: str = REMOTE,
+                    folder: str = FOLDER) -> list[list[str]]:
+  """One `rclone copyto` per joined video, into the folder itself under its date-and-time name (copyto skips a file
+  that's already there with the same size, so a folder cut off midway only sends what's missing)."""
+  out = []
+  for v in videos(rec_dir):
+    name = video_name(rec_dir.name, v.name)
+    out.append([str(rclone), 'copyto', str(v), f'{remote}:{folder}/{name}', '--drive-chunk-size', '32M']
+               + _rclone_opts(config))
+  return out
+
+
 
 
 class Stopped(Exception):
@@ -151,9 +185,13 @@ def _upload_all(out_dir, active_s, run, status_path, is_enabled, rclone_kw) -> b
       if stopped or not is_enabled():  # the car drove off, or the setting was turned off
         raise Stopped
       write_status('uploading', i, len(dirs), d.name, path=status_path)
-      code = run(rclone_command(d, **rclone_kw))
-      if stopped:
-        raise Stopped
+      code = 0
+      for cmd in rclone_commands(d, **rclone_kw):
+        code = run(cmd)
+        if stopped:
+          raise Stopped
+        if code:
+          break
       if code == 0:
         (d / MARKER).write_text(time.strftime('%Y-%m-%d %H:%M:%S\n'))
         cloudlog.info(f"blindspot upload: {d.name} uploaded")
@@ -198,10 +236,56 @@ def upload_everywhere(dirs: list[Path], active_s: float | None = None, upload=No
   return result
 
 
+def flatten(run_out=None, rclone: Path = RCLONE, config: Path = CONFIG, remote: str = REMOTE,
+            folder: str = FOLDER) -> tuple[int, int]:
+  """Tidy what the old way uploaded: each <folder>/rec_*/ on Drive -> its videos moved up into <folder>/ under their
+  date-and-time names, then the emptied folder (and its .json) deleted. Returns (videos moved, folders removed).
+  `run_out(cmd)` returns (exit code, output); tests swap it."""
+  def default(cmd):
+    p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if p.returncode:
+      print(p.stderr.strip()[-500:])
+    return p.returncode, p.stdout
+  run_out = run_out or default
+  opts = _rclone_opts(config)
+  base = f'{remote}:{folder}'
+  code, out = run_out([str(rclone), 'lsf', base, '--dirs-only'] + opts)
+  if code:
+    raise OSError(f"couldn't list {base} (rclone exit {code})")
+  moved = removed = 0
+  for rec in sorted(n.rstrip('/') for n in out.splitlines() if n.startswith('rec_')):
+    code, out = run_out([str(rclone), 'lsf', f'{base}/{rec}', '--files-only', '--format', 'pt', '--separator', '|']
+                        + opts)
+    if code:
+      continue
+    ok = True
+    for line in out.splitlines():
+      name, _, mod = line.partition('|')
+      if not VIDEO.match(name):
+        continue
+      try:
+        when = time.mktime(time.strptime(mod[:19], '%Y-%m-%d %H:%M:%S'))
+      except ValueError:
+        when = None
+      new = video_name(rec, name, when)
+      code, _ = run_out([str(rclone), 'moveto', f'{base}/{rec}/{name}', f'{base}/{new}'] + opts)
+      if code:
+        ok = False
+      else:
+        moved += 1
+        print(f"{rec}/{name} -> {new}")
+    if ok:  # every video is out: what's left is the .json
+      code, _ = run_out([str(rclone), 'purge', f'{base}/{rec}'] + opts)
+      removed += code == 0
+  return moved, removed
+
+
 def main():
   ap = argparse.ArgumentParser(description="Upload joined recordings now (by hand: it doesn't check for Wi-Fi).")
   ap.add_argument('out_dir', type=Path, nargs='?', help="only this folder (default: the card if mounted, and the comma's storage)")
   ap.add_argument('--list', action='store_true', help="only list what would be uploaded")
+  ap.add_argument('--flatten', action='store_true',
+                  help="once: turn the per-drive folders already on Drive into date-and-time named videos")
   args = ap.parse_args()
   dirs = [args.out_dir] if args.out_dir else places(None)
   if not enabled():
@@ -209,6 +293,10 @@ def main():
     return
   if not configured():
     print(f"not set up: needs {RCLONE} and {CONFIG} with a [{REMOTE}] remote (see the blindspot README)")
+    return
+  if args.flatten:
+    moved, removed = flatten()
+    print(f"{moved} video(s) moved into {FOLDER}/, {removed} folder(s) removed")
     return
   for d in dirs:
     recs = pending(d, active_s=10.0)

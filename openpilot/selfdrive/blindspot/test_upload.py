@@ -47,10 +47,10 @@ def test_uploads_each_folder_and_marks_it(tmp_path):
   st = tmp_path / "st.json"
   assert upload.upload_all(tmp_path, is_enabled=lambda: True,
                            lock_path=str(tmp_path / 'lock'), run=lambda cmd: calls.append(cmd) or 0, status_path=str(st)) is True
-  assert [c[3] for c in calls] == ["gdrive:comma-dashcam/" + a.name, "gdrive:comma-dashcam/" + b.name]
-  assert calls[0][:3] == [str(upload.RCLONE), "copy", str(a)]
-  includes = [calls[0][i + 1] for i, x in enumerate(calls[0]) if x == "--include"]
-  assert includes == ["drive_*.avi", "drive_*.json"] and "--exclude" not in calls[0]
+  # each video straight into comma-dashcam/, named for when the drive started; no folders, nothing else
+  assert [c[:4] for c in calls] == [
+    [str(upload.RCLONE), "copyto", str(a / "drive_100000.avi"), "gdrive:comma-dashcam/2026-12-01_09-00-00.avi"],
+    [str(upload.RCLONE), "copyto", str(b / "drive_100000.avi"), "gdrive:comma-dashcam/2026-12-01_10-00-00.avi"]]
   assert (a / upload.MARKER).exists() and (b / upload.MARKER).exists()
   assert json.loads(st.read_text())["state"] == "uploaded"
   assert upload.upload_all(tmp_path, is_enabled=lambda: True,
@@ -135,3 +135,47 @@ def test_upload_everywhere_stops_when_the_car_drives_off(tmp_path, monkeypatch):
   done.clear()
   assert upload.upload_everywhere([tmp_path / "b", tmp_path / "c"], upload=fake) is True
   assert [d.name for d in done] == ["b", "c"]
+
+
+def test_video_names():
+  n = upload.video_name
+  assert n("rec_00000024--20261202_093006", "drive_093006.avi") == "2026-12-02_09-30-06.avi"
+  assert n("rec_00000024--20261202_093006", "drive_093006_left_2.avi") == "2026-12-02_09-30-06_left_2.avi"
+  assert n("rec_20261130_152948", "drive_152948_rear.avi") == "2026-11-30_15-29-48_rear.avi"  # before the counter
+  assert n("rec_00000003--unsynced", "drive_000102.avi") == "rec_00000003--unsynced_drive_000102.avi"
+
+
+def test_only_the_joined_videos_go_up_one_command_each(tmp_path):
+  d = _rec(tmp_path, "rec_00000005--20261202_080311",
+           ("drive_080311_left.avi", "drive_080311_rear.avi", "drive_080311.json", "0000_080311.avi.partial"))
+  cmds = upload.rclone_commands(d)
+  assert [c[3] for c in cmds] == ["gdrive:comma-dashcam/2026-12-02_08-03-11_left.avi",
+                                  "gdrive:comma-dashcam/2026-12-02_08-03-11_rear.avi"]
+
+
+def test_a_folder_is_marked_only_when_every_video_went_up(tmp_path):
+  d = _rec(tmp_path, "rec_00000005--20261202_080311", ("drive_080311_left.avi", "drive_080311_rear.avi"))
+  codes = iter([0, 1])
+  assert upload.upload_all(tmp_path, is_enabled=lambda: True, lock_path=str(tmp_path / 'lock'),
+                           run=lambda cmd: next(codes), status_path=str(tmp_path / "s")) is False
+  assert not (d / upload.MARKER).exists()
+
+
+def test_flatten_moves_old_folders_into_named_videos():
+  calls = []
+  listing = {"gdrive:comma-dashcam": "rec_00000023--20261202_092855/\nrec_00000024--20261202_093006/\n",
+             "gdrive:comma-dashcam/rec_00000023--20261202_092855": ("drive_092855.avi|2026-12-02 09:31:00\n" +
+                                                                    "drive_092855.json|2026-12-02 09:31:00\n"),
+             "gdrive:comma-dashcam/rec_00000024--20261202_093006": "drive_093006.avi|2026-12-02 09:31:00\n"}
+
+  def run_out(cmd):
+    calls.append(cmd)
+    if cmd[1] == "lsf":
+      return 0, listing[cmd[2]]
+    return (1 if "093006.avi" in cmd[2] else 0), ""  # the second move fails: that folder stays
+  assert upload.flatten(run_out) == (1, 1)
+  acts = [(c[1], c[2], c[3] if c[1] == "moveto" else None) for c in calls if c[1] != "lsf"]
+  assert acts == [
+    ("moveto", "gdrive:comma-dashcam/rec_00000023--20261202_092855/drive_092855.avi", "gdrive:comma-dashcam/2026-12-02_09-28-55.avi"),
+    ("purge", "gdrive:comma-dashcam/rec_00000023--20261202_092855", None),
+    ("moveto", "gdrive:comma-dashcam/rec_00000024--20261202_093006/drive_093006.avi", "gdrive:comma-dashcam/2026-12-02_09-30-06.avi")]

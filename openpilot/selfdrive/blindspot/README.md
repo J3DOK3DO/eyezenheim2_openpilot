@@ -23,7 +23,8 @@ re-encodes, so it isn't done on the comma. Single-camera folders join as before.
 ## Upload to Google Drive
 
 Once set up, every drive's joined video (drive_*.avi, plus drive_*.json with several cameras; nothing else) is
-copied to Google Drive (folder comma-dashcam/, one folder per drive) after you park on Wi-Fi that isn't metered (a phone hotspot is metered: no uploading there). It stops when you drive off and
+copied to Google Drive (folder comma-dashcam/, one video per drive named for when it started, e.g. 2026-12-02_09-30-06.avi;
+several cameras: ..._left.avi, ..._rear.avi) after you park on Wi-Fi that isn't metered (a phone hotspot is metered: no uploading there). It stops when you drive off and
 carries on next time; each drive is uploaded once (marked .uploaded). The files stay on the card. Progress:
 /dev/shm/blindspot_upload.json. Off: the "dashcam upload" toggle (developer settings, or Upload to Google Drive in
 sunnylink), on by default but it does nothing until rclone is set up.
@@ -51,6 +52,8 @@ Set up once:
    (put the IP itself, no < >), then `chmod 600 /data/rclone/rclone.conf` on the comma. It holds your Google sign-in:
    never put it in the openpilot folder or a commit.
 4. Check it: `python -m openpilot.selfdrive.blindspot.upload --list`, then without `--list` to upload what's there now.
+   Folders uploaded before the videos were named by date (rec_.../drive_....avi): `--flatten` once moves each video
+   up into comma-dashcam/ under its date-and-time name and deletes the emptied folders.
 
 ## The one rule
 
