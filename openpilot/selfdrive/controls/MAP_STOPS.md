@@ -24,7 +24,7 @@ If `overpass-api.de` is busy or down, two other Overpass servers are tried.
 
 ```
 python -m openpilot.selfdrive.controls.lib.map_stops fetch                      # tiles around all your stops, now
-python -m openpilot.selfdrive.controls.lib.map_stops fetch 45.00 -93.00        # around these points (LAT LON ...)
+python -m openpilot.selfdrive.controls.lib.map_stops fetch LAT LON [LAT LON ...]  # around these points
 python -m openpilot.selfdrive.controls.lib.map_stops fetch --force               # download again even if cached
 nohup python -u -m openpilot.selfdrive.controls.lib.map_stops fetch > /tmp/fetch.log 2>&1 &   # in the background
 ```
@@ -117,7 +117,7 @@ The plan: once there are enough of your stops, they replace the fixed numbers in
 ## 7. Checking a drive
 
 In the drive's logs (`rlog`), `map_stopsd` reports what it sees every 30 s (`tiles 3/4 cached, 10 own stops, on a road:
-True, stop ahead: 123 m (mine:route stop 5) ...`) and every learned sighting; `stop_line_assist` logs each map
+True, stop ahead: 123 m (mine:Maple St at 2nd) ...`) and every learned sighting; `stop_line_assist` logs each map
 slowdown, downhill braking, lock-on to your stop, light stop and hold (`holding speed, hold spot 140 m ahead`).
 
 ## Files (`/data/media/0/osm_stops/`)

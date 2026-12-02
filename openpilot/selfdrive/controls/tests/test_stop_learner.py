@@ -61,8 +61,8 @@ def test_two_drives_make_it_your_stop(tmp_path):
 def test_other_direction_or_far_is_a_different_stop(tmp_path):
   cands, mine = tmp_path / "learned.json", tmp_path / "mine.json"
   kw = {"cands_path": cands, "mine_path": mine}
-  sl.record_sighting(45.00, -93.00, 70, "a", **kw)
-  assert sl.record_sighting(45.00, -93.00, 250, "b", **kw) == "new"  # the other way
+  sl.record_sighting(45.0, -93.00, 70, "a", **kw)
+  assert sl.record_sighting(45.0, -93.00, 250, "b", **kw) == "new"  # the other way
   assert sl.record_sighting(45.0005, -93.00, 70, "b", **kw) == "new"  # 55 m away
   assert len(sl.load_candidates(cands)) == 3 and ms.load_my_stops(mine) == []
 
@@ -71,9 +71,9 @@ def test_known_and_signal_checks():
   mine = [{'lat': 45.009732, 'lon': -93.001503, 'bearing': 50}]
   assert sl.known_near(45.009564, -93.001646, 53, mine, [])  # 23 m, same way
   assert not sl.known_near(45.009564, -93.001646, 233, mine, [])  # 23 m, other way
-  assert sl.known_near(45.00, -93.00, 0, [], [(45.0001, -93.00)])  # an OpenStreetMap stop 11 m away
-  assert sl.signal_near(45.00, -93.00, [(45.0003, -93.00)])
-  assert not sl.signal_near(45.00, -93.00, [(45.001, -93.00)])
+  assert sl.known_near(45.0, -93.00, 0, [], [(45.0001, -93.00)])  # an OpenStreetMap stop 11 m away
+  assert sl.signal_near(45.0, -93.00, [(45.0003, -93.00)])
+  assert not sl.signal_near(45.0, -93.00, [(45.001, -93.00)])
 
 
 def _light(learner, wait, lead_close=False, sign=False, t0=0.0):

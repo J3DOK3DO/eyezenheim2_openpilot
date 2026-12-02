@@ -224,9 +224,9 @@ def test_own_stops_work_without_map_tiles(tmp_path):
   assert empty.stops_ahead(*ll(30, 0), 0.0)[0] is None  # 30 m to the side: not on our line
 
 
-def _approach_with_model(monkeypatch, v0, stop_dist, node='mine:Cedar Rd', model_stop=True):
+def _approach_with_model(monkeypatch, v0, stop_dist, node='mine:Birch Ln', model_stop=True):
   """Drive toward a stop with the model planning a rolling stop at the sign (slows to ~1.5 m/s there, then speeds
-  up), like Birch Ln at Cedar Rd on 2026-12-01. Returns [(distance left, speed, accel)] until stopped or past it."""
+  up), like a test drive on 2026-12-01. Returns [(distance left, speed, accel)] until stopped or past it."""
   a, clock = _assist(monkeypatch, {'stop_dist': stop_dist, 'stop_sure': True, 'node': node})
   v, odo, out = v0, 0.0, []
   for _ in range(1200):
@@ -348,7 +348,7 @@ def _approach_hill(monkeypatch, v0, stop_dist, grade):
 
 def test_downhill_starts_sooner_and_brakes_steadier(monkeypatch):
   flat, _ = _approach_hill(monkeypatch, 13.4, 220.0, 0.0)
-  hill, a = _approach_hill(monkeypatch, 13.4, 220.0, -0.09)  # 9 % down, like the roads in drive 30
+  hill, a = _approach_hill(monkeypatch, 13.4, 220.0, -0.09)  # 9 % down
   assert 0.8 < a.downhill < 0.95
 
   def first(prof, cond):
@@ -438,11 +438,11 @@ def test_green_light_lets_go_of_your_line(monkeypatch):
 
 
 def _own_stop_downhill(monkeypatch, grade, v0=11.5, stop=123.0):
-  """Drive 32, route stop 5: 26 mph, your own stop 123 m ahead, down a steep hill. The model plans a rolling stop at
+  """26 mph, your own stop 123 m ahead, down a steep hill. The model plans a rolling stop at
   the sign; the car's controller holds the slope out within ~1 s (as in that log). Returns (speeds at marks, where
   it stopped relative to the mark, firmest braking)."""
   import math
-  a, clock = _assist(monkeypatch, {'stop_dist': stop, 'stop_sure': True, 'node': 'mine:route stop 5'})
+  a, clock = _assist(monkeypatch, {'stop_dist': stop, 'stop_sure': True, 'node': 'mine:Cedar Rd'})
   pitch = math.atan(grade)
   push = -sla.G * math.sin(pitch)
   v, odo, comp, marks, peak = v0, 0.0, 0.0, {}, 0.0
@@ -468,7 +468,7 @@ def _own_stop_downhill(monkeypatch, grade, v0=11.5, stop=123.0):
 
 def test_steep_downhill_own_stop_arrives_slow_and_stops_at_the_mark(monkeypatch):
   marks, short, firmest = _own_stop_downhill(monkeypatch, -0.13)
-  assert marks[35] < 10.5 / 2.237 and marks[25] < 7.6 / 2.237  # drive 32: 12 mph at 35 m felt too fast
+  assert marks[35] < 10.5 / 2.237 and marks[25] < 7.6 / 2.237  # 12 mph at 35 m felt too fast on a test drive
   assert 0.5 < short < 4.5  # stopped just before the mark, not past it, not crawling to a halt far short
   assert firmest < 1.2
   flat_marks, flat_short, _ = _own_stop_downhill(monkeypatch, 0.0)
@@ -477,7 +477,7 @@ def test_steep_downhill_own_stop_arrives_slow_and_stops_at_the_mark(monkeypatch)
 
 def test_hold_spot_found_ahead_with_its_length(tmp_path):
   p = tmp_path / 'holds.json'
-  ms.add_my_hold(45.0 + 120 / ms.M_PER_DEG_LAT, -93.0, 0.0, 'left at Birch Ln', before=200.0, path=p)
+  ms.add_my_hold(45.0 + 120 / ms.M_PER_DEG_LAT, -93.0, 0.0, 'left onto Elm St', before=200.0, path=p)
   holds = ms.load_my_holds(p)
   rm = ms.RoadMap([], [], [], holds)
   rm.stops_ahead(45.0, -93.0, 0.0)
@@ -503,7 +503,7 @@ def _hold_run(monkeypatch, hold_dist, model_a, steps=400, before=150.0, v0=12.0)
 
 
 def test_hold_spot_keeps_the_speed_up_the_hill(monkeypatch):
-  prof = _hold_run(monkeypatch, 140.0, 0.4)  # drive 30: the model wanted +0.4 up the 19 % hill
+  prof = _hold_run(monkeypatch, 140.0, 0.4)  # the model wanted +0.4 up a 19 % hill on a test drive
   inside = [p for p in prof if 1.5 < p[0] <= 134.0]  # after the gentle ramp-in (0.8 m/s3), up to the point
   assert inside and max(p[2] for p in inside) <= 1e-6  # no speeding up in the hold
   assert max(p[1] for p in inside) < 12.0 + 0.3  # speed held (~27 mph), not 28-31

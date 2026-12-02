@@ -71,7 +71,7 @@ LIGHT_HARD_GAP = 1.0  # m
 LEARNED_LIGHT_MATCH = 25.0  # m
 LEARNED_LIGHT_MARGIN = 0.5  # m short of where you stood
 HOLD_ACCEL_CAP = 0.0  # m/s2: in a hold-speed spot (map_stops add-hold), never more than this: keep the speed you have
-#                        (drive 30: up the 19 % hill before your left at Birch Ln the model asked for +0.4 and 28 mph)
+#                        (on a test drive, up a 19 % hill before a left turn, the model asked for +0.4 and 28 mph)
 GREEN_LOOK_S, GREEN_SPEEDUP = 2.0, 0.5  # s, m/s: the model planning this much faster this soon means green
 LEARNED_LIGHT_LATCH = 35.0  # m: from this close, hold the stop at your line (the model would creep on to its own point
 #                             at walking pace); let go as soon as the model stops planning to stop (it turned green)
@@ -129,12 +129,11 @@ DOWNHILL_BRAKE = 0.6  # MAP_BRAKE_A lowered this much per m/s2 downhill ...
 DOWNHILL_BRAKE_MIN = 0.45  # ... to at least this
 DOWNHILL_MARGIN = 12.0  # m earlier per m/s2 downhill, at most 12 m; your own stop's lock moves out with it
 DOWNHILL_TARGET_V = 1.0  # m/s slower hand-over per m/s2 downhill ...
-DOWNHILL_TARGET_MIN = 2.0  # m/s (~4.5 mph) ... at least this. On drive 32 (route stop 5, 15 % down) the slowdown was on
+DOWNHILL_TARGET_MIN = 2.0  # m/s (~4.5 mph) ... at least this. On a 15 % downhill test the slowdown was on
 #                            plan at 12 mph 35 m out, which felt too fast on that hill: a brake tap handed it back and
 #                            the car sped up again. Downhill now: about 5 mph by ~25 m, then a gentle roll to the mark.
 # Your own stops (map_stops "mine:"): you marked them where the car should stop and GPS is good to ~1 m, so the final
-# stop goes to the mark instead of the model's slow point. Test drive 0000002e/0000002f (Birch Ln at Cedar Rd,
-# 13:25:38): the map slowdown had us at ~7 mph, just under ROLL_SPEED, the rolling-stop trigger never latched, and a
+# stop goes to the mark instead of the model's slow point. On a test drive the map slowdown had us at ~7 mph, just under ROLL_SPEED, the rolling-stop trigger never latched, and a
 # -1.7 m/s2 jab came ~13 m short of the sign; the driver pressed the gas.
 MY_LATCH_DIST = MAP_MARGIN + 6.0  # m: within this of your own stop (as the map slowdown ends), lock the stop onto it
 MY_STOP_MARGIN = 1.5  # m short of your mark
