@@ -473,3 +473,49 @@ def test_steep_downhill_own_stop_arrives_slow_and_stops_at_the_mark(monkeypatch)
   assert firmest < 1.2
   flat_marks, flat_short, _ = _own_stop_downhill(monkeypatch, 0.0)
   assert 0.5 < flat_short < 4.5 and flat_marks[35] > marks[35]  # on the flat it carries more speed, as before
+
+
+def test_hold_spot_found_ahead_with_its_length(tmp_path):
+  p = tmp_path / 'holds.json'
+  ms.add_my_hold(45.0 + 120 / ms.M_PER_DEG_LAT, -93.0, 0.0, 'left at Birch Ln', before=200.0, path=p)
+  holds = ms.load_my_holds(p)
+  rm = ms.RoadMap([], [], [], holds)
+  rm.stops_ahead(45.0, -93.0, 0.0)
+  assert rm.hold is not None and abs(rm.hold.dist - 120) < 1.0 and rm.hold_before == 200.0
+  rm.stops_ahead(45.0, -93.0, 180.0)
+  assert rm.hold is None  # going the other way
+  assert ms.load_my_holds(tmp_path / 'none.json') == []
+
+
+def _hold_run(monkeypatch, hold_dist, model_a, steps=400, before=150.0, v0=12.0):
+  """The model asks for model_a (e.g. +0.4 up a hill). Returns [(distance to the hold spot, speed, output)]."""
+  status = {'stop_dist': None, 'stop_sure': False, 'hold_dist': hold_dist, 'hold_before': before}
+  a, clock = _assist(monkeypatch, status)
+  v, odo, out = v0, 0.0, []
+  for _ in range(steps):
+    clock[0] += 0.05
+    a._update_map(v, now=clock[0])
+    acc = a.update(_sm(*_cruise(v)), v, model_a)
+    out.append((hold_dist - odo, v, acc))
+    odo += v * 0.05
+    v = max(v + acc * 0.05, 0.0)
+  return out
+
+
+def test_hold_spot_keeps_the_speed_up_the_hill(monkeypatch):
+  prof = _hold_run(monkeypatch, 140.0, 0.4)  # drive 30: the model wanted +0.4 up the 19 % hill
+  inside = [p for p in prof if 1.5 < p[0] <= 134.0]  # after the gentle ramp-in (0.8 m/s3), up to the point
+  assert inside and max(p[2] for p in inside) <= 1e-6  # no speeding up in the hold
+  assert max(p[1] for p in inside) < 12.0 + 0.3  # speed held (~27 mph), not 28-31
+  after = [p for p in prof if p[0] < -10.0]
+  assert after and after[-1][2] > 0.35  # past the point: the model's +0.4 again (eased back in)
+
+
+def test_hold_spot_lets_the_model_slow_down(monkeypatch):
+  prof = _hold_run(monkeypatch, 140.0, -0.8, steps=200)  # the model slows for the turn: never held back
+  assert all(abs(p[2] + 0.8) < 1e-6 for p in prof)
+
+
+def test_hold_spot_far_ahead_does_nothing(monkeypatch):
+  prof = _hold_run(monkeypatch, 400.0, 0.4, steps=100)  # 400 m away, held only the last 150 m
+  assert all(abs(p[2] - 0.4) < 1e-6 for p in prof)

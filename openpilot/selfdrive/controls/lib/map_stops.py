@@ -36,6 +36,9 @@ CACHE_DIR = Path('/data/media/0/osm_stops')
 MAP_STOP_PATH = '/dev/shm/map_stop.json'  # map_stopsd -> stop_line_assist
 MY_STOPS_PATH = CACHE_DIR / 'my_stops.json'  # [{"lat", "lon", "bearing", "note"}, ...]
 MY_LIGHTS_PATH = CACHE_DIR / 'my_lights.json'  # traffic lights you've waited at (learned): where you stand at the line
+MY_HOLDS_PATH = CACHE_DIR / 'my_holds.json'  # hold-speed spots: no speeding up for `before` m up to the point (a hill
+#                                              before a turn): [{"lat", "lon", "bearing", "note", "before"}]
+HOLD_BEFORE = 150.0  # m: default length of a hold
 MY_STOP_WIDTH = 15.0  # m either side of the road ahead
 MY_STOP_ANGLE = 45.0  # deg between our heading there and the stop's bearing (no road from the map: straight or model path)
 MY_STOP_ANGLE_ROAD = 60.0  # on a road from the map: a rough bearing is fine, but a cross street (90 deg) never matches
@@ -161,6 +164,25 @@ def load_my_stops(path: Path = MY_STOPS_PATH) -> list[dict]:
     return []
 
 
+def load_my_holds(path: Path = MY_HOLDS_PATH) -> list[dict]:
+  holds = load_my_stops(path)
+  for h in holds:
+    h['before'] = float(h.get('before', HOLD_BEFORE))
+  return holds
+
+
+def add_my_hold(lat: float, lon: float, bearing: float, note: str = '', before: float = HOLD_BEFORE,
+                path: Path = MY_HOLDS_PATH) -> list[dict]:
+  holds = load_my_stops(path)
+  holds.append({'lat': round(lat, 7), 'lon': round(lon, 7), 'bearing': round(bearing % 360, 1), 'note': note,
+                'before': round(float(before), 1)})
+  path.parent.mkdir(parents=True, exist_ok=True)
+  tmp = Path(f"{path}.tmp")
+  tmp.write_text(json.dumps(holds, indent=1))
+  tmp.replace(path)
+  return holds
+
+
 def load_my_lights(path: Path = MY_LIGHTS_PATH) -> list[dict]:
   return load_my_stops(path)
 
@@ -207,9 +229,13 @@ def model_path(lat: float, lon: float, bearing: float, model_xy: list, lookahead
 class RoadMap:
   """The roads and stops of the loaded tiles, merged, plus your own stops."""
 
-  def __init__(self, tiles: list[dict], my_stops: list[dict] | None = None, my_lights: list[dict] | None = None):
+  def __init__(self, tiles: list[dict], my_stops: list[dict] | None = None, my_lights: list[dict] | None = None,
+               my_holds: list[dict] | None = None):
     self.my_stops = my_stops or []
     self.my_lights = my_lights or []
+    self.my_holds = my_holds or []
+    self.hold: StopAhead | None = None  # set by stops_ahead(): the nearest hold-speed spot ahead
+    self.hold_before: float | None = None
     self.light: StopAhead | None = None  # set by stops_ahead(): the nearest of your learned lights ahead
     self.nodes: dict[str, list] = {}
     self.stops: dict[str, dict] = {}
@@ -326,16 +352,26 @@ class RoadMap:
                lon + lookahead * math.sin(b) / (M_PER_DEG_LON * math.cos(math.radians(lat)))]
         path = [(lat, lon, 0.0), (end[0], end[1], lookahead)]
       self.light = self._my_stop_on(path, lookahead, MY_STOP_ANGLE, self.my_lights)
+      self._set_hold(path, lookahead, MY_STOP_ANGLE)
       return self._my_stop_on(path, lookahead, MY_STOP_ANGLE), None
     wi, i, direction, dist = m
     k = i if direction > 0 else i + 1  # we're heading from node k of way wi toward k + direction
     path = [(lat, lon, 0.0)]  # the road ahead: points and the distance along it
     stop, signal = self._walk(wi, k, direction, dist, lookahead, path)
     self.light = self._my_stop_on(path, lookahead, MY_STOP_ANGLE_ROAD, self.my_lights)
+    self._set_hold(path, lookahead, MY_STOP_ANGLE_ROAD)
     mine = self._my_stop_on(path, lookahead, MY_STOP_ANGLE_ROAD)
     if mine is not None and (stop is None or mine.dist < stop.dist):
       stop = mine
     return stop, signal
+
+  def _set_hold(self, path: list, lookahead: float, max_angle: float) -> None:
+    self.hold = self._my_stop_on(path, lookahead, max_angle, self.my_holds)
+    self.hold_before = None
+    if self.hold is not None:
+      note = self.hold.node[5:]
+      match = next((h for h in self.my_holds if h.get('note', '') == note), None)
+      self.hold_before = float(match['before']) if match else HOLD_BEFORE
 
   def _my_stop_on(self, path: list, lookahead: float, max_angle: float = MY_STOP_ANGLE,
                   points: list[dict] | None = None) -> StopAhead | None:
@@ -416,11 +452,13 @@ class RoadMap:
 
 
 def write_status(stop: StopAhead | None, signal: float | None, path: str = MAP_STOP_PATH,
-                 light: StopAhead | None = None) -> None:
+                 light: StopAhead | None = None, hold: StopAhead | None = None, hold_before: float | None = None) -> None:
   data = {'time': time.monotonic(), 'stop_dist': None if stop is None else round(stop.dist, 1),
           'stop_sure': bool(stop and stop.sure), 'node': None if stop is None else stop.node,
           'signal_dist': None if signal is None else round(signal, 1),
-          'light_dist': None if light is None else round(light.dist, 1)}  # a light you've waited at: its line
+          'light_dist': None if light is None else round(light.dist, 1),  # a light you've waited at: its line
+          'hold_dist': None if hold is None else round(hold.dist, 1),  # a hold-speed spot ahead ...
+          'hold_before': hold_before}  # ... held this many m before it
   tmp = f"{path}.tmp"
   try:
     with open(tmp, 'w') as f:
@@ -456,6 +494,14 @@ if __name__ == "__main__":
   rm.add_argument('number', type=int)
   rml = sub.add_parser('remove-light', help="remove one of your learned lights by its number in the list")
   rml.add_argument('number', type=int)
+  ah = sub.add_parser('add-hold', help="a hold-speed spot: no speeding up for BEFORE m up to it (e.g. a hill before a turn)")
+  ah.add_argument('lat', type=float)
+  ah.add_argument('lon', type=float)
+  ah.add_argument('bearing', type=float, help="your heading when you get there (deg, 0 = north, 90 = east)")
+  ah.add_argument('note', nargs='?', default='')
+  ah.add_argument('--before', type=float, default=HOLD_BEFORE, help=f"m before the point (default {HOLD_BEFORE:.0f})")
+  rmh = sub.add_parser('remove-hold', help="remove a hold-speed spot by its number in the list")
+  rmh.add_argument('number', type=int)
   args = ap.parse_args()
   if args.cmd == 'add':
     add_my_stop(args.lat, args.lon, args.bearing, args.note)
@@ -484,11 +530,13 @@ if __name__ == "__main__":
       time.sleep(2.0)  # be gentle with the free servers
     print(f"{ok}/{len(tiles)} tiles ready" + ("" if ok == len(tiles) else ": paste the FAILED lines"))
     raise SystemExit(0 if ok == len(tiles) else 1)
-  if args.cmd in ('remove', 'remove-light'):
-    path = MY_STOPS_PATH if args.cmd == 'remove' else MY_LIGHTS_PATH
+  if args.cmd == 'add-hold':
+    add_my_hold(args.lat, args.lon, args.bearing, args.note, args.before)
+  if args.cmd in ('remove', 'remove-light', 'remove-hold'):
+    path = {'remove': MY_STOPS_PATH, 'remove-light': MY_LIGHTS_PATH, 'remove-hold': MY_HOLDS_PATH}[args.cmd]
     stops = load_my_stops(path)
     if not 1 <= args.number <= len(stops):
-      raise SystemExit(f"no {'stop' if args.cmd == 'remove' else 'light'} {args.number}: there are {len(stops)}")
+      raise SystemExit(f"no {args.cmd.split('-')[-1]} {args.number}: there are {len(stops)}")
     gone = stops.pop(args.number - 1)
     tmp = Path(f"{path}.tmp")
     tmp.write_text(json.dumps(stops, indent=1))
@@ -507,6 +555,12 @@ if __name__ == "__main__":
     print("traffic lights (your line; remove-light N):")
     for i, st in enumerate(lights, 1):
       print(f"{i:3d}. {st['lat']:.6f}, {st['lon']:.6f}  heading {st['bearing']:.0f} deg  {st.get('note', '')}")
+  holds = load_my_holds()
+  if holds:
+    print("hold-speed spots (remove-hold N):")
+    for i, h in enumerate(holds, 1):
+      where = f"{h['lat']:.6f}, {h['lon']:.6f}  heading {h['bearing']:.0f} deg, held {h['before']:.0f} m before"
+      print(f"{i:3d}. {where}  {h.get('note', '')}")
   lcands = load_candidates(LEARNED_LIGHTS_PATH)
   if lcands:
     print(f"traffic lights being learned (needs {CONFIRM_DRIVES} drives):")

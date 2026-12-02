@@ -70,6 +70,8 @@ LIGHT_HARD_GAP = 1.0  # m
 # model's point. Still never past the model's own stop point (LIGHT_HARD_GAP): it can only make the stop earlier.
 LEARNED_LIGHT_MATCH = 25.0  # m
 LEARNED_LIGHT_MARGIN = 0.5  # m short of where you stood
+HOLD_ACCEL_CAP = 0.0  # m/s2: in a hold-speed spot (map_stops add-hold), never more than this: keep the speed you have
+#                        (drive 30: up the 19 % hill before your left at Birch Ln the model asked for +0.4 and 28 mph)
 GREEN_LOOK_S, GREEN_SPEEDUP = 2.0, 0.5  # s, m/s: the model planning this much faster this soon means green
 LEARNED_LIGHT_LATCH = 35.0  # m: from this close, hold the stop at your line (the model would creep on to its own point
 #                             at walking pace); let go as soon as the model stops planning to stop (it turned green)
@@ -220,6 +222,9 @@ class StopLineAssist:
     self.map_enabled = self.params.get_bool("MapStopSigns")
     self.map_stop_at: float | None = None  # odometer position of the mapped stop sign ahead
     self.map_light_at: float | None = None  # odometer position of the line at a learned traffic light ahead
+    self.hold_at: float | None = None  # odometer position of a hold-speed spot ahead ...
+    self.hold_logged = False
+    self.hold_before = 0.0  # ... held from this far before it
     self.map_time = 0.0
     self.map_next_read = 0.0
     self.map_driving = False  # the current command is the map slowdown: firm up gently
@@ -334,7 +339,7 @@ class StopLineAssist:
   def _update_map(self, v_ego: float, now: float | None = None) -> None:
     """Take the latest map stop as an odometer position, so it moves smoothly between the once-a-second updates."""
     if not self.map_enabled:
-      self.map_stop_at = self.map_light_at = None
+      self.map_stop_at = self.map_light_at = self.hold_at = None
       return
     now = time.monotonic() if now is None else now
     if now < self.map_next_read:
@@ -342,13 +347,15 @@ class StopLineAssist:
     self.map_next_read = now + MAP_READ_EVERY
     d = read_map_stop(now)
     if d is None:
-      self.map_stop_at = self.map_light_at = None
+      self.map_stop_at = self.map_light_at = self.hold_at = None
       return
     if d['time'] == self.map_time:
       return
     self.map_time = d['time']
     late = max(v_ego, 0.0) * max(now - float(d['time']), 0.0)
     self.map_light_at = None if d.get('light_dist') is None else self.odo + float(d['light_dist']) - late
+    self.hold_at = None if d.get('hold_dist') is None else self.odo + float(d['hold_dist']) - late
+    self.hold_before = float(d.get('hold_before') or 0.0)
     if d.get('stop_dist') is not None and d.get('stop_sure'):
       self.map_stop_at = self.odo + float(d['stop_dist']) - max(v_ego, 0.0) * max(now - float(d['time']), 0.0)
       self.map_node = str(d.get('node') or '')
@@ -388,6 +395,19 @@ class StopLineAssist:
     if room / v_ego <= MAP_COAST_TIME + DOWNHILL_COAST_TIME * down:
       return MAP_COAST_A
     return None
+
+  def _holding(self) -> bool:
+    """In a hold-speed spot: from hold_before m before it up to the point."""
+    if self.hold_at is None or not self.map_enabled:
+      return False
+    rem = self.hold_at - self.odo
+    if 0.0 < rem <= self.hold_before:
+      if not self.hold_logged:
+        cloudlog.info(f"stop_line_assist: holding speed, hold spot {rem:.0f} m ahead")
+        self.hold_logged = True
+      return True
+    self.hold_logged = False
+    return False
 
   def _downhill_extra(self) -> float:
     """Metres earlier the slowdown ends (and your own stop locks on) going downhill."""
@@ -517,6 +537,10 @@ class StopLineAssist:
         self._update_sign(sm)
         self._update_map(v_ego)
         target = self._target(sm, v_ego)
+        if self._holding():
+          if target is None:
+            self.map_driving = True  # gentle, like the map slowdown
+          target = HOLD_ACCEL_CAP if target is None else min(target, HOLD_ACCEL_CAP)
       except Exception:
         cloudlog.exception("stop_line_assist: disabled after an error")
         self.failed = True

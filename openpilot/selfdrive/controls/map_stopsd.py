@@ -80,7 +80,7 @@ def tiles_around(lat: float, lon: float) -> list[tuple[int, int]]:
 def my_stops_mtime() -> float:
   """Changes when your stops or lights change (added, learned, removed)."""
   t = 0.0
-  for path in (ms.MY_STOPS_PATH, ms.MY_LIGHTS_PATH):
+  for path in (ms.MY_STOPS_PATH, ms.MY_LIGHTS_PATH, ms.MY_HOLDS_PATH):
     try:
       t += path.stat().st_mtime
     except OSError:
@@ -213,7 +213,8 @@ def main():
     if road_map is None or set(tiles) != set(loaded) or fetcher.updated.is_set() or mtime != mine_mtime:
       fetcher.updated.clear()
       data = [d for d in (ms.load_tile(t) for t in tiles) if d is not None]
-      road_map, loaded, mine_mtime = ms.RoadMap(data, ms.load_my_stops(), ms.load_my_lights()), tiles, mtime
+      road_map, loaded, mine_mtime = (ms.RoadMap(data, ms.load_my_stops(), ms.load_my_lights(), ms.load_my_holds()),
+                                      tiles, mtime)
     try:
       model_xy = None
       if sm.seen['modelV2'] and sm.alive['modelV2']:
@@ -223,8 +224,8 @@ def main():
     except Exception:
       cloudlog.exception("map_stopsd: matching failed")
       stop, signal = None, None
-      road_map.light = None
-    ms.write_status(stop, signal, light=road_map.light)
+      road_map.light = road_map.hold = None
+    ms.write_status(stop, signal, light=road_map.light, hold=road_map.hold, hold_before=road_map.hold_before)
     if now >= next_report or (stop is not None and stop.dist < 150):  # for drive logs: what the map saw
       next_report = now + 30.0
       cached = sum(ms.load_tile(t) is not None for t in tiles)
