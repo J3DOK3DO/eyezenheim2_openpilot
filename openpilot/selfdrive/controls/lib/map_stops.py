@@ -361,9 +361,26 @@ if __name__ == "__main__":
   add.add_argument('lon', type=float)
   add.add_argument('bearing', type=float, help="compass direction you drive when you stop there: 0 N, 90 E, 180 S, 270 W")
   add.add_argument('note', nargs='?', default='')
-  sub.add_parser('list', help="list them")
+  sub.add_parser('list', help="list them (numbered), and the stops being learned")
+  rm = sub.add_parser('remove', help="remove one of your stops by its number in the list")
+  rm.add_argument('number', type=int)
   args = ap.parse_args()
   if args.cmd == 'add':
     add_my_stop(args.lat, args.lon, args.bearing, args.note)
-  for st in load_my_stops():
-    print(f"{st['lat']:.6f}, {st['lon']:.6f}  heading {st['bearing']:.0f} deg  {st.get('note', '')}")
+  if args.cmd == 'remove':
+    stops = load_my_stops()
+    if not 1 <= args.number <= len(stops):
+      raise SystemExit(f"no stop {args.number}: there are {len(stops)}")
+    gone = stops.pop(args.number - 1)
+    tmp = Path(f"{MY_STOPS_PATH}.tmp")
+    tmp.write_text(json.dumps(stops, indent=1))
+    tmp.replace(MY_STOPS_PATH)
+    print(f"removed {gone['lat']:.6f}, {gone['lon']:.6f}  heading {gone['bearing']:.0f} deg  {gone.get('note', '')}")
+  for i, st in enumerate(load_my_stops(), 1):
+    print(f"{i:3d}. {st['lat']:.6f}, {st['lon']:.6f}  heading {st['bearing']:.0f} deg  {st.get('note', '')}")
+  from openpilot.selfdrive.controls.lib.stop_learner import CONFIRM_DRIVES, load_candidates
+  cands = load_candidates()
+  if cands:
+    print(f"learning (seen on 1 drive, needs {CONFIRM_DRIVES}):")
+    for c in cands:
+      print(f"     {c['lat']:.6f}, {c['lon']:.6f}  heading {c['bearing']:.0f} deg")

@@ -7,7 +7,11 @@ us -> MAP_STOP_PATH {"time", "stop_dist", "stop_sure", "node", "signal_dist"}, r
 Tiles around us that aren't cached yet (or are a month old) are fetched from the Overpass API on a background thread,
 one at a time, with a back-off after failures, so a slow or missing network never holds anything up; until a tile
 arrives there's simply no map stop (the assist then works as before).
+
+With LearnStopSigns on it also learns stop signs as you drive (controls/lib/stop_learner.py): a full stop right after
+the car's camera saw a stop sign, on two different drives, becomes one of your own stops.
 """
+import secrets
 import threading
 import time
 
@@ -15,6 +19,9 @@ from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib import map_stops as ms
+from openpilot.selfdrive.controls.lib import stop_learner as sl
+
+TSR_SERVICE = 'customReservedRawData1'  # honda_objectd: header (version, tsr_code) + tracked objects
 
 RATE = 1.0  # Hz
 MIN_BEARING_SPEED = 2.0  # m/s: below this the GPS heading wanders, keep the last good one
@@ -79,21 +86,63 @@ def my_stops_mtime() -> float:
     return 0.0
 
 
+def map_points(road_map, lat: float, lon: float, kind: str, within: float = 200.0) -> list[tuple[float, float]]:
+  """OpenStreetMap stop signs ('stop') or traffic signals ('signal') near us, as (lat, lon)."""
+  out = []
+  if road_map is None:
+    return out
+  for node, st in road_map.stops.items():
+    if st.get('k') == kind and node in road_map.nodes:
+      la, lo = road_map.nodes[node][:2]
+      if sl.dist_m(lat, lon, la, lo) <= within:
+        out.append((la, lo))
+  return out
+
+
+def learn_stop(sm, learner: sl.StopLearner, road_map, bearing: float | None) -> None:
+  """A full stop after a camera stop sign: count it (the checks that need GPS and the map are here)."""
+  gps = sm['gpsLocationExternal']
+  if bearing is None or not sm.seen['gpsLocationExternal'] or not gps.hasFix or gps.horizontalAccuracy > sl.MAX_ACCURACY:
+    cloudlog.info("map_stopsd: stop after a stop sign, not learned: no good GPS fix")
+    return
+  lat, lon = gps.latitude, gps.longitude
+  if sl.signal_near(lat, lon, map_points(road_map, lat, lon, 'signal')):
+    cloudlog.info("map_stopsd: stop after a stop sign, not learned: traffic signal nearby")
+    return
+  mine = road_map.my_stops if road_map is not None else ms.load_my_stops()
+  if sl.known_near(lat, lon, bearing, mine, map_points(road_map, lat, lon, 'stop')):
+    return  # already known
+  result = sl.record_sighting(lat, lon, bearing, learner.drive)
+  cloudlog.info(f"map_stopsd: stop sign sighting at {lat:.6f}, {lon:.6f} heading {bearing:.0f}: {result}")
+
+
 def main():
   params = Params()
-  sm = messaging.SubMaster(['gpsLocationExternal', 'carState'])
+  sm = messaging.SubMaster(['gpsLocationExternal', 'carState', 'radarState', TSR_SERVICE])
+  learner = sl.StopLearner(drive=secrets.token_hex(4))  # one id per drive (map_stopsd runs onroad only)
   fetcher = TileFetcher()
   road_map: ms.RoadMap | None = None
   loaded: list[tuple[int, int]] = []
   bearing: float | None = None
   mine_mtime = -1.0
+  params_learn = params.get_bool("LearnStopSigns")
   next_report = 0.0
   next_t = time.monotonic()
   while True:
     sm.update(100)
     now = time.monotonic()
+    if sm.seen['carState'] and params_learn:
+      lead = sm['radarState'].leadOne if sm.seen['radarState'] else None
+      lead_close = bool(lead is not None and lead.status and lead.dRel < sl.LEAD_NEAR_M)
+      tsr = bytes(sm[TSR_SERVICE]) if sm.updated[TSR_SERVICE] else None
+      if learner.update(now, sm['carState'].vEgo, tsr, lead_close):
+        try:
+          learn_stop(sm, learner, road_map, bearing)
+        except Exception:
+          cloudlog.exception("map_stopsd: learning a stop failed")
     if now < next_t:
       continue
+    params_learn = params.get_bool("LearnStopSigns")
     next_t = now + 1.0 / RATE
     if not params.get_bool("MapStopSigns"):
       continue

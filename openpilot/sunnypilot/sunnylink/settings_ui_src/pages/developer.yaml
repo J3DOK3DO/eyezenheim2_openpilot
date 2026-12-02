@@ -163,6 +163,16 @@ sections:
     description: "Use OpenStreetMap's stop signs too: a stop sign on your road confirms the stop even when the car's camera
       misses it, and the car starts slowing gently earlier, to about 7 mph before the sign. The full stop is still made
       where the driving model plans it. Downloads small map tiles for the roads you drive (needs internet the first time)."
+  - key: LearnStopSigns
+    widget: toggle
+    title: Learn Stop Signs
+    description: Where you come to a full stop just after the car's camera sees a stop sign (no car stopped right in
+      front, no traffic light on the map), on two different drives, it's saved as one of your own stops and the car
+      slows for it from then on. List or remove them on the comma with the map_stops list / remove commands.
+    enablement:
+    - type: param
+      key: MapStopSigns
+      equals: true
   - key: WetRoadsAuto
     widget: toggle
     title: Wet Roads Mode
