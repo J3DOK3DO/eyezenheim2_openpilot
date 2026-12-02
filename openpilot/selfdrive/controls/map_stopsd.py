@@ -151,7 +151,7 @@ def main():
     now = time.monotonic()
     if sm.seen['carState'] and params_learn:
       lead = sm['radarState'].leadOne if sm.seen['radarState'] else None
-      lead_close = bool(lead is not None and lead.status and lead.dRel < sl.LEAD_NEAR_M)
+      lead_close = bool(lead is not None and lead.present and lead.dRel < sl.LEAD_NEAR_M)
       tsr = bytes(sm[TSR_SERVICE]) if sm.updated[TSR_SERVICE] else None
       v_ego = sm['carState'].vEgo
       gps = sm['gpsLocationExternal']
