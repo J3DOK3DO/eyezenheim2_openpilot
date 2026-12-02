@@ -22,7 +22,7 @@ import time
 
 DEFAULT_VID_PID = (0x0c45, 0x636b)  # Sonix USB 2.0 Camera
 CC_VIDEO, SC_VIDEOCONTROL, SC_VIDEOSTREAMING = 0x0e, 0x01, 0x02
-SET_CUR, GET_CUR = 0x01, 0x81
+SET_CUR, GET_CUR, GET_MIN = 0x01, 0x81, 0x82
 VS_PROBE, VS_COMMIT = 0x01, 0x02
 REQ_OUT, REQ_IN = 0x21, 0xA1  # class request to an interface
 VS_FORMAT_MJPEG, VS_FRAME_MJPEG = 0x06, 0x07
@@ -57,6 +57,36 @@ def mjpeg_frames(extra: bytes) -> tuple[int | None, dict[tuple[int, int], int]]:
         in_mjpeg = in_mjpeg and subtype not in (0x04, 0x05, 0x10, 0x11)
     i += length
   return fmt_index, frames
+
+
+VC_INPUT_TERMINAL, ITT_CAMERA = 0x02, 0x0201
+CT_ZOOM_ABSOLUTE, CT_PANTILT_ABSOLUTE = 0x0B, 0x0D  # control selectors; bits 9 and 11 of the camera's bmControls
+CT_ZOOM_BIT, CT_PANTILT_BIT = 9, 11
+
+
+def camera_terminal(extra: bytes) -> tuple[int, int] | None:
+  """From a VideoControl interface's class-specific descriptors: (camera terminal id, its bmControls), or None.
+  The camera terminal is where a webcam's pan/tilt/zoom (e.g. an OBSBOT's gimbal) are set."""
+  i = 0
+  while i + 3 <= len(extra):
+    length = extra[i]
+    if length < 3:
+      break
+    d = extra[i:i + length]
+    if d[1] == CS_INTERFACE and d[2] == VC_INPUT_TERMINAL and length >= 15 and \
+       struct.unpack_from('<H', d, 4)[0] == ITT_CAMERA:
+      n = d[14]
+      return d[3], int.from_bytes(d[15:15 + n], 'little')
+    i += length
+  return None
+
+
+def recenter_requests(terminal: int, controls: int, vc_if: int) -> list[tuple[int, int, bytes]]:
+  """(wValue, wIndex, data) SET_CUR requests that point a gimbal camera straight ahead: pan 0, tilt 0 (arc
+  seconds). Nothing for a camera without pan/tilt."""
+  if not controls >> CT_PANTILT_BIT & 1:
+    return []
+  return [(CT_PANTILT_ABSOLUTE << 8, (terminal << 8) | vc_if, struct.pack('<ii', 0, 0))]
 
 
 def pick_size(wanted: list[tuple[int, int]], offered) -> tuple[int, int] | None:
@@ -243,10 +273,11 @@ def write_status(state: str, frames: int, last_frame_age: float | None, reconnec
 class Camera:
   """One open session with the camera: descriptors, probe/commit, streaming transfers feeding a FrameAssembler."""
   def __init__(self, usb1, ctx, vid: int, pid: int, size, fps: int, asm: FrameAssembler, verbose: bool,
-               max_packet: int | None = None):
+               max_packet: int | None = None, recenter: bool = True):
     """size: (w, h), or several in order of preference: the first one the camera offers is used (self.size)."""
     self.usb1, self.ctx, self.asm = usb1, ctx, asm
     self.max_packet = max_packet
+    self.recenter = recenter  # a gimbal camera (OBSBOT): point it straight ahead on every open
     self.size: tuple[int, int] | None = None
     self.handle = ctx.openByVendorIDAndProductID(vid, pid)
     if self.handle is None:
@@ -266,12 +297,13 @@ class Camera:
 
   def _setup(self, size, fps: int, verbose: bool):
     usb1, asm = self.usb1, self.asm
-    vc_if, fmt_index, frames, alts, bulk_ep = None, None, {}, [], None
+    vc_if, fmt_index, frames, alts, bulk_ep, terminal = None, None, {}, [], None, None
     for st in self.handle.getDevice().iterSettings():
       if st.getClass() != CC_VIDEO:
         continue
       if st.getSubClass() == SC_VIDEOCONTROL:
         vc_if = st.getNumber()
+        terminal = camera_terminal(b''.join(bytes(d) for d in st.getExtra()))
       elif st.getSubClass() == SC_VIDEOSTREAMING:
         if self.vs_if is None:
           self.vs_if = st.getNumber()
@@ -301,6 +333,8 @@ class Camera:
           h.detachKernelDriver(intf)
         h.claimInterface(intf)
         self.claimed.append(intf)
+    if self.recenter and vc_if is not None and terminal is not None:
+      self._recenter(vc_if, terminal, verbose)
     h.setInterfaceAltSetting(self.vs_if, 0)
     cur = h.controlRead(REQ_IN, GET_CUR, VS_PROBE << 8, self.vs_if, 48, TIMEOUT_MS)
     probe = build_probe(bytes(cur), fmt_index, frames[size], round(1e7 / fps))
@@ -340,6 +374,26 @@ class Camera:
     else:
       raise OSError("no streaming endpoint found")
     self.iso = bool(alts)
+
+  def _recenter(self, vc_if: int, terminal: tuple[int, int], verbose: bool) -> None:
+    """Point a gimbal camera (OBSBOT) straight ahead and zoom all the way out, every time it's opened. Best effort:
+    a camera that refuses still records. (AI tracking is set in OBSBOT's own app; it isn't a standard control.)"""
+    tid, controls = terminal
+    reqs = recenter_requests(tid, controls, vc_if)
+    if controls >> CT_ZOOM_BIT & 1:
+      try:  # widest view: the smallest zoom the camera takes
+        lo = bytes(self.handle.controlRead(REQ_IN, GET_MIN, CT_ZOOM_ABSOLUTE << 8, (tid << 8) | vc_if, 2, TIMEOUT_MS))
+        reqs.append((CT_ZOOM_ABSOLUTE << 8, (tid << 8) | vc_if, lo[:2]))
+      except Exception:
+        pass
+    for value, index, data in reqs:
+      try:
+        self.handle.controlWrite(REQ_OUT, SET_CUR, value, index, data, TIMEOUT_MS)
+        if verbose:
+          print(f"camera control {value >> 8:#04x} set: {data.hex()}")
+      except Exception as e:
+        if verbose:
+          print(f"camera control {value >> 8:#04x} refused: {e}")
 
   def _on_transfer(self, t):
     usb1 = self.usb1

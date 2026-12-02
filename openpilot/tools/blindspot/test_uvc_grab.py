@@ -119,3 +119,17 @@ def test_biggest_wanted_size_the_camera_offers():
   assert pick_size(wanted, {(640, 480): 1, (1280, 720): 3}) == (1280, 720)
   assert pick_size(wanted, {(640, 480): 1, (320, 240): 2}) == (640, 480)
   assert pick_size(wanted, {(320, 240): 2}) is None
+
+
+def test_gimbal_camera_is_pointed_straight_ahead():
+  from openpilot.tools.blindspot.uvc_grab import camera_terminal, recenter_requests
+  header = bytes([13, 0x24, 0x01, 0x00, 0x01]) + bytes(8)  # VC header
+  # camera terminal id 1, type 0x0201, 3 bytes of bmControls with pan/tilt (bit 11) and zoom (bit 9) absolute
+  cam = bytes([18, 0x24, 0x02, 1]) + struct.pack('<H', 0x0201) + bytes([0, 0]) + bytes(6) + bytes([3]) + \
+        (1 << 11 | 1 << 9 | 1 << 1).to_bytes(3, 'little')
+  out = bytes([9, 0x24, 0x03, 3]) + struct.pack('<H', 0x0101) + bytes([0, 2, 0])
+  tid, controls = camera_terminal(header + cam + out)
+  assert tid == 1 and controls >> 11 & 1
+  assert recenter_requests(tid, controls, 0) == [(0x0D << 8, (1 << 8) | 0, bytes(8))]  # pan 0, tilt 0
+  assert recenter_requests(tid, 1 << 1, 0) == []  # no gimbal (the old Sonix): nothing sent
+  assert camera_terminal(header + out) is None
