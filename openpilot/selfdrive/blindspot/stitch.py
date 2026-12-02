@@ -307,7 +307,8 @@ def main():
       if upload.enabled() and upload.configured():
         if result is not None:
           write_status('failed' if result is False else 'saved', 0, 0, card)  # joined; the card is busy uploading
-        upload.upload_all(args.out_dir, active_s=args.skip_active)
+        # this drive's place first, then the card / the comma's storage: drives recorded without the card go up too
+        upload.upload_everywhere(upload.places(args.out_dir), active_s=args.skip_active)
     if args.unmount:
       storage.unmount_card()
       removable = not storage.is_mounted()

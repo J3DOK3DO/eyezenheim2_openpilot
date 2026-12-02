@@ -98,6 +98,9 @@ class Stopped(Exception):
   pass
 
 
+stop_requested = False  # SIGTERM seen (the car drove off): upload_everywhere doesn't go on to the next place
+
+
 def upload_all(out_dir: Path, active_s: float | None = None, run=None, status_path: str = STATUS_PATH,
                is_enabled=enabled, lock_path: str = LOCK_PATH, **rclone_kw) -> bool | None:
   """Upload every pending folder. True: all done, False: one failed (tried again next time), None: nothing to do.
@@ -135,6 +138,8 @@ def _upload_all(out_dir, active_s, run, status_path, is_enabled, rclone_kw) -> b
   stopped = []
 
   def on_stop(signum, frame):
+    global stop_requested
+    stop_requested = True
     stopped.append(signum)
     for p in proc:
       p.terminate()
@@ -167,24 +172,51 @@ def _upload_all(out_dir, active_s, run, status_path, is_enabled, rclone_kw) -> b
     signal.signal(signal.SIGTERM, old)
 
 
+def places(out_dir: Path | None, card_mounted: bool | None = None) -> list[Path]:
+  """Where recordings are: the folder given (where this drive was recorded) first, then the card if it's mounted, then
+  the comma's own storage, each once. Drives recorded without the card stay on the comma and go up too."""
+  mounted = storage.is_mounted() if card_mounted is None else card_mounted
+  out = [out_dir] if out_dir is not None else []
+  for d in ([storage.MOUNT_POINT / storage.CARD_SUBDIR] if mounted else []) + [storage.INTERNAL_DIR]:
+    if d not in out and d.is_dir():
+      out.append(d)
+  return out
+
+
+def upload_everywhere(dirs: list[Path], active_s: float | None = None, upload=None) -> bool | None:
+  """upload_all() for each place in turn; stops after one where the car drove off or the setting was turned off."""
+  global stop_requested
+  stop_requested = False
+  upload = upload or upload_all
+  result = None
+  for d in dirs:
+    r = upload(d, active_s=active_s)
+    if r is not None:
+      result = r if result is None else (result and r)
+    if stop_requested or not enabled():
+      break
+  return result
+
+
 def main():
   ap = argparse.ArgumentParser(description="Upload joined recordings now (by hand: it doesn't check for Wi-Fi).")
-  ap.add_argument('out_dir', type=Path, nargs='?', help="default: the card if mounted, else the comma's storage")
+  ap.add_argument('out_dir', type=Path, nargs='?', help="only this folder (default: the card if mounted, and the comma's storage)")
   ap.add_argument('--list', action='store_true', help="only list what would be uploaded")
   args = ap.parse_args()
-  out_dir = args.out_dir or (storage.MOUNT_POINT / storage.CARD_SUBDIR if storage.is_mounted() else storage.INTERNAL_DIR)
+  dirs = [args.out_dir] if args.out_dir else places(None)
   if not enabled():
     print("upload is turned off (BlindspotUpload setting)")
     return
   if not configured():
     print(f"not set up: needs {RCLONE} and {CONFIG} with a [{REMOTE}] remote (see the blindspot README)")
     return
-  dirs = pending(out_dir, active_s=10.0)
-  print(f"{len(dirs)} recording(s) to upload from {out_dir}: {', '.join(d.name for d in dirs) or '-'}")
+  for d in dirs:
+    recs = pending(d, active_s=10.0)
+    print(f"{len(recs)} recording(s) to upload from {d}: {', '.join(r.name for r in recs) or '-'}")
   if not args.list:
     print({True: "all uploaded", False: "some failed, see /dev/shm/blindspot_upload.json",
            None: "nothing to do, or another upload is already running (cat /dev/shm/blindspot_upload.json)"}[
-      upload_all(out_dir, active_s=10.0)])
+      upload_everywhere(dirs, active_s=10.0)])
 
 
 if __name__ == '__main__':
