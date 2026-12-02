@@ -1,7 +1,8 @@
 """Upload finished recordings to Google Drive (or anything rclone can reach), from the comma, while parked on Wi-Fi.
 
 Set up once (see README, "Upload to Google Drive"): put rclone at RCLONE and its config, with a remote named REMOTE,
-at CONFIG. With both there, every joined drive is copied to <REMOTE>:<FOLDER>/<rec folder>/ after the drive.
+at CONFIG. With both there, every drive's joined video (drive_*.avi, and drive_*.json for several cameras) is copied
+to <REMOTE>:<FOLDER>/<rec folder>/ after the drive. Nothing else in the folder is uploaded.
 To stop uploading, turn off the BlindspotUpload setting (developer settings or sunnylink), delete CONFIG, or put a
 file named `off` next to it.
 
@@ -33,7 +34,7 @@ FOLDER = 'comma-dashcam'
 MARKER = '.uploaded'
 STATUS_PATH = '/dev/shm/blindspot_upload.json'
 LOCK_PATH = '/dev/shm/blindspot_upload.lock'
-SKIP = ('*.partial', '*_start.txt', '.*')
+UPLOAD = ('drive_*.avi', 'drive_*.json')  # the joined videos (and when each camera started); nothing else
 
 
 def enabled() -> bool:
@@ -63,8 +64,8 @@ def pending(out_dir: Path, active_s: float | None = None) -> list[Path]:
       continue
     if active_s is not None and stitch.being_recorded(d, active_s):
       continue
-    if not any(p.is_file() and not p.name.startswith('.') and not p.name.endswith('.partial') for p in d.iterdir()):
-      continue  # empty
+    if not any(d.glob('drive_*.avi')):
+      continue  # no joined video (empty, or JPEG frames for detector tests)
     out.append(d)
   return out
 
@@ -88,8 +89,8 @@ def rclone_command(rec_dir: Path, rclone: Path = RCLONE, config: Path = CONFIG, 
   cmd = [str(rclone), 'copy', str(rec_dir), f'{remote}:{folder}/{rec_dir.name}', '--config', str(config),
          '--transfers', '1', '--checkers', '2', '--drive-chunk-size', '32M', '--retries', '3',
          '--low-level-retries', '10', '--stats', '0', '--log-level', 'NOTICE']
-  for pattern in SKIP:
-    cmd += ['--exclude', pattern]
+  for pattern in UPLOAD:
+    cmd += ['--include', pattern]
   return cmd
 
 

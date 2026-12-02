@@ -36,6 +36,7 @@ def test_pending_skips_done_unjoined_and_live(tmp_path):
   _rec(tmp_path, "rec_00000003--20261201_110000", ("0000_110000.avi",))  # not joined yet
   _rec(tmp_path, "rec_00000004--20261201_120000", ("drive_120000.avi.partial",))  # joining
   (tmp_path / "rec_00000005--unsynced").mkdir()  # empty
+  _rec(tmp_path, "rec_00000006--20261201_130000", ("000001.jpg", "000002.jpg"))  # JPEG frames: no joined video
   assert upload.pending(tmp_path, active_s=10) == [todo]
 
 
@@ -46,7 +47,9 @@ def test_uploads_each_folder_and_marks_it(tmp_path):
   st = tmp_path / "st.json"
   assert upload.upload_all(tmp_path, is_enabled=lambda: True, lock_path=str(tmp_path / 'lock'), run=lambda cmd: calls.append(cmd) or 0, status_path=str(st)) is True
   assert [c[3] for c in calls] == ["gdrive:comma-dashcam/" + a.name, "gdrive:comma-dashcam/" + b.name]
-  assert calls[0][:3] == [str(upload.RCLONE), "copy", str(a)] and "*.partial" in calls[0]
+  assert calls[0][:3] == [str(upload.RCLONE), "copy", str(a)]
+  includes = [calls[0][i + 1] for i, x in enumerate(calls[0]) if x == "--include"]
+  assert includes == ["drive_*.avi", "drive_*.json"] and "--exclude" not in calls[0]
   assert (a / upload.MARKER).exists() and (b / upload.MARKER).exists()
   assert json.loads(st.read_text())["state"] == "uploaded"
   assert upload.upload_all(tmp_path, is_enabled=lambda: True, lock_path=str(tmp_path / 'lock'), run=lambda cmd: 1 / 0, status_path=str(st)) is None  # nothing left

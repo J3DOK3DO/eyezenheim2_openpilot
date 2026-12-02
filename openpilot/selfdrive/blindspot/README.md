@@ -22,8 +22,8 @@ re-encodes, so it isn't done on the comma. Single-camera folders join as before.
 
 ## Upload to Google Drive
 
-Once set up, every joined drive is copied to Google Drive (folder comma-dashcam/, one folder per drive) after you
-park on Wi-Fi that isn't metered (a phone hotspot is metered: no uploading there). It stops when you drive off and
+Once set up, every drive's joined video (drive_*.avi, plus drive_*.json with several cameras; nothing else) is
+copied to Google Drive (folder comma-dashcam/, one folder per drive) after you park on Wi-Fi that isn't metered (a phone hotspot is metered: no uploading there). It stops when you drive off and
 carries on next time; each drive is uploaded once (marked .uploaded). The files stay on the card. Progress:
 /dev/shm/blindspot_upload.json. Off: the "dashcam upload" toggle (developer settings, or Upload to Google Drive in
 sunnylink), on by default but it does nothing until rclone is set up.
