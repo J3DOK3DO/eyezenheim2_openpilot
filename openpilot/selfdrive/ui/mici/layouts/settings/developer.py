@@ -150,6 +150,10 @@ class DeveloperLayoutMici(NavScroller):
     self._stop_sign_toggle = BigParamControl("california stop", "CaliforniaStop",
                                              description="On: the model's rolling stop at stop signs. Off (default): a full stop " +
                                                          "a few metres before the line when the car's camera recognises the sign.")
+    self._potholes_toggle = BigParamControl("pothole map", "RecordPotholes",
+                                            description="Note each sharp jolt the comma feels while driving " +
+                                                        "(potholes, bad patches, bumps) with where it happened. " +
+                                                        "Kept on the comma; spots felt on several drives are the real ones.")
     self._upload_toggle = BigParamControl("dashcam upload", "BlindspotUpload",
                                           description="Upload the camera's drives to Google Drive when parked on home " +
                                                       "Wi-Fi (not a phone hotspot). Needs rclone set up: see the blindspot README.")
@@ -194,6 +198,7 @@ class DeveloperLayoutMici(NavScroller):
       self._usb_audio_toggle,
       self._stop_line_assist_toggle,
       self._stop_sign_toggle,
+      self._potholes_toggle,
       self._upload_toggle,
       self._lane_centering_toggle,
       self._lane_centering_pause_toggle,
@@ -219,6 +224,7 @@ class DeveloperLayoutMici(NavScroller):
       ("UsbAudioOutput", self._usb_audio_toggle),
       ("StopLineAssist", self._stop_line_assist_toggle),
       ("CaliforniaStop", self._stop_sign_toggle),
+      ("RecordPotholes", self._potholes_toggle),
       ("BlindspotUpload", self._upload_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)

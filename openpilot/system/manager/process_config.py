@@ -76,6 +76,9 @@ def blindspot_cam(started: bool, params: Params, CP: car.CarParams) -> bool:
     return False
   return started or (params.get_bool("BlindspotCamSentry") and not params.get_bool("BlindspotSentryStopped"))
 
+def record_potholes(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return started and params.get_bool("RecordPotholes")
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -165,6 +168,7 @@ procs = [
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),
   PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", honda_objects),
   PythonProcess("blindspotd", "openpilot.selfdrive.blindspot.blindspotd", blindspot_cam),
+  PythonProcess("potholed", "openpilot.selfdrive.potholes.potholed", record_potholes),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", only_offroad, enabled=not PC),

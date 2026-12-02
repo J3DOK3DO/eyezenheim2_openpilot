@@ -1,0 +1,90 @@
+import math
+
+from openpilot.selfdrive.potholes import jolts
+
+HZ = 104.0
+G = (0.3, 0.2, 9.81)  # gravity, comma tilted a little
+
+
+def _run(det, seconds, shake=lambda t: (0.0, 0.0, 0.0), slow=lambda t: (0.0, 0.0, 0.0), t0=0.0):
+  out = []
+  for i in range(int(seconds * HZ)):
+    t = t0 + i / HZ
+    a = [g + s + k for g, s, k in zip(G, slow(t), shake(t), strict=True)]
+    hit = det.update(t, a)
+    if hit is not None:
+      out.append(hit)
+  return out
+
+
+def _pulse(at, size, width=0.03):
+  return lambda t: (0.0, 0.0, size) if at <= t < at + width else (0.0, 0.0, 0.0)
+
+
+def test_braking_turning_and_road_hum_arent_jolts():
+  det = jolts.JoltDetector()
+  def slow(t):  # firm braking, a long bend
+    return (-3.0 * min(t / 2.0, 1.0), 2.0 * math.sin(t / 3.0), 0.0)
+
+  def hum(t):
+    return (0.0, 0.3 * math.sin(2 * math.pi * 15 * t), 0.5 * math.sin(2 * math.pi * 11 * t))
+  assert _run(det, 20.0, shake=hum, slow=slow) == []
+
+
+def test_a_pothole_is_one_jolt_at_the_moment_it_hit():
+  det = jolts.JoltDetector()
+  def hole(t):  # front wheels, then the rear ones 0.15 s later
+    return tuple(a + b for a, b in zip(_pulse(5.0, 9.0)(t), _pulse(5.15, 6.0)(t), strict=True))
+  hits = _run(det, 8.0, shake=hole)
+  assert len(hits) == 1
+  t_hit, peak = hits[0]
+  assert abs(t_hit - 5.0) < 0.02 and peak > 6.0
+
+
+def test_two_potholes_a_second_apart_are_two():
+  det = jolts.JoltDetector()
+  def holes(t):
+    return tuple(a + b for a, b in zip(_pulse(3.0, 8.0)(t), _pulse(4.0, 8.0)(t), strict=True))
+  assert len(_run(det, 6.0, shake=holes)) == 2
+
+
+def test_nothing_while_it_settles_or_after_a_gap():
+  det = jolts.JoltDetector()
+  assert _run(det, 2.0, shake=_pulse(0.2, 9.0)) == []  # in the first second: still settling
+  assert _run(det, 2.0, shake=_pulse(0.3, 9.0), t0=10.0) == []  # samples stopped for a while: settle again
+
+
+def test_where_the_car_was_when_it_hit():
+  tr = jolts.Track()
+  for i in range(20):  # heading north at 20 m/s, a fix every 0.1 s
+    tr.add(i * 0.1, 45.0 + i * 2.0 / jolts.EARTH_R * 180 / math.pi, -93.0, 0.0, 20.0)
+  lat, lon, bearing, speed = tr.at(1.05)  # between two fixes: moved on 1 m from the nearer one
+  assert abs(jolts.distance_m(lat, lon, 45.0, -93.0) - 21.0) < 0.5
+  assert tr.at(9.0) is None  # no fix near then
+
+
+def _j(lat, lon, bearing, drive, peak=5.0, t=0.0):
+  return {'lat': lat, 'lon': lon, 'bearing': bearing, 'drive': drive, 'peak': peak, 't': t}
+
+
+def test_spots_count_drives_and_keep_directions_apart():
+  m = 1 / 111_000  # ~1 m of latitude
+  js = [_j(45.0, -93.0, 90, 'a', 6.0), _j(45.0 + 4 * m, -93.0, 95, 'b', 8.0), _j(45.0 - 3 * m, -93.0, 85, 'c'),
+        _j(45.0 + 2 * m, -93.0, 270, 'a'),  # the other lane, going the other way
+        _j(45.0 + 300 * m, -93.0, 90, 'a')]  # 300 m on: another spot
+  found = jolts.spots(js)
+  assert [len(s.drives) for s in found] == [3, 1, 1]
+  assert found[0].hits == 3 and found[0].worst == 8.0
+  assert jolts.distance_m(found[0].lat, found[0].lon, 45.0, -93.0) < 3.0
+
+
+def test_file_round_trip_and_kml(tmp_path):
+  p = tmp_path / 'jolts.jsonl'
+  jolts.write_jolt(jolts.Jolt(45.0, -93.0, 90.0, 15.0, 7.25, 'd1'), p)
+  jolts.write_jolt(jolts.Jolt(45.00001, -93.0, 92.0, 14.0, 5.0, 'd2'), p)
+  with open(p, 'a') as f:
+    f.write('{"cut off by a power los')  # a half-written line is skipped
+  js = jolts.read_jolts(p)
+  assert len(js) == 2 and js[0]['peak'] == 7.2
+  kml = jolts.to_kml(jolts.spots(js))
+  assert '<coordinates>-93.000000,45.000005,0</coordinates>' in kml and 'felt on 2 drive(s)' in kml
