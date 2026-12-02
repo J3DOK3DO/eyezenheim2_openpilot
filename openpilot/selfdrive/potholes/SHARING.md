@@ -130,6 +130,27 @@ python -m openpilot.selfdrive.potholes.share now
 You should see `synced`, how many spots you share, and how many came from other commas. Your file `spots_<id>.json`
 now appears in the shared folder. It starts out tiny, because spots get added as your drives confirm them.
 
+## Report one yourself
+
+Know a pothole or speed bump the comma hasn't felt yet? Report it, and it warns you from your next drive:
+
+1. In Google Maps, long-press the spot. The coordinates show at the top, for example `45.012345, -93.012345`. Tap
+   them to copy.
+2. Over SSH on the comma, run:
+   ```
+   cd /data/openpilot
+   python -m openpilot.selfdrive.potholes.jolts report 45.012345 -93.012345
+   ```
+   - For a speed bump, add `--bump`.
+   - If it only matters one way (one side of a divided road), add `--heading 90`. Use 0 for north, 90 for east,
+     180 for south and 270 for west.
+   - Add `--note "by the school"` to remember what it is.
+3. Check it with `python -m openpilot.selfdrive.potholes.jolts reports`. Remove one with `unreport 2`, using its
+   number from that list.
+
+With sharing on, your report goes to the shared folder at the start of your next drive, unless it's within half a mile
+of where you park, and everyone else gets it on their next drive after that.
+
 ## Commands (on the comma)
 
 ```
