@@ -38,7 +38,7 @@ def main():
   sm = messaging.SubMaster(['gpsLocationExternal', 'carState'])
   detector = jolts.JoltDetector()
   track = jolts.Track()
-  own_spots = jolts.spots(jolts.read_jolts())  # the map as it was when this drive started
+  own_spots = jolts.spots(jolts.read_jolts()) + jolts.reported_spots()  # the map as this drive starts, and your reports
   sharing = params.get_bool("SharePotholes")
   sid = share.device_id() if sharing else None
   warner = jolts.Warner(own_spots + (share.load_shared(own_id=sid) if sharing else []))  # last drive's download

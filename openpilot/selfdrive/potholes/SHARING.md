@@ -137,9 +137,14 @@ cd /data/openpilot
 python -m openpilot.selfdrive.potholes.jolts list --min-drives 1   # everything your comma has felt
 python -m openpilot.selfdrive.potholes.jolts list                  # spots felt on 2+ drives (these warn)
 python -m openpilot.selfdrive.potholes.jolts export /data/media/0/potholes/spots.kml   # open in Google My Maps
+python -m openpilot.selfdrive.potholes.jolts report LAT LON        # report a pothole yourself (--bump: a speed bump;
+                                                                   #   --heading 90: only going east)
+python -m openpilot.selfdrive.potholes.jolts reports               # your reports; unreport N removes one
 python -m openpilot.selfdrive.potholes.share now                   # sync with the shared folder now
 python -m openpilot.selfdrive.potholes.share status                # what's been downloaded
 ```
+
+Your own reports warn from the next drive, with no need to hit them twice. They stay on your comma and aren't shared.
 
 The comma also syncs by itself at the start of each drive, in the background. The files are tiny, so a phone
 hotspot is fine.

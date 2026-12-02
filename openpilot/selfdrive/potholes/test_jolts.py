@@ -206,3 +206,22 @@ def test_speed_bumps_and_potholes_are_warned_about_separately():
   assert 2.5 <= hits[1][0] - hits[0][0] < 3.5
   hits = _drive_north(jolts.Warner([hole]), 45.0, speed=13.0, seconds=40.0, full=True)
   assert [(w.kind, w.count) for _, w in hits] == [('pothole', 1)]
+
+
+def test_your_own_reports_warn_right_away_either_way(tmp_path):
+  p = tmp_path / 'reported.jsonl'
+  m = 180 / math.pi / jolts.EARTH_R
+  jolts.add_report(45.0 + 300 * m, -93.0, 'pothole', path=p)
+  jolts.add_report(45.0 + 400 * m, -93.0, 'bump', bearing=0, note='Maple St', path=p)
+  found = jolts.reported_spots(p)
+  assert [s.kind for s in found] == ['pothole', 'bump'] and found[0].bearing is None
+  hits = _drive_north(jolts.Warner(found), 45.0, speed=13.0, seconds=40.0, full=True)  # never felt: warns anyway
+  assert [w.kind for _, w in hits] == ['pothole', 'bump']
+  # going the other way: the pothole (no heading given) still warns, the northbound-only bump doesn't
+  w = jolts.Warner(found)
+  south = []
+  for k in range(400):
+    south += w.update(45.0 + (700 - 1.3 * k) * m, -93.0, 180.0, 13.0, k * 0.1)
+  assert [x.kind for x in south] == ['pothole']
+  assert jolts.remove_report(2, p)['kind'] == 'bump' and len(jolts.read_reports(p)) == 1
+  assert jolts.remove_report(5, p) is None

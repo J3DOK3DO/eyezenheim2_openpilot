@@ -36,6 +36,9 @@ JOLTS_PATH = Path('/data/media/0/potholes/jolts.jsonl')
 # so a power cut doesn't lose it.
 ENDS_PATH = Path('/data/media/0/potholes/drive_ends.jsonl')
 LAST_FIX_PATH = Path('/data/media/0/potholes/last_fix.json')
+# spots you report yourself (`report LAT LON`): warned about from the next drive, no need to feel them twice. Kept on
+# the comma, never shared.
+REPORTED_PATH = Path('/data/media/0/potholes/reported.jsonl')
 MAX_FILE_BYTES = 20_000_000  # ~100k jolts: past this the oldest half goes
 HIGHPASS_TAU = 0.25  # s: slower than this (braking, turns, hills, gravity) isn't a jolt
 JOLT_MIN = 3.0  # m/s^2 of shake to count (normal road texture stays under ~1.5)
@@ -421,6 +424,39 @@ def to_kml(found: list[Spot]) -> str:
           '<name>Rough spots</name>' + ''.join(marks) + '</Document></kml>\n')
 
 
+def read_reports(path: Path = REPORTED_PATH) -> list[dict]:
+  return [d for d in read_jolts(path) if 'lat' in d and 'lon' in d]
+
+
+def add_report(lat: float, lon: float, kind: str = 'pothole', bearing: float | None = None, note: str = '',
+               path: Path = REPORTED_PATH) -> None:
+  path.parent.mkdir(parents=True, exist_ok=True)
+  with open(path, 'a') as f:
+    f.write(json.dumps({'lat': round(lat, 6), 'lon': round(lon, 6), 'kind': 'bump' if kind == 'bump' else 'pothole',
+                        'bearing': None if bearing is None else round(bearing) % 360, 'note': note}) + '\n')
+
+
+def remove_report(n: int, path: Path = REPORTED_PATH) -> dict | None:
+  """Remove the n-th report (1-based, as `reports` lists them); returns it, or None if there's no such one."""
+  reports = read_reports(path)
+  if not 1 <= n <= len(reports):
+    return None
+  gone = reports.pop(n - 1)
+  path.write_text(''.join(json.dumps(d) + '\n' for d in reports))
+  return gone
+
+
+def reported_spots(path: Path = REPORTED_PATH) -> list[Spot]:
+  """Your reports as spots that warn right away. Without a heading, they warn going either way."""
+  out = []
+  for d in read_reports(path):
+    s = Spot(float(d['lat']), float(d['lon']), d.get('bearing'))
+    s.drives = {'reported', 'reported:you'}  # counts as confirmed (WARN_MIN_DRIVES)
+    s.fixed_kind = d.get('kind', 'pothole')
+    out.append(s)
+  return out
+
+
 def main(argv: list[str] | None = None) -> None:
   ap = argparse.ArgumentParser(description="Rough spots (potholes, bumps) the comma felt on your drives.")
   sub = ap.add_subparsers(dest='cmd', required=True)
@@ -430,7 +466,34 @@ def main(argv: list[str] | None = None) -> None:
   ex.add_argument('out', type=Path)
   ex.add_argument('--min-drives', type=int, default=2)
   sub.add_parser('clear', help='delete every recorded jolt')
+  rp = sub.add_parser('report', help='report a pothole or speed bump yourself: warned about from the next drive')
+  rp.add_argument('lat', type=float)
+  rp.add_argument('lon', type=float)
+  rp.add_argument('--bump', action='store_true', help='a speed bump (default: a pothole)')
+  rp.add_argument('--heading', type=float, help='only going this way (degrees, 0 north, 90 east); default: either way')
+  rp.add_argument('--note', default='')
+  sub.add_parser('reports', help='list your reports')
+  ur = sub.add_parser('unreport', help='remove one of your reports (its number in `reports`)')
+  ur.add_argument('n', type=int)
   args = ap.parse_args(argv)
+  if args.cmd == 'report':
+    add_report(args.lat, args.lon, 'bump' if args.bump else 'pothole', args.heading, args.note)
+    print(f"reported a {'speed bump' if args.bump else 'pothole'} at {args.lat:.6f}, {args.lon:.6f}" +
+          (f", heading {args.heading:.0f}" if args.heading is not None else ", either way") +
+          ": warned about from the next drive")
+    return
+  if args.cmd == 'reports':
+    reports = read_reports()
+    print(f"{len(reports)} report(s)")
+    for i, d in enumerate(reports, 1):
+      head = f"heading {d['bearing']:3d}" if d.get('bearing') is not None else "either way "
+      print(f"{i:3d}. {'speed bump' if d.get('kind') == 'bump' else 'pothole   '}  {d['lat']:.6f}, {d['lon']:.6f}  {head}  " +
+            d.get('note', ''))
+    return
+  if args.cmd == 'unreport':
+    gone = remove_report(args.n)
+    print(f"removed {gone['lat']:.6f}, {gone['lon']:.6f}" if gone else f"no report {args.n} (see `reports`)")
+    return
   if args.cmd == 'clear':
     JOLTS_PATH.unlink(missing_ok=True)
     print("cleared")
