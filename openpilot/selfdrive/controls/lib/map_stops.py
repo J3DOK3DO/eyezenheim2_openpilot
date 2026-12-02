@@ -40,6 +40,9 @@ MY_STOP_ANGLE = 45.0  # deg between our heading there and the stop's bearing (no
 MY_STOP_ANGLE_ROAD = 60.0  # on a road from the map: a rough bearing is fine, but a cross street (90 deg) never matches
 MODEL_MIN_SPAN = 20.0  # m: a model path shorter than this isn't used
 OVERPASS_URL = 'https://overpass-api.de/api/interpreter'
+OVERPASS_MIRRORS = (OVERPASS_URL, 'https://overpass.private.coffee/api/interpreter',
+                    'https://overpass.kumi.systems/api/interpreter')  # tried in turn when one refuses or is down
+USER_AGENT = 'openpilot-fork map_stopsd (stop signs, cached per tile)'
 ROAD_RANK = {  # bigger number: bigger road
   'motorway': 9, 'trunk': 8, 'primary': 7, 'secondary': 6, 'tertiary': 5, 'unclassified': 3, 'residential': 3,
   'living_street': 2, 'service': 1,
@@ -88,6 +91,40 @@ def compact_tile(osm: dict) -> dict:
         tags.get('junction') == 'roundabout'
       ways.append([ROAD_RANK.get(tags.get('highway'), 0), oneway, [str(n) for n in el.get('nodes', [])]])
   return {'fetched': time.time(), 'nodes': nodes, 'ways': ways, 'stops': stops}
+
+
+def fetch_tile(tile: tuple[int, int], urls: tuple = OVERPASS_MIRRORS, timeout: float = 90.0, post=None) -> dict:
+  """Download a tile's roads and stops (compacted). Tries each Overpass server in turn; raises with every server's
+  error if none works. post(url, data, timeout, headers) -> (status, text) can be swapped in tests."""
+  if post is None:
+    import requests
+
+    def post(url, data, timeout, headers):
+      r = requests.post(url, data=data, timeout=timeout, headers=headers)
+      return r.status_code, r.text
+  errors = []
+  for url in urls:
+    try:
+      status, text = post(url, {'data': overpass_query(tile)}, timeout, {'User-Agent': USER_AGENT})
+      if status != 200:
+        errors.append(f"{url.split('/')[2]}: HTTP {status} {text.strip()[:120]}")
+        continue
+      return compact_tile(json.loads(text))
+    except Exception as e:
+      errors.append(f"{url.split('/')[2]}: {type(e).__name__}: {str(e)[:160]}")
+  raise OSError('; '.join(errors))
+
+
+def tiles_near(points: list[tuple[float, float]], edge: float = 0.003) -> list[tuple[int, int]]:
+  """The tiles the points are in, and the neighbouring ones when a point is within `edge` deg (~300 m) of one."""
+  out: list[tuple[int, int]] = []
+  for lat, lon in points:
+    for dlat in (-edge, 0.0, edge):
+      for dlon in (-edge, 0.0, edge):
+        t = tile_of(lat + dlat, lon + dlon)
+        if t not in out:
+          out.append(t)
+  return out
 
 
 def load_tile(tile: tuple[int, int], cache_dir: Path = CACHE_DIR) -> dict | None:
@@ -395,11 +432,39 @@ if __name__ == "__main__":
   add.add_argument('bearing', type=float, help="compass direction you drive when you stop there: 0 N, 90 E, 180 S, 270 W")
   add.add_argument('note', nargs='?', default='')
   sub.add_parser('list', help="list them (numbered), and the stops being learned")
+  pf = sub.add_parser('fetch', help="download the map tiles around your stops (or the given points) now")
+  pf.add_argument('points', nargs='*', type=float, help="LAT LON [LAT LON ...]; default: all your stops")
+  pf.add_argument('--force', action='store_true', help="download again even if cached")
   rm = sub.add_parser('remove', help="remove one of your stops by its number in the list")
   rm.add_argument('number', type=int)
   args = ap.parse_args()
   if args.cmd == 'add':
     add_my_stop(args.lat, args.lon, args.bearing, args.note)
+  if args.cmd == 'fetch':
+    if len(args.points) % 2:
+      raise SystemExit("give points as LAT LON pairs")
+    pts = list(zip(args.points[::2], args.points[1::2], strict=True)) or [(st['lat'], st['lon']) for st in load_my_stops()]
+    if not pts:
+      raise SystemExit("no stops yet: add some, or give LAT LON points")
+    tiles = tiles_near(pts)
+    print(f"{len(tiles)} tile(s) around {len(pts)} point(s), saved in {CACHE_DIR}")
+    ok = 0
+    for t in tiles:
+      if not args.force and not tile_stale(load_tile(t)):
+        print(f"  {t}: cached")
+        ok += 1
+        continue
+      try:
+        data = fetch_tile(t)
+        save_tile(t, data)
+        ok += 1
+        n_stop = sum(1 for v in data['stops'].values() if v['k'] == 'stop')
+        print(f"  {t}: {len(data['ways'])} roads, {n_stop} stop signs, {len(data['stops']) - n_stop} signals")
+      except OSError as e:
+        print(f"  {t}: FAILED: {e}")
+      time.sleep(2.0)  # be gentle with the free servers
+    print(f"{ok}/{len(tiles)} tiles ready" + ("" if ok == len(tiles) else ": paste the FAILED lines"))
+    raise SystemExit(0 if ok == len(tiles) else 1)
   if args.cmd == 'remove':
     stops = load_my_stops()
     if not 1 <= args.number <= len(stops):

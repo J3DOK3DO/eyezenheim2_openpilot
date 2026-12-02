@@ -44,7 +44,6 @@ class TileFetcher:
       self.wanted = tiles
 
   def _run(self) -> None:
-    import requests
     while True:
       with self.lock:
         todo = [t for t in self.wanted if ms.tile_stale(ms.load_tile(t))]
@@ -53,10 +52,7 @@ class TileFetcher:
         continue
       tile = todo[0]
       try:
-        r = requests.post(ms.OVERPASS_URL, data={'data': ms.overpass_query(tile)}, timeout=90,
-                          headers={'User-Agent': 'openpilot-fork map_stopsd (stop signs, cached per tile)'})
-        r.raise_for_status()
-        data = ms.compact_tile(r.json())
+        data = ms.fetch_tile(tile)  # tries the other Overpass servers when one refuses
         ms.save_tile(tile, data)
         cloudlog.info(f"map_stopsd: tile {tile}: {len(data['ways'])} roads, {len(data['stops'])} stops/signals")
         self.failures = 0

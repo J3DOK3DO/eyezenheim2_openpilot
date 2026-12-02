@@ -297,3 +297,30 @@ def test_rough_bearing_ok_on_a_mapped_road_but_still_picks_the_direction():
   for saved, found in ((0.0, True), (55.0, True), (85.0, False), (180.0, False)):
     rm.my_stops = [{'lat': lat0 + 100 / ms.M_PER_DEG_LAT, 'lon': lon0, 'bearing': saved, 'note': ''}]
     assert (rm._my_stop_on(path, 300.0, ms.MY_STOP_ANGLE_ROAD) is not None) == found, saved
+
+
+def test_fetch_tile_falls_back_to_another_server_and_reports_every_error():
+  import json as _json
+  import pytest
+  osm = {'elements': [{'type': 'node', 'id': 1, 'lat': 45.0, 'lon': -93.0, 'tags': {'highway': 'stop'}},
+                      {'type': 'node', 'id': 2, 'lat': 45.001, 'lon': -93.0},
+                      {'type': 'way', 'id': 9, 'nodes': [1, 2], 'tags': {'highway': 'residential'}}]}
+  calls = []
+
+  def post(url, data, timeout, headers):
+    calls.append(url)
+    assert 'User-Agent' in headers and 'way["highway"' in data['data']
+    return (429, 'rate limited') if 'overpass-api.de' in url else (200, _json.dumps(osm))
+  data = ms.fetch_tile((2250, -4650), post=post)
+  assert len(calls) == 2 and len(data['ways']) == 1 and data['stops']['1']['k'] == 'stop'
+
+  def down(url, data, timeout, headers):
+    raise ConnectionError("no route")
+  with pytest.raises(OSError, match="overpass-api.de: ConnectionError.*kumi"):
+    ms.fetch_tile((2250, -4650), post=down)
+
+
+def test_tiles_near_the_new_stops():
+  pts = [(45.006696, -93.017683), (45.009564, -93.001646)]
+  tiles = ms.tiles_near(pts)
+  assert (2250, -4651) in tiles and (2250, -4651) in tiles and len(set(tiles)) == len(tiles)
