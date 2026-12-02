@@ -176,6 +176,13 @@ sections:
     - type: param
       key: MapStopSigns
       equals: true
+  - key: RecordBrakingHabits
+    widget: toggle
+    title: Record My Braking
+    description: For each stop you make yourself on surface roads (openpilot's gas and brake off for the whole
+      approach, no car right in front), note where you let off the gas and start braking, how hard, the slope and
+      whether it was a stop sign or a light. Numbers only, no video, kept on the comma, to tune openpilot's stops to
+      how you drive. Rescues of a late openpilot stop and freeway driving are left out.
   - key: WetRoadsAuto
     widget: toggle
     title: Wet Roads Mode

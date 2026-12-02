@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Map stop signs: where's the next stop sign (and traffic signal) on our road? See controls/lib/map_stops.py.
 
-Runs onroad with MapStopSigns on; your own stops (map_stops.MY_STOPS_PATH) are reloaded when the file changes.
+Runs onroad with MapStopSigns or RecordBrakingHabits on; your own stops (map_stops.MY_STOPS_PATH) are reloaded when the file changes.
 Once a second: our GPS position and heading -> the cached OpenStreetMap roads around
 us -> MAP_STOP_PATH {"time", "stop_dist", "stop_sure", "node", "signal_dist"}, read by stop_line_assist.
 Tiles around us that aren't cached yet (or are a month old) are fetched from the Overpass API on a background thread,
@@ -21,6 +21,7 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib import map_stops as ms
 from openpilot.selfdrive.controls.lib import stop_learner as sl
+from openpilot.selfdrive.controls.lib import habit_recorder as hr
 
 TSR_SERVICE = 'customReservedRawData1'  # honda_objectd: header (version, tsr_code) + tracked objects
 
@@ -135,7 +136,7 @@ def learn_stop(sm, learner: sl.StopLearner, road_map, bearing: float | None) -> 
 
 def main():
   params = Params()
-  sm = messaging.SubMaster(['gpsLocationExternal', 'carState', 'radarState', 'modelV2', TSR_SERVICE])
+  sm = messaging.SubMaster(['gpsLocationExternal', 'carState', 'radarState', 'modelV2', 'carControl', TSR_SERVICE])
   learner = sl.StopLearner(drive=secrets.token_hex(4))  # one id per drive (map_stopsd runs onroad only)
   fetcher = TileFetcher()
   road_map: ms.RoadMap | None = None
@@ -143,13 +144,36 @@ def main():
   bearing: float | None = None
   mine_mtime = -1.0
   params_learn = params.get_bool("LearnStopSigns")
+  params_map = params.get_bool("MapStopSigns")
+  params_habits = params.get_bool("RecordBrakingHabits")
+  habits = hr.HabitRecorder(hr.append)
+  sign_t: float | None = None  # when the car's camera last saw a stop sign
   stopped_fix: tuple[float, float] | None = None
   next_report = 0.0
   next_t = time.monotonic()
   while True:
     sm.update(100)
     now = time.monotonic()
-    if sm.seen['carState'] and params_learn:
+    if sm.seen['carState'] and sm.updated['carState'] and params_habits:
+      cs, cc = sm['carState'], sm['carControl']
+      lead = sm['radarState'].leadOne if sm.seen['radarState'] else None
+      tsr = bytes(sm[TSR_SERVICE]) if sm.updated[TSR_SERVICE] else b''
+      if len(tsr) >= 2 and tsr[0] == sl.TSR_VERSION and tsr[1] == sl.TSR_STOP:
+        sign_t = now
+      gps = sm['gpsLocationExternal']
+      where = None
+      if sm.seen['gpsLocationExternal'] and gps.hasFix:
+        where = {'lat': round(gps.latitude, 6), 'lon': round(gps.longitude, 6),
+                 'bearing': None if bearing is None else round(bearing)}
+      ned = cc.orientationNED if sm.seen['carControl'] else []
+      try:
+        habits.update(now, cs.vEgo, cs.aEgo, bool(cs.brakePressed), bool(cs.gasPressed),
+                      bool(sm.seen['carControl'] and cc.longActive),
+                      bool(lead is not None and lead.present and lead.dRel < hr.QUEUE_M),
+                      float(ned[1]) if len(ned) == 3 else 0.0, sign_t, where)
+      except Exception:
+        cloudlog.exception("map_stopsd: recording a braking habit failed")
+    if sm.seen['carState'] and params_learn and params_map:
       lead = sm['radarState'].leadOne if sm.seen['radarState'] else None
       lead_close = bool(lead is not None and lead.present and lead.dRel < sl.LEAD_NEAR_M)
       tsr = bytes(sm[TSR_SERVICE]) if sm.updated[TSR_SERVICE] else None
@@ -170,9 +194,11 @@ def main():
     if now < next_t:
       continue
     params_learn = params.get_bool("LearnStopSigns")
+    params_habits = params.get_bool("RecordBrakingHabits")
+    params_map = params.get_bool("MapStopSigns")
     next_t = now + 1.0 / RATE
-    if not params.get_bool("MapStopSigns"):
-      continue
+    if not params_map:
+      continue  # running only to record your braking habits
     gps = sm['gpsLocationExternal']
     if not sm.seen['gpsLocationExternal'] or not gps.hasFix or gps.horizontalAccuracy > MAX_ACCURACY:
       continue

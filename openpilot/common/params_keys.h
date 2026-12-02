@@ -345,6 +345,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CaliforniaStop", {PERSISTENT | BACKUP, BOOL, "0"}},  // on: model's rolling stop at stop signs; off: camera-confirmed full stop
     {"MapStopSigns", {PERSISTENT | BACKUP, BOOL, "0"}},  // OpenStreetMap stop signs confirm stops and start slowing earlier (map_stopsd)
     {"LearnStopSigns", {PERSISTENT | BACKUP, BOOL, "1"}},  // a full stop after a camera stop sign, on 2 drives, becomes your own stop (map_stopsd)
+    {"RecordBrakingHabits", {PERSISTENT | BACKUP, BOOL, "1"}},  // note how you brake for stops on surface roads (habit_recorder, in map_stopsd)
     {"WetRoads", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"WetRoadsAuto", {PERSISTENT | BACKUP, BOOL, "1"}},  // the wipers turn on WetRoads
     {"BlindspotCam", {PERSISTENT | BACKUP, BOOL, "0"}},  // USB blind-spot camera test: run blindspotd while onroad

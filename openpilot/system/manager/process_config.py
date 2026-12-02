@@ -60,7 +60,7 @@ def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
   return True
 
 def map_stop_signs(started: bool, params: Params, CP: car.CarParams) -> bool:
-  return started and params.get_bool("MapStopSigns")
+  return started and (params.get_bool("MapStopSigns") or params.get_bool("RecordBrakingHabits"))
 
 def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started

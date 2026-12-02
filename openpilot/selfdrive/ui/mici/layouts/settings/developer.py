@@ -158,6 +158,10 @@ class DeveloperLayoutMici(NavScroller):
                                                            "camera sees a stop sign becomes one of your stops, and a wait first " +
                                                            "in line at a red light teaches where its line is (each after two " +
                                                            "drives). Your own braking counts too.")
+    self._habits_toggle = BigParamControl("record my braking", "RecordBrakingHabits",
+                                          description="For each stop you make yourself on surface roads (openpilot's " +
+                                                      "gas and brake off), note where you lift off and brake and how " +
+                                                      "hard. Numbers only, kept on the comma, to tune stops to you later.")
     self._upload_toggle = BigParamControl("dashcam upload", "BlindspotUpload",
                                           description="Upload the camera's drives to Google Drive when parked on home " +
                                                       "Wi-Fi (not a phone hotspot). Needs rclone set up: see the blindspot README.")
@@ -204,6 +208,7 @@ class DeveloperLayoutMici(NavScroller):
       self._stop_sign_toggle,
       self._map_stop_toggle,
       self._learn_stops_toggle,
+      self._habits_toggle,
       self._upload_toggle,
       self._lane_centering_toggle,
       self._lane_centering_pause_toggle,
@@ -231,6 +236,7 @@ class DeveloperLayoutMici(NavScroller):
       ("CaliforniaStop", self._stop_sign_toggle),
       ("MapStopSigns", self._map_stop_toggle),
       ("LearnStopSigns", self._learn_stops_toggle),
+      ("RecordBrakingHabits", self._habits_toggle),
       ("BlindspotUpload", self._upload_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
