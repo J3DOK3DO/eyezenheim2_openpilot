@@ -60,12 +60,11 @@ def brightness(jpeg: bytes) -> float:
   from PIL import Image
   img = Image.open(io.BytesIO(jpeg))
   img.draft('L', (80, 60))
-  img = img.convert('L').resize((40, 30))
-  px = list(img.getdata())
+  px = img.convert('L').resize((40, 30)).tobytes()
   return sum(px) / len(px)
 
 
-def grab(cam_info: dict, seconds: float = 1.5) -> list[bytes]:
+def grab(cam_info: dict, seconds: float = 3.0) -> list[bytes]:
   """A few frames from one camera (the recorder must not be using it)."""
   import usb1
   from openpilot.tools.blindspot.uvc_grab import Camera, FrameAssembler
@@ -80,7 +79,7 @@ def grab(cam_info: dict, seconds: float = 1.5) -> list[bytes]:
       ctx.handleEventsTimeout(tv=0.05)
   finally:
     cam.close()
-  return list(asm.frames[-5:])
+  return list(asm.frames[-5:])  # the last ones: a camera's first frames can be dark while its exposure settles
 
 
 def darkest(levels: dict[str, float]) -> str | None:
@@ -121,14 +120,23 @@ def main(argv: list[str] | None = None) -> None:
       sys.exit("the recorder is using the cameras: turn the car off (and sentry mode off) first")
     if len(found) < 2:
       sys.exit(f"{len(found)} camera(s) plugged in: nothing to tell apart")
-    levels = {}
+    levels, failed = {}, []
     for c in found:
       try:
         frames = grab(c)
-        levels[c['port']] = sum(brightness(f) for f in frames) / len(frames) if frames else 255.0
-        print(f"  port {c['port']}: brightness {levels[c['port']]:.0f}")
       except Exception as e:
-        print(f"  port {c['port']}: couldn't read it ({e})")
+        frames, why = [], str(e)
+      else:
+        why = "it sent no picture"
+      if not frames:
+        failed.append(c['port'])
+        print(f"  port {c['port']}: couldn't get a picture ({why})")
+        continue
+      levels[c['port']] = sum(brightness(f) for f in frames) / len(frames)
+      print(f"  port {c['port']}: brightness {levels[c['port']]:.0f} ({len(frames)} frames)")
+    if failed:
+      sys.exit("a camera sent no picture, so nothing was changed: check its cable (plugged straight into the hub, " +
+               "no adapter) and try again")
     port = darkest(levels)
     if port is None:
       sys.exit("no camera was clearly darker: cover the lens fully with your hand and try again")
