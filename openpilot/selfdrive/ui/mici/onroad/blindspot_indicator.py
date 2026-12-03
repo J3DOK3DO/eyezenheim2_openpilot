@@ -94,6 +94,22 @@ def classify(status: dict | None, now: float) -> tuple[str, str]:
   return RECORDING, ""
 
 
+CAM_LETTERS = (('left', 'L'), ('right', 'R'), ('rear', 'B'))  # B: back, so it isn't confused with R
+
+
+def camera_letters(status: dict | None) -> list[tuple[str, bool]]:
+  """With several cameras: (letter, working) for each, in L R B order. Working: a picture in the last NO_VIDEO_S."""
+  cams = (status or {}).get('cams')
+  if not isinstance(cams, dict):
+    return []
+  out = []
+  for role, letter in CAM_LETTERS:
+    if role in cams:
+      age = cams[role]
+      out.append((letter, age is not None and float(age) <= NO_VIDEO_S))
+  return out
+
+
 def camera_polygons(x: float, y: float, h: float) -> list[np.ndarray]:
   """Video camera: body and lens hood (triangle), top-left at (x, y), h tall. Screen coordinates."""
   body = np.array([(x, y + h * 0.15), (x + h * 0.95, y + h * 0.15), (x + h * 0.95, y + h * 0.85), (x, y + h * 0.85)])
@@ -213,10 +229,17 @@ class BlindspotIndicator:
       draw_polygon(screen, poly, color=rl.Color(0, 0, 0, 150))
     for poly in camera_polygons(x, y, ICON_H):
       draw_polygon(screen, poly, color=color)
+    tag_font = gui_app.font(FontWeight.BOLD)
+    tx = x + ICON_H * 1.6
+    if state != DONE:
+      # several cameras: a letter each beside the icon, green while that camera's picture is coming in, orange if not
+      for letter, working in camera_letters(self._status):
+        rl.draw_text_ex(tag_font, letter, rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
+        rl.draw_text_ex(tag_font, letter, rl.Vector2(tx, y), 18, 0, GREEN if working else WARN)
+        tx += 16
     if state != DONE and self._status and self._status.get('storage') == 'card':
       # "SD" beside the icon: recordings are going to the USB card, not the comma's own storage
-      tag_font = gui_app.font(FontWeight.BOLD)
-      tx = x + ICON_H * 1.6
+      tx += 4
       rl.draw_text_ex(tag_font, "SD", rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
       rl.draw_text_ex(tag_font, "SD", rl.Vector2(tx, y), 18, 0, rl.WHITE)
 

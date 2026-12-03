@@ -340,6 +340,13 @@ def main():
     ages = [now - sl.last_frame_t for sl in slots.values() if sl.last_frame_t is not None and sl.cam is not None]
     return frames, (min(ages) if ages else None), sum(sl.reconnects for sl in slots.values())
 
+  def cam_ages() -> dict[str, float | None] | None:
+    """Each named camera's last-frame age, for the screen's per-camera letters (None with one camera)."""
+    if not any(sl.role for sl in slots.values()):
+      return None
+    return {sl.role: (round(now - sl.last_frame_t, 1) if sl.cam is not None and sl.last_frame_t is not None else None)
+            for sl in slots.values() if sl.role}
+
   write_status('recording', 0, None, 0)
   try:
     while not stop:
@@ -438,7 +445,8 @@ def main():
         frames, age, reconnects = totals()
         streaming = any(sl.cam is not None for sl in slots.values())
         write_status('parked' if paused else 'recording' if streaming else 'reconnecting', frames, age, reconnects,
-                     storage='card' if on_card else 'internal', sentry=sentry and not car_on)
+                     storage='card' if on_card else 'internal', sentry=sentry and not car_on,
+                     cams=cam_ages())
         next_status = now + STATUS_EVERY
 
       if usb_error.is_set():

@@ -35,3 +35,12 @@ def test_parked_shows_no_icon():
   from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import PARKED
   st = {'state': 'parked', 'time': 100.0, 'frames': 10, 'last_frame_age': 0.1}
   assert classify(st, 100.5) == (PARKED, "")
+
+
+def test_a_letter_for_each_camera():
+  from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import camera_letters
+  assert camera_letters(None) == []
+  assert camera_letters({'state': 'recording'}) == []  # one camera: just the icon
+  status = {'cams': {'rear': 0.1, 'right': None, 'left': 9.0}}
+  assert camera_letters(status) == [('L', False), ('R', False), ('B', True)]
+  assert camera_letters({'cams': {'left': 0.0, 'right': 0.2}}) == [('L', True), ('R', True)]

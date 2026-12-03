@@ -309,11 +309,14 @@ def ensure_dht(jpeg: bytes) -> bytes:
 
 
 def write_status(state: str, frames: int, last_frame_age: float | None, reconnects: int, path: str = STATUS_PATH,
-                 storage: str = 'internal', video_s: float | None = None, sentry: bool = False) -> None:
+                 storage: str = 'internal', video_s: float | None = None, sentry: bool = False,
+                 cams: dict[str, float | None] | None = None) -> None:
   """Atomically publish the grabber's state: recording / reconnecting / done / failed, plus how fresh the video is
   and where recordings go (internal / card)."""
   data = {'state': state, 'time': time.monotonic(), 'frames': frames, 'last_frame_age': last_frame_age, 'reconnects': reconnects,
           'storage': storage, 'video_s': video_s, 'sentry': sentry}
+  if cams is not None:  # several cameras: each one's last-frame age (None: no picture yet), by role
+    data['cams'] = cams
   tmp = f"{path}.{os.getpid()}.tmp"
   try:
     with open(tmp, 'w') as f:
