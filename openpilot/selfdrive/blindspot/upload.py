@@ -2,7 +2,8 @@
 
 Set up once (see README, "Upload to Google Drive"): put rclone at RCLONE and its config, with a remote named REMOTE,
 at CONFIG. With both there, every drive's joined video is copied straight into <REMOTE>:<FOLDER>/, named for when the
-drive started: 2026-12-02_09-30-06.avi (several cameras: ..._left.avi, ..._rear.avi; over an hour: ..._2.avi). Nothing
+drive started: 2026-12-02_09-30-06.avi (several cameras: each drive in its own folder, 2026-12-02_09-30-06/, holding
+..._left.avi, ..._rear.avi, ..._right.avi; over an hour: ..._2.avi). Nothing
 else is uploaded. `flatten` turns folders uploaded the old way (one per drive) into the same named videos.
 To stop uploading, turn off the BlindspotUpload setting (developer settings or sunnylink), delete CONFIG, or put a
 file named `off` next to it.
@@ -116,14 +117,29 @@ def _rclone_opts(config: Path) -> list[str]:
           '--log-level', 'NOTICE']
 
 
+def drive_folder(rec_name: str, names: list[str]) -> str | None:
+  """With several cameras, a drive's videos go in their own folder, named like them without the camera
+  (2026-12-02_09-30-06/), so one drive is one download; a single camera's video goes straight into FOLDER."""
+  if not any(VIDEO.match(n) and VIDEO.match(n).group(1) for n in names):
+    return None
+  m = _STARTED.search(rec_name)
+  if not m:
+    return f"undated_{rec_name}"  # not rec_..., which `flatten` would take for an old-style folder
+  return video_name(rec_name, 'drive_000000.avi').removesuffix('.avi')
+
+
 def rclone_commands(rec_dir: Path, rclone: Path = RCLONE, config: Path = CONFIG, remote: str = REMOTE,
                     folder: str = FOLDER) -> list[list[str]]:
-  """One `rclone copyto` per joined video, into the folder itself under its date-and-time name (copyto skips a file
-  that's already there with the same size, so a folder cut off midway only sends what's missing)."""
+  """One `rclone copyto` per joined video under its date-and-time name: several cameras into the drive's own folder,
+  one camera straight into FOLDER (copyto skips a file that's already there with the same size, so a folder cut off
+  midway only sends what's missing)."""
   out = []
-  for v in videos(rec_dir):
+  vids = videos(rec_dir)
+  sub = drive_folder(rec_dir.name, [v.name for v in vids])
+  base = f'{remote}:{folder}/{sub}' if sub else f'{remote}:{folder}'
+  for v in vids:
     name = video_name(rec_dir.name, v.name)
-    out.append([str(rclone), 'copyto', str(v), f'{remote}:{folder}/{name}', '--drive-chunk-size', '32M']
+    out.append([str(rclone), 'copyto', str(v), f'{base}/{name}', '--drive-chunk-size', '32M']
                + _rclone_opts(config))
   return out
 

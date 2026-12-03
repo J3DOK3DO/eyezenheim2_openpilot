@@ -149,8 +149,15 @@ def test_only_the_joined_videos_go_up_one_command_each(tmp_path):
   d = _rec(tmp_path, "rec_00000005--20261202_080311",
            ("drive_080311_left.avi", "drive_080311_rear.avi", "drive_080311.json", "0000_080311.avi.partial"))
   cmds = upload.rclone_commands(d)
-  assert [c[3] for c in cmds] == ["gdrive:comma-dashcam/2026-12-02_08-03-11_left.avi",
-                                  "gdrive:comma-dashcam/2026-12-02_08-03-11_rear.avi"]
+  assert [c[3] for c in cmds] == ["gdrive:comma-dashcam/2026-12-02_08-03-11/2026-12-02_08-03-11_left.avi",
+                                  "gdrive:comma-dashcam/2026-12-02_08-03-11/2026-12-02_08-03-11_rear.avi"]
+
+
+def test_one_camera_goes_straight_into_the_folder(tmp_path):
+  d = _rec(tmp_path, "rec_00000005--20261202_080311", ("drive_080311.avi", "drive_080311_2.avi"))
+  assert [c[3] for c in upload.rclone_commands(d)] == ["gdrive:comma-dashcam/2026-12-02_08-03-11.avi",
+                                                       "gdrive:comma-dashcam/2026-12-02_08-03-11_2.avi"]
+  assert upload.drive_folder("rec_00000003--unsynced", ["drive_000102_left.avi"]) == "undated_rec_00000003--unsynced"
 
 
 def test_a_folder_is_marked_only_when_every_video_went_up(tmp_path):
