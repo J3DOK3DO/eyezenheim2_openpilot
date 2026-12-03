@@ -105,3 +105,12 @@ def test_hub_reset_only_when_every_camera_is_stuck():
 
 def test_reset_hub_needs_the_hub_in_sysfs(tmp_path):
   assert not b.reset_hub('3-1', sys_usb=tmp_path)
+
+
+def test_raise_usbfs_memory_leaves_a_high_or_no_cap(tmp_path):
+  cap = tmp_path / 'usbfs_memory_mb'
+  cap.write_text('0\n')
+  assert b.raise_usbfs_memory(str(cap)) == 0  # no cap: left alone
+  cap.write_text('512\n')
+  assert b.raise_usbfs_memory(str(cap)) == 512
+  assert b.raise_usbfs_memory(str(tmp_path / 'missing')) is None
