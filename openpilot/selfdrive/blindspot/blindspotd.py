@@ -83,6 +83,11 @@ SENTRY_VOLTAGE_TAU = 30.0  # s: the battery reading bounces ~0.15 V with the loa
 SENTRY_MAX_S = 12 * 3600  # sentry mode stops after this long with the car off
 SENTRY_FOLDER_S = 3600  # with the car off, a new recording folder (and file) every hour, the last one joined in the background
 NO_FRAME_REOPEN = 3.0  # s without a frame from an open camera: treat it as gone and reopen it
+# Every camera failing at once (LIBUSB_ERROR_IO on submit, all together, again on every reopen) is the hub's USB 2 side
+# stuck, not the cameras: resetting each camera doesn't help, only a reboot did. Disconnecting and reconnecting the hub
+# they share (its USB 2 half only: the card and the chestnut on its USB 3 half stay) does what the reboot did.
+HUB_RESET_STREAK = 4  # each camera this many failures in a row (its own reset, at 3, didn't help)
+HUB_RESET_EVERY = 60.0  # s: at most this often, so a hub that won't come back isn't hammered
 
 
 def find_usb_node(vid: int, pid: int, sys_usb: Path = Path('/sys/bus/usb/devices')) -> str | None:
@@ -97,6 +102,44 @@ def find_usb_node(vid: int, pid: int, sys_usb: Path = Path('/sys/bus/usb/devices
   except OSError:
     pass
   return None
+
+
+def common_hub(ports: list[str]) -> str | None:
+  """The USB hub every one of these cameras hangs off (its sysfs name), the nearest one: '3-1' for 3-1.3, 3-1.4.2 and
+  3-1.4.3. None if they're on different buses or one is plugged straight into the comma (no hub to reset)."""
+  paths = []
+  for port in ports:
+    bus, _, chain = port.partition('-')
+    if not bus.isdigit() or not chain or not all(p.isdigit() for p in chain.split('.')):
+      return None
+    paths.append((bus, chain.split('.')))
+  if not paths or len({bus for bus, _ in paths}) != 1:
+    return None
+  common = []
+  for parts in zip(*(chain for _, chain in paths), strict=False):  # stops at the shortest
+    if len(set(parts)) != 1:
+      break
+    common.append(parts[0])
+  common = common[:min(len(chain) for _, chain in paths) - 1]  # a hub above every camera, never a camera itself
+  return f"{paths[0][0]}-{'.'.join(common)}" if common else None
+
+
+def all_cameras_stuck(slots) -> bool:
+  """Two or more cameras, every one closed and failing HUB_RESET_STREAK times in a row: the hub, not a camera."""
+  return len(slots) > 1 and all(sl.cam is None and sl.fail_streak >= HUB_RESET_STREAK for sl in slots.values())
+
+
+def reset_hub(hub: str, sys_usb: Path = Path('/sys/bus/usb/devices')) -> bool:
+  """Disconnect the hub and connect it again, like unplugging it: everything on it comes back with new device numbers
+  (the camera scan picks them up by port). Needs root for sysfs, as open_node does for the usbfs nodes."""
+  auth = sys_usb / hub / 'authorized'
+  if not auth.exists():
+    return False
+  cmd = f"echo 0 > {auth} && sleep 1 && echo 1 > {auth}"
+  try:
+    return subprocess.run(['sudo', '-n', 'sh', '-c', cmd], check=False, timeout=10, capture_output=True).returncode == 0
+  except subprocess.TimeoutExpired:
+    return False
 
 
 def reopen_delay(streak: int) -> float:
@@ -336,6 +379,7 @@ def main():
   sentry_rearmed = False  # BlindspotSentryStopped cleared for this drive
   rec_started = 0.0
   park_since: float | None = None
+  last_hub_reset = -HUB_RESET_EVERY
   moved = False  # the car has driven since the last save: Park right after starting it isn't the end of a drive
   paused = False  # in park and this drive's video saved: wait for the next drive
   unsaved = False  # something recorded since the last save
@@ -407,6 +451,20 @@ def main():
               slots[r] = CamSlot(r, port)
           cloudlog.info("blindspotd: cameras " + ", ".join(f"{r or 'only'}: {p}" for r, p in sorted(roles.items(), key=str)))
         cam_info = found
+
+      if all_cameras_stuck(slots) and now - last_hub_reset >= HUB_RESET_EVERY:
+        last_hub_reset = now
+        hub = common_hub([sl.port for sl in slots.values()])
+        if hub is None:
+          cloudlog.warning("blindspotd: every camera stuck, but they share no hub to reset")
+        else:
+          for sl in slots.values():
+            sl.close_cam()
+          ok = reset_hub(hub)
+          cloudlog.warning(f"blindspotd: every camera stuck, reconnected the hub {hub}" if ok else
+                           f"blindspotd: every camera stuck, couldn't reconnect the hub {hub}")
+          next_cams = 0.0  # look for the cameras again right away: they're back with new device numbers
+          now = time.monotonic()
 
       sm.update(0)
       car_on = not sm.seen['deviceState'] or sm['deviceState'].started

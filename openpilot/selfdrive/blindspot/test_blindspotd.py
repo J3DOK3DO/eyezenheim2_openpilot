@@ -81,3 +81,27 @@ def test_preview_keeps_the_cameras_shape():
   assert b.preview_size((1920, 1080)) == (320, 180) and b.preview_size((1280, 720)) == (320, 180)
   assert b.preview_size((640, 480)) == (320, 240)
   assert b.preview_size(None) == b.PREVIEW_SIZE
+
+
+def test_common_hub_is_the_nearest_hub_above_every_camera():
+  assert b.common_hub(['3-1.3', '3-1.4.2', '3-1.4.3']) == '3-1'
+  assert b.common_hub(['3-1.4.2', '3-1.4.3']) == '3-1.4'
+  assert b.common_hub(['3-1', '3-1.4.2']) is None  # one straight on the comma's port: no hub above both
+  assert b.common_hub(['3-1.3', '4-1.2']) is None  # different buses
+  assert b.common_hub(['3-1.3', 'x; reboot']) is None
+  assert b.common_hub([]) is None
+
+
+def test_hub_reset_only_when_every_camera_is_stuck():
+  slots = {r: b.CamSlot(r, p) for r, p in (('left', '3-1.3'), ('right', '3-1.4.2'), ('rear', '3-1.4.3'))}
+  assert not b.all_cameras_stuck(slots)
+  for sl in slots.values():
+    sl.fail_streak = b.HUB_RESET_STREAK
+  assert b.all_cameras_stuck(slots)
+  slots['right'].cam = object()  # one still streaming: it's not the hub
+  assert not b.all_cameras_stuck(slots)
+  assert not b.all_cameras_stuck({'left': slots['left']})  # one camera: its own reset handles it
+
+
+def test_reset_hub_needs_the_hub_in_sysfs(tmp_path):
+  assert not b.reset_hub('3-1', sys_usb=tmp_path)
