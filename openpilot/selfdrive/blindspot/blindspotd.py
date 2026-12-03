@@ -40,6 +40,9 @@ from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssemb
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'  # the left camera (or the only one), mirrored
 RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera, while signalling right
+# holding 30 fps in the dark (AE priority 0) left these cameras' pictures black, so let the frame rate drop to
+# brighten them (set explicitly: cameras on a powered hub keep the old setting across a reboot)
+STEADY_FPS = False
 REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after flashing the high beams
 # Honda STALK_STATUS (0x374, opendbc _honda_common.dbc): byte 5 bit 5 HIGH_BEAM_FLASH (stalk pulled)
 STALK_STATUS = 884
@@ -492,9 +495,9 @@ def main():
             # and the first one to start took a 2400 B slot, squeezing the other onto a tiny one (~10 fps each).
             # One camera: what it asks for, and while sessions die right away, every other try the small packets.
             cap = SAFE_PACKET if len(slots) > 1 else packet_cap(sl.fail_streak)
-            # hold the frame rate in the dark: night drives at a smooth 30 fps, a bit darker, not a bright 10 fps
+            # auto-exposure priority set back to 1 (STEADY_FPS): a slower frame rate in the dark, but a picture
             sl.cam = Camera(usb1, ctx, info['vid'], info['pid'], sl.sizes, FPS, sl.asm, verbose=False,
-                            max_packet=cap, where=(info['bus'], info['dev']), steady_fps=True)
+                            max_packet=cap, where=(info['bus'], info['dev']), steady_fps=STEADY_FPS)
             sl.cam.start()
             if sl.cam.size != sl.size:
               if sl.video is not None:  # another size mid-drive (a different camera plugged in): a new recording

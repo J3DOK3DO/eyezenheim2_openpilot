@@ -176,4 +176,5 @@ def test_finds_every_webcam_with_its_port(tmp_path):
 def test_hold_the_frame_rate_in_the_dark():
   from openpilot.tools.blindspot.uvc_grab import steady_fps_request
   assert steady_fps_request(1, 1 << 2 | 1 << 11, 0) == (0x03 << 8, (1 << 8) | 0, bytes([0]))  # AE priority off
+  assert steady_fps_request(1, 1 << 2, 0, hold=False)[2] == bytes([1])  # set back: the frame rate may drop again
   assert steady_fps_request(1, 1 << 11, 0) is None  # a camera without the control: nothing sent

@@ -70,12 +70,13 @@ CT_ZOOM_BIT, CT_PANTILT_BIT = 9, 11
 CT_AE_PRIORITY, CT_AE_PRIORITY_BIT = 0x03, 2
 
 
-def steady_fps_request(terminal: int, controls: int, vc_if: int) -> tuple[int, int, bytes] | None:
-  """The SET_CUR that holds the frame rate in the dark (auto-exposure priority 0), or None if the camera has no such
-  control."""
+def steady_fps_request(terminal: int, controls: int, vc_if: int, hold: bool = True) -> tuple[int, int, bytes] | None:
+  """The SET_CUR for auto-exposure priority: hold the frame rate in the dark (0; on some cameras that leaves the
+  picture black), or let it drop to brighten the picture (1, the usual default). None if the camera has no such
+  control. Cameras on a powered hub keep it across a comma reboot, so the recorder always sets it."""
   if not controls >> CT_AE_PRIORITY_BIT & 1:
     return None
-  return (CT_AE_PRIORITY << 8, (terminal << 8) | vc_if, bytes([0]))
+  return (CT_AE_PRIORITY << 8, (terminal << 8) | vc_if, bytes([0 if hold else 1]))
 
 
 def camera_terminal(extra: bytes) -> tuple[int, int] | None:
@@ -344,14 +345,14 @@ class Camera:
   """One open session with the camera: descriptors, probe/commit, streaming transfers feeding a FrameAssembler."""
   def __init__(self, usb1, ctx, vid: int, pid: int, size, fps: int, asm: FrameAssembler, verbose: bool,
                max_packet: int | None = None, recenter: bool = True, quality: int | None = None,
-               steady_fps: bool = False,
+               steady_fps: bool | None = None,
                where: tuple[int, int] | None = None):
     """size: (w, h), or several in order of preference: the first one the camera offers is used (self.size).
     where: (bus, device number) to open that one camera, when several of the same model are plugged in."""
     self.usb1, self.ctx, self.asm = usb1, ctx, asm
     self.max_packet = max_packet
     self.packet: int | None = None
-    self.steady_fps = steady_fps  # hold the frame rate in the dark (auto-exposure priority 0)
+    self.steady_fps = steady_fps  # True: hold the frame rate in the dark (AE priority 0); False: set it back (1); None: leave it
     self.steady: bool | None = None  # whether it took
     self.recenter = recenter  # a gimbal camera (OBSBOT): point it straight ahead on every open
     self.quality = quality  # MJPEG compression quality to ask for (0..10000), None: the camera's own
@@ -412,18 +413,18 @@ class Camera:
         self.claimed.append(intf)
     if self.recenter and vc_if is not None and terminal is not None:
       self._recenter(vc_if, terminal, verbose)
-    if self.steady_fps and vc_if is not None and terminal is not None:
-      req = steady_fps_request(terminal[0], terminal[1], vc_if)
+    if self.steady_fps is not None and vc_if is not None and terminal is not None:
+      req = steady_fps_request(terminal[0], terminal[1], vc_if, hold=self.steady_fps)
       try:
         if req is not None:
           self.handle.controlWrite(REQ_OUT, SET_CUR, req[0], req[1], req[2], TIMEOUT_MS)
-        self.steady = req is not None
+        self.steady = req is not None and self.steady_fps
       except Exception as e:
         self.steady = False
         if verbose:
           print(f"hold the frame rate in the dark: refused ({e})")
       if verbose:
-        print(f"hold the frame rate in the dark: {'on' if self.steady else 'not offered by this camera'}")
+        print(f"hold the frame rate in the dark: {'on' if self.steady else 'off' if req else 'not offered by this camera'}")
     h.setInterfaceAltSetting(self.vs_if, 0)
     cur = h.controlRead(REQ_IN, GET_CUR, VS_PROBE << 8, self.vs_if, 48, TIMEOUT_MS)
     probe = build_probe(bytes(cur), fmt_index, frames[size], round(1e7 / fps), self.quality)
@@ -607,7 +608,7 @@ def main():
         try:
           cam = Camera(usb1, ctx, vid, pid, size, args.fps, asm, verbose=(reconnects == 0 and down_since is None),
                        max_packet=args.max_packet or packet_cap(quick_drops), quality=args.quality,
-                       steady_fps=args.steady_fps)
+                       steady_fps=True if args.steady_fps else None)
           cam.start()
           opened_t = time.monotonic()
           if down_since is not None:
