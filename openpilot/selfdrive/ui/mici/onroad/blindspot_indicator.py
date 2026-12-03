@@ -28,7 +28,8 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 STATUS_PATH = '/dev/shm/blindspot_status.json'
 SAVE_STATUS_PATH = '/dev/shm/blindspot_stitch.json'  # stitch.STATUS_PATH
-PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'
+PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'  # the left camera (or the only one)
+RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera, while signalling right
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter
 PREVIEW_STALE_S = 1.0  # no new preview frame for this long: don't show a frozen picture
 INSET_SIZE = (120, 90)  # the small view on screen: clear of the speed above and the PRNDL and gauge row to the right
@@ -101,7 +102,8 @@ def camera_polygons(x: float, y: float, h: float) -> list[np.ndarray]:
 
 
 class BlindspotIndicator:
-  def __init__(self):
+  def __init__(self, preview_path: str = PREVIEW_PATH):
+    self._preview_path = preview_path
     self._checked = 0.0
     self._status: dict | None = None
     self._save_status: dict | None = None
@@ -130,7 +132,7 @@ class BlindspotIndicator:
     if now - self._preview_checked >= 1 / 15:
       self._preview_checked = now
       try:
-        with open(PREVIEW_PATH, 'rb') as f:
+        with open(self._preview_path, 'rb') as f:
           data = f.read()
         w, h, counter = PREVIEW_HEADER.unpack_from(data)
         pixels = data[PREVIEW_HEADER.size:]

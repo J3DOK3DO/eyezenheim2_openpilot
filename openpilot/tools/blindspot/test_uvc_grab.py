@@ -152,3 +152,22 @@ def test_asking_for_compression_quality():
   p = build_probe(base, 1, 4, 333333, quality=10000)
   assert probe_quality(p) == 10000 and p[0] == 1 | 0x08  # bmHint: frame interval and quality
   assert probe_quality(build_probe(base, 1, 4, 333333, quality=99999)) == 10000
+
+
+def test_finds_every_webcam_with_its_port(tmp_path):
+  from openpilot.tools.blindspot.uvc_grab import find_uvc_cameras
+
+  def dev(name, vid, pid, classes, bus, devnum):
+    d = tmp_path / name
+    d.mkdir()
+    for k, v in (('idVendor', vid), ('idProduct', pid), ('busnum', str(bus)), ('devnum', str(devnum))):
+      (d / k).write_text(v + '\n')
+    for i, c in enumerate(classes):
+      (tmp_path / f'{name}:1.{i}').mkdir()
+      (tmp_path / f'{name}:1.{i}' / 'bInterfaceClass').write_text(c + '\n')
+  dev('3-1.1', '0bda', '9210', ['08'], 3, 4)  # the card reader
+  dev('3-1.2', '1bcf', '2284', ['0e', '0e'], 3, 5)  # two cameras, the same model
+  dev('3-1.3', '1bcf', '2284', ['0e', '0e'], 3, 7)
+  got = find_uvc_cameras(tmp_path)
+  assert [(c['port'], c['bus'], c['dev']) for c in got] == [('3-1.2', 3, 5), ('3-1.3', 3, 7)]
+  assert find_uvc_cameras(tmp_path / 'nothing') == []

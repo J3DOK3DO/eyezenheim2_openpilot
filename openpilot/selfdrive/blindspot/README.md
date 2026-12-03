@@ -20,6 +20,26 @@ drive_152948.json, which says when each camera started. On a PC, `python tools/b
 lines them up and puts them side by side in one MP4 (left | rear | right, or `--layout grid`; needs ffmpeg). That
 re-encodes, so it isn't done on the comma. Single-camera folders join as before.
 
+## Two or three cameras
+
+With one camera plugged in, it records as always (`drive_<time>.avi`). With two or more, each records its own video
+(`drive_<time>_left.avi`, `_right.avi`, `_rear.avi`), all in the same recording. The side cameras record at 720p, the
+rear at 1080p if it can. The left blinker shows the left camera full screen, and the right blinker the right one.
+
+Cameras of the same model look alike, so each one is known by the USB port it's plugged into. Tell them apart once,
+with the car off and sentry mode off (so the recorder isn't using them):
+
+```
+cd /data/openpilot
+python -m openpilot.selfdrive.blindspot.cameras list            # what's plugged in, and which is which
+python -m openpilot.selfdrive.blindspot.cameras identify left   # cover the LEFT camera with your hand first
+```
+
+`identify` grabs a second of video from each camera, and the dark one is the covered one. With two cameras, the other
+one becomes the right. Until then, they're named in port order, which may be the wrong way round. If you move a
+camera to another port, run `identify` again. `cameras set right 3-1.3` sets one by its port, and `cameras clear`
+forgets them all.
+
 ## Upload to Google Drive
 
 Once set up, every drive's joined video (drive_*.avi, plus drive_*.json with several cameras; nothing else) is

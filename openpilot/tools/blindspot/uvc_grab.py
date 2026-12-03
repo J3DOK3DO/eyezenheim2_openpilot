@@ -129,6 +129,27 @@ def find_uvc_camera(sys_usb=None) -> tuple[int, int] | None:
   return None
 
 
+def find_uvc_cameras(sys_usb=None) -> list[dict]:
+  """Every USB webcam plugged in: {'port', 'vid', 'pid', 'bus', 'dev'}, by port. The port (sysfs name, e.g. 3-1.2:
+  bus 3, hub port 1, its port 2) stays the same for a camera left in the same socket, so it tells two cameras of the
+  same model apart; bus/dev change on every reconnect."""
+  from pathlib import Path
+  root = Path(sys_usb or '/sys/bus/usb/devices')
+  out = []
+  try:
+    devs = sorted(d for d in root.iterdir() if ':' not in d.name)
+  except OSError:
+    return out
+  for d in devs:
+    try:
+      if any((i / 'bInterfaceClass').read_text().strip() == '0e' for i in root.glob(f'{d.name}:*')):
+        out.append({'port': d.name, 'vid': int((d / 'idVendor').read_text(), 16), 'pid': int((d / 'idProduct').read_text(), 16),
+                    'bus': int((d / 'busnum').read_text()), 'dev': int((d / 'devnum').read_text())})
+    except (OSError, ValueError):
+      continue
+  return out
+
+
 def recorder_running(proc=None) -> bool:
   """blindspotd is running (onroad, or sentry mode): it has the camera, and two users knock each other off."""
   from pathlib import Path
@@ -294,17 +315,30 @@ def write_status(state: str, frames: int, last_frame_age: float | None, reconnec
 # ---------------------------------------------------------------- camera
 
 
+def open_device(ctx, where: tuple[int, int]):
+  """A handle on the USB device at (bus, device number), or None."""
+  handle = None
+  for d in ctx.getDeviceIterator(skip_on_error=True):
+    if handle is None and (d.getBusNumber(), d.getDeviceAddress()) == tuple(where):
+      handle = d.open()
+    elif hasattr(d, 'close'):  # older python-libusb1 has no close(): it's freed when collected
+      d.close()
+  return handle
+
+
 class Camera:
   """One open session with the camera: descriptors, probe/commit, streaming transfers feeding a FrameAssembler."""
   def __init__(self, usb1, ctx, vid: int, pid: int, size, fps: int, asm: FrameAssembler, verbose: bool,
-               max_packet: int | None = None, recenter: bool = True, quality: int | None = None):
-    """size: (w, h), or several in order of preference: the first one the camera offers is used (self.size)."""
+               max_packet: int | None = None, recenter: bool = True, quality: int | None = None,
+               where: tuple[int, int] | None = None):
+    """size: (w, h), or several in order of preference: the first one the camera offers is used (self.size).
+    where: (bus, device number) to open that one camera, when several of the same model are plugged in."""
     self.usb1, self.ctx, self.asm = usb1, ctx, asm
     self.max_packet = max_packet
     self.recenter = recenter  # a gimbal camera (OBSBOT): point it straight ahead on every open
     self.quality = quality  # MJPEG compression quality to ask for (0..10000), None: the camera's own
     self.size: tuple[int, int] | None = None
-    self.handle = ctx.openByVendorIDAndProductID(vid, pid)
+    self.handle = open_device(ctx, where) if where is not None else ctx.openByVendorIDAndProductID(vid, pid)
     if self.handle is None:
       raise LookupError(f"camera {vid:04x}:{pid:04x} not found or not accessible (run with sudo)")
     self.transfers: list = []

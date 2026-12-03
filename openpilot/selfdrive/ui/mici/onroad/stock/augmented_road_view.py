@@ -6,7 +6,7 @@ from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
-from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import BlindspotIndicator
+from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import RIGHT_PREVIEW_PATH, BlindspotIndicator
 from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
@@ -183,6 +183,7 @@ class AugmentedRoadView(CameraView):
 
     self._navigation = NavigationPanel()
     self._blindspot_indicator = BlindspotIndicator()  # side camera view, as on the car view
+    self._right_view = BlindspotIndicator(RIGHT_PREVIEW_PATH)  # the right side camera, while signalling right
     self._model_renderer = ModelRenderer()
     self._hud_renderer = HudRenderer()
     self._long_indicator = LongIndicator()
@@ -285,6 +286,9 @@ class AugmentedRoadView(CameraView):
     view = self._blindspot_indicator.view_mode(ui_state.params)
     left = view == 1 and ui_state.sm['carState'].leftBlinker
     self._blindspot_indicator.render_view(self._content_rect, view == 2 or left, full=left)
+    # a right side camera (two or more cameras): full screen while signalling right; shown only while it's fresh
+    right = view in (1, 2) and ui_state.sm['carState'].rightBlinker
+    self._right_view.render_view(self._content_rect, right, full=True)
     self._pothole_sign.hidden = alert_to_render is not None
     self._pothole_sign.render(self._content_rect)
     self._alert_renderer.render(self._content_rect)

@@ -32,16 +32,19 @@ from openpilot.selfdrive.blindspot import storage
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 from openpilot.selfdrive.blindspot import stitch
 from openpilot.selfdrive.blindspot import upload
-from openpilot.tools.blindspot.uvc_grab import (DEFAULT_VID_PID, Camera, FrameAssembler, ensure_dht, find_uvc_camera, packet_cap,
-                                                write_status)
+from openpilot.selfdrive.blindspot import cameras
+from openpilot.tools.blindspot.uvc_grab import Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap, write_status
 
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
-PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'
+PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'  # the left camera (or the only one), mirrored
+RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera, while signalling right
+CAMS_CHECK_EVERY = 5.0  # s between looks at which cameras are plugged in
 ACTIVE_S = 10.0  # joining skips a folder with a file written this recently: a recording still going (30 fps = 0.03 s)
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
 PREVIEW_SIZE = (320, 240)  # big enough to fill the driving screen on the blinker (at 16:9: 320x180)
 # the biggest the camera offers of these: 1080p for the dashcam (plates, signs), else 720p, else 480p
 SIZES, FPS = ((1920, 1080), (1280, 720), (640, 480)), 30  # 30 fps: smooth like normal video (10 looked choppy)
+SIDE_SIZES = ((1280, 720), (640, 480))  # the side cameras: 720p, so three cameras share the hub's USB (the rear: SIZES)
 RECORD_FPS = 2.0  # frames mode
 VIDEO_SEGMENT = 60.0  # s per .avi file: a power cut loses at most the end of one file's index
 VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
@@ -216,14 +219,67 @@ def card_busy(proc: subprocess.Popen | None) -> bool:
   return (proc is not None and proc.poll() is None) or stitch.stitch_running()
 
 
+class CamSlot:
+  """One camera's side of the recording: its session (open, reconnect back-off), its frames, its video file."""
+  def __init__(self, role: str | None, port: str):
+    self.role, self.port = role, port  # role None: the only camera (unnamed files, as always)
+    self.asm = FrameAssembler()
+    self.cam = None
+    self.size: tuple[int, int] | None = None
+    self.seen = self.total = self.reconnects = 0
+    self.last_frame_t: float | None = None
+    self.cam_opened_t = 0.0
+    self.fail_streak, self.next_open = 0, 0.0
+    self.video: MjpegAviWriter | None = None
+    self.video_seg, self.next_video, self.video_end = 0, 0.0, 0.0
+    self.video_frame = b''
+    self.frame: bytes | None = None  # the newest one
+    self.started_dir: Path | None = None  # the recording its <role>_start.txt was written in
+    self.recorded = 0
+
+  @property
+  def prefix(self) -> str:
+    return f"{self.role}_" if self.role else ""
+
+  @property
+  def sizes(self):
+    return SIDE_SIZES if self.role in ('left', 'right') else SIZES
+
+  def close_video(self) -> None:
+    if self.video is not None:
+      try:
+        self.video.close()
+      except OSError:
+        pass
+      self.video = None
+
+  def close_cam(self) -> None:
+    if self.cam is not None:
+      try:
+        self.cam.close()
+      except Exception:
+        pass
+      self.cam = None
+    self.asm.buf, self.asm.fid = bytearray(), None
+
+
+def open_node(bus: int, dev: int) -> bool:
+  """Make one camera's usbfs node readable by this (non-root) process. It's a new node after every reconnect."""
+  node = f"/dev/bus/usb/{bus:03d}/{dev:03d}"
+  if not os.path.exists(node):
+    return False
+  if not os.access(node, os.R_OK | os.W_OK):
+    subprocess.run(['sudo', '-n', 'chmod', '666', node], check=False, timeout=5, capture_output=True)
+  return os.access(node, os.R_OK | os.W_OK)
+
+
 def main():
   import usb1
 
   params = Params()
-  vid, pid = DEFAULT_VID_PID
   ctx = usb1.USBContext()
-  # USB events (the camera's frames) are handled on their own thread, so writing files, saving and the preview never
-  # keep the camera waiting: a stall longer than the queued transfers breaks the stream.
+  # USB events (the cameras' frames) are handled on their own thread, so writing files, saving and the preview never
+  # keep a camera waiting: a stall longer than the queued transfers breaks the stream.
   usb_stop = threading.Event()
   usb_error = threading.Event()
 
@@ -236,21 +292,17 @@ def main():
         time.sleep(0.05)
   usb_thread = threading.Thread(target=usb_events, name='blindspot_usb', daemon=True)
   usb_thread.start()
-  asm = FrameAssembler()
-  cam = None
+  slots: dict[str | None, CamSlot] = {}  # role -> slot: one per camera plugged in
+  next_cams = 0.0
   record = params.get_bool("BlindspotCamRecord")
   view = int(params.get("BlindspotCamView", return_default=True) or 0)
   fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
   rec_dir: Path | None = None
-  video: MjpegAviWriter | None = None
-  video_seg, next_video, video_frame, video_end = 0, 0.0, b'', 0.0
-  recorded_s = 0.0  # seconds of video written
+  recorded_s = 0.0  # seconds of video written (the longest camera's)
   next_sync = 0.0
   out_dir, on_card = storage.INTERNAL_DIR, False
   next_card_check = 0.0
-  total, last_frame_t, seen, recorded, previews, reconnects = 0, None, 0, 0, 0, 0
-  cam_opened_t = 0.0
-  fail_streak, next_open = 0, 0.0  # reconnect back-off
+  previews = 0
   sm = messaging.SubMaster(['carState', 'deviceState', 'pandaStates'])
   sentry = params.get_bool("BlindspotCamSentry")
   off_since: float | None = None  # car turned off with sentry mode on
@@ -258,7 +310,6 @@ def main():
   volt_filter = VoltageFilter()
   sentry_rearmed = False  # BlindspotSentryStopped cleared for this drive
   rec_started = 0.0
-  size: tuple[int, int] | None = None  # what the camera streams (1080p, else 720p, else 480p)
   park_since: float | None = None
   paused = False  # in park and this drive's video saved: wait for the next drive
   unsaved = False  # something recorded since the last save
@@ -276,6 +327,17 @@ def main():
   outcome = 'failed'
   cloudlog.info("blindspotd: started")
 
+  def end_recording():
+    nonlocal rec_dir
+    for sl in slots.values():
+      sl.close_video()
+    rec_dir = None
+
+  def totals():
+    frames = sum(sl.total for sl in slots.values())
+    ages = [now - sl.last_frame_t for sl in slots.values() if sl.last_frame_t is not None and sl.cam is not None]
+    return frames, (min(ages) if ages else None), sum(sl.reconnects for sl in slots.values())
+
   write_status('recording', 0, None, 0)
   try:
     while not stop:
@@ -286,15 +348,33 @@ def main():
         sentry = params.get_bool("BlindspotCamSentry")
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
         if new_fmt != fmt:
-          fmt, rec_dir = new_fmt, None  # a format change starts a new recording
-          if video is not None:
-            video.close()
-            video = None
+          fmt = new_fmt
+          end_recording()  # a format change starts a new recording
         next_params = now + PARAMS_EVERY
         if rec_dir is not None and storage.is_unsynced(rec_dir) and system_time_valid():
           old_name = rec_dir.name  # the clock is set now: name the recording for when it really started
           rec_dir = storage.dated_recording(rec_dir, time.time() - (now - rec_started))
+          for sl in slots.values():
+            if sl.started_dir is not None and sl.started_dir.name == old_name:
+              sl.started_dir = rec_dir
           cloudlog.info(f"blindspotd: clock set, {old_name} -> {rec_dir.name}")
+
+      if now >= next_cams:  # which cameras are plugged in, and which is which
+        next_cams = now + CAMS_CHECK_EVERY
+        found = {c['port']: c for c in find_uvc_cameras()}
+        roles = cameras.assign(list(found), cameras.saved_roles(params))
+        if dict(roles) != {r: sl.port for r, sl in slots.items()}:
+          gone = [r for r, sl in slots.items() if roles.get(r) != sl.port]
+          if gone or (None in roles) != (None in slots):
+            end_recording()  # cameras changed (one <-> several, or swapped): a new recording, so files don't mix
+          for r in gone:
+            slots.pop(r).close_cam()
+          for r, port in roles.items():
+            if r not in slots:
+              slots[r] = CamSlot(r, port)
+          cloudlog.info("blindspotd: cameras " + ", ".join(f"{r or 'only'}: {p}" for r, p in sorted(roles.items(), key=str)))
+        cam_info = found
+
       sm.update(0)
       car_on = not sm.seen['deviceState'] or sm['deviceState'].started
       # sentry mode keeps recording in park: nothing to save until it stops
@@ -311,10 +391,10 @@ def main():
           cloudlog.warning(f"blindspotd: sentry mode stopped: {stop_why}")
           params.put_bool("BlindspotSentryStopped", True)  # the manager stops us; the next time the car is on clears it
           break
-        if video is not None and rec_dir is not None and now - rec_started > SENTRY_FOLDER_S:
-          video.close()  # an hour of sentry video: start a new one, join this one now in case power goes
-          stitch_proc = start_stitch(out_dir, False, rec_dir)
-          video, rec_dir = None, None
+        if rec_dir is not None and any(sl.video is not None for sl in slots.values()) and now - rec_started > SENTRY_FOLDER_S:
+          finished = rec_dir  # an hour of sentry video: start a new one, join this one now in case power goes
+          end_recording()
+          stitch_proc = start_stitch(out_dir, False, finished)
       else:
         off_since, low_since = None, None
         # the car is on (charging the 12 V battery): sentry mode may run again after it turns off. Nothing used to
@@ -331,13 +411,8 @@ def main():
         cloudlog.info("blindspotd: out of park, recording again")
       elif not paused and park_since is not None and now - park_since >= PARK_SAVE_AFTER and record:
         paused = True
-        if video is not None:
-          try:
-            video.close()
-          except OSError:
-            pass
-          video = None
-        finished, rec_dir = rec_dir, None
+        finished = rec_dir
+        end_recording()
         if unsaved and fmt == VIDEO:
           # joins, uploads (parked on home Wi-Fi, if set up), then unmounts the card
           stitch_proc = start_stitch(out_dir, on_card, finished, upload=on_home_wifi(sm) and upload.enabled() and upload.configured())
@@ -351,178 +426,181 @@ def main():
       if record and not paused and not on_card and now >= next_card_check and not card_busy(stitch_proc):
         next_card_check = now + CARD_CHECK_EVERY
         if (card := storage.mount_card()) is not None:
-          out_dir, on_card, rec_dir = card, True, None  # the next frame starts a new recording on the card
-          if video is not None:
-            video.close()
-            video = None
+          out_dir, on_card = card, True
+          end_recording()  # the next frame starts a new recording on the card
           cloudlog.info(f"blindspotd: recording to the USB card ({card})")
         elif storage.usb_disks():
           next_card_check = now + 60.0  # a card is there but won't mount (exFAT/NTFS?): don't hammer it
           cloudlog.warning("blindspotd: USB card found but it won't mount, format it FAT32 or ext4")
       if now >= next_status:
-        write_status('parked' if paused else 'reconnecting' if cam is None else 'recording', total,
-                     None if last_frame_t is None else now - last_frame_t, reconnects, storage='card' if on_card else 'internal',
-                     sentry=sentry and not car_on)
+        frames, age, reconnects = totals()
+        streaming = any(sl.cam is not None for sl in slots.values())
+        write_status('parked' if paused else 'recording' if streaming else 'reconnecting', frames, age, reconnects,
+                     storage='card' if on_card else 'internal', sentry=sentry and not car_on)
         next_status = now + STATUS_EVERY
 
-      if cam is None:
-        if now < next_open:
-          time.sleep(0.1)
-          continue
-        try:
-          found = find_uvc_camera()  # whichever webcam is plugged in (the old Sonix, an OBSBOT, ...)
-          if found is not None and found != (vid, pid):
-            cloudlog.info(f"blindspotd: camera {found[0]:04x}:{found[1]:04x}")
-            vid, pid = found
-          if not open_camera_node(vid, pid):
-            raise LookupError("camera not on the bus")
-          # sessions dying right away: every other try stays on single-transaction USB packets (some cameras can't
-          # stream the bigger ones they ask for)
-          cam = Camera(usb1, ctx, vid, pid, SIZES, FPS, asm, verbose=False, max_packet=packet_cap(fail_streak))
-          cam.start()
-          if cam.size != size:
-            if video is not None:  # another size mid-drive (a different camera plugged in): a new recording
-              try:
-                video.close()
-              except OSError:
-                pass
-              video, rec_dir = None, None
-            if size is not None or cam.size != SIZES[0]:
-              cloudlog.info(f"blindspotd: recording at {cam.size[0]}x{cam.size[1]}")
-            size = cam.size
-          cam_opened_t = now
-          if last_frame_t is not None:
-            reconnects += 1
-          if fail_streak <= 3 or fail_streak % 10 == 0:
-            cloudlog.info(f"blindspotd: camera streaming ({reconnects} reconnects)")
-        except Exception as e:  # anything from a camera half on the bus: retry, never crash the recorder
-          cam = None
-          fail_streak += 1
-          if fail_streak <= 3 or fail_streak % 10 == 0:
-            cloudlog.warning(f"blindspotd: camera not available ({fail_streak} in a row): {e!r}")
-          next_open = now + reopen_delay(fail_streak)
-          cloudlog.debug(f"blindspotd: camera not available: {e!r}")
-          continue
-      time.sleep(0.008)  # frames arrive on the USB thread: every 33 ms at 30 fps, so look often enough not to skip one
       if usb_error.is_set():
         usb_error.clear()
-        cam.failed = True
-      if not cam.failed and now - max(cam_opened_t, last_frame_t or 0.0) > NO_FRAME_REOPEN:
-        # the camera can drop off and come back without libusb telling the open transfers (they just stop):
-        # no frames for a few seconds means reopen it
-        cloudlog.warning(f"blindspotd: no frames for {NO_FRAME_REOPEN:.0f} s, reopening the camera")
-        cam.failed = True
-      if cam.failed:
-        # a session that died within seconds counts toward the back-off; one that streamed a while resets it
-        fail_streak = fail_streak + 1 if now - cam_opened_t < 10.0 else 1
-        next_open = now + reopen_delay(fail_streak)
-        if fail_streak <= 3 or fail_streak % 10 == 0:
-          delay = reopen_delay(fail_streak)
-          why = getattr(cam, "fail_reason", "") or "no frames"
-          cloudlog.warning(f"blindspotd: camera dropped ({why}), reopening in {delay:.1f} s ({fail_streak} in a row)")
-        try:
-          if fail_streak in (3, 6) and hasattr(cam, "reset"):
-            # sessions keep dying right away: reset the camera, which also frees any USB bandwidth left reserved
-            cloudlog.warning("blindspotd: resetting the camera")
-            cam.reset()
-          cam.close()
-        except Exception:
-          pass
-        cam = None
-        asm.buf, asm.fid = bytearray(), None
-        continue
+        for sl in slots.values():
+          if sl.cam is not None:
+            sl.cam.failed = True
+      time.sleep(0.008)  # frames arrive on the USB thread: every 33 ms at 30 fps, so look often enough not to skip one
+      now = time.monotonic()
+      wrote_this_loop = False
 
-      if len(asm.frames) > seen:
-        total += len(asm.frames) - seen
-        last_frame_t = now
-        frame = asm.frames[-1]
-        video_frame = frame
-        if record and not paused and (fmt == VIDEO or now >= next_rec):
+      for sl in list(slots.values()):
+        name = sl.role or 'camera'
+        if sl.cam is None:
+          if now < sl.next_open:
+            continue
+          info = cam_info.get(sl.port)
           try:
-            if rec_dir is None:
-              out_dir.mkdir(parents=True, exist_ok=True)
-              rec_dir = out_dir / storage.new_recording_name(out_dir, system_time_valid())
-              rec_dir.mkdir(exist_ok=True)
-              video_seg, next_video, rec_started = 0, now, now
-              for old in storage.trim(out_dir, on_card, keep=rec_dir):
-                cloudlog.info(f"blindspotd: deleted old recording {old.name} (space)")
-            if fmt == VIDEO:
-              if video is None or now >= video_end:
-                if video is not None:
-                  video.close()
-                  storage.trim(out_dir, on_card, keep=rec_dir)
-                video = MjpegAviWriter(rec_dir / f"{video_seg:04d}_{time.strftime('%H%M%S')}.avi", size[0], size[1], FPS, measure=True)
-                video_seg += 1
-                video_end = now + VIDEO_SEGMENT
-              # constant frame rate, so the video plays at real speed: the camera gives a bit under what's asked, so repeat the
-              # latest frame when a tick has no new one. Catch up at most 1 s after a stall.
-              next_video = max(next_video, now - 1.0)
-              while next_video <= now:
-                video.write(ensure_dht(video_frame))
-                recorded_s += 1.0 / FPS
+            if info is None or not open_node(info['bus'], info['dev']):
+              raise LookupError("camera not on the bus")
+            # sessions dying right away: every other try stays on single-transaction USB packets (some cameras can't
+            # stream the bigger ones they ask for)
+            sl.cam = Camera(usb1, ctx, info['vid'], info['pid'], sl.sizes, FPS, sl.asm, verbose=False,
+                            max_packet=packet_cap(sl.fail_streak), where=(info['bus'], info['dev']))
+            sl.cam.start()
+            if sl.cam.size != sl.size:
+              if sl.video is not None:  # another size mid-drive (a different camera plugged in): a new recording
+                end_recording()
+              cloudlog.info(f"blindspotd: {name} recording at {sl.cam.size[0]}x{sl.cam.size[1]}")
+              sl.size = sl.cam.size
+            sl.cam_opened_t = now
+            if sl.last_frame_t is not None:
+              sl.reconnects += 1
+            if sl.fail_streak <= 3 or sl.fail_streak % 10 == 0:
+              cloudlog.info(f"blindspotd: {name} streaming ({sl.reconnects} reconnects)")
+          except Exception as e:  # anything from a camera half on the bus: retry, never crash the recorder
+            sl.cam = None
+            sl.fail_streak += 1
+            if sl.fail_streak <= 3 or sl.fail_streak % 10 == 0:
+              cloudlog.warning(f"blindspotd: {name} not available ({sl.fail_streak} in a row): {e!r}")
+            sl.next_open = now + reopen_delay(sl.fail_streak)
+          continue
+
+        cam = sl.cam
+        if not cam.failed and now - max(sl.cam_opened_t, sl.last_frame_t or 0.0) > NO_FRAME_REOPEN:
+          # the camera can drop off and come back without libusb telling the open transfers (they just stop):
+          # no frames for a few seconds means reopen it
+          cloudlog.warning(f"blindspotd: {name}: no frames for {NO_FRAME_REOPEN:.0f} s, reopening it")
+          cam.failed = True
+        if cam.failed:
+          # a session that died within seconds counts toward the back-off; one that streamed a while resets it
+          sl.fail_streak = sl.fail_streak + 1 if now - sl.cam_opened_t < 10.0 else 1
+          sl.next_open = now + reopen_delay(sl.fail_streak)
+          if sl.fail_streak <= 3 or sl.fail_streak % 10 == 0:
+            why = getattr(cam, "fail_reason", "") or "no frames"
+            cloudlog.warning(f"blindspotd: {name} dropped ({why}), reopening in {reopen_delay(sl.fail_streak):.1f} s " +
+                             f"({sl.fail_streak} in a row)")
+          try:
+            if sl.fail_streak in (3, 6) and hasattr(cam, "reset"):
+              # sessions keep dying right away: reset the camera, which also frees any USB bandwidth left reserved
+              cloudlog.warning(f"blindspotd: resetting the {name}")
+              cam.reset()
+          except Exception:
+            pass
+          sl.close_cam()
+          continue
+
+        if len(sl.asm.frames) > sl.seen:
+          sl.total += len(sl.asm.frames) - sl.seen
+          sl.last_frame_t = now
+          sl.frame = sl.asm.frames[-1]
+          sl.video_frame = sl.frame
+          if record and not paused and (fmt == VIDEO or now >= next_rec):
+            try:
+              if rec_dir is None:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                rec_dir = out_dir / storage.new_recording_name(out_dir, system_time_valid())
+                rec_dir.mkdir(exist_ok=True)
+                rec_started = now
+                for other in slots.values():
+                  other.video_seg, other.next_video, other.started_dir = 0, now, None
+                for old in storage.trim(out_dir, on_card, keep=rec_dir):
+                  cloudlog.info(f"blindspotd: deleted old recording {old.name} (space)")
+              if sl.role and sl.started_dir != rec_dir:  # when this camera's first frame was: lines the views up
+                (rec_dir / f"{sl.role}_start.txt").write_text(f"{time.time():.3f}\n")  # noqa: TID251  (wall clock, by design)
+                sl.started_dir = rec_dir
+              if fmt == VIDEO:
+                if sl.video is None or now >= sl.video_end:
+                  if sl.video is not None:
+                    sl.video.close()
+                    storage.trim(out_dir, on_card, keep=rec_dir)
+                  sl.video = MjpegAviWriter(rec_dir / f"{sl.prefix}{sl.video_seg:04d}_{time.strftime('%H%M%S')}.avi",
+                                            sl.size[0], sl.size[1], FPS, measure=True)
+                  sl.video_seg += 1
+                  sl.video_end = now + VIDEO_SEGMENT
+                # constant frame rate, so the video plays at real speed: the camera gives a bit under what's asked,
+                # so repeat the latest frame when a tick has no new one. Catch up at most 1 s after a stall.
+                sl.next_video = max(sl.next_video, now - 1.0)
+                while sl.next_video <= now:
+                  sl.video.write(ensure_dht(sl.video_frame))
+                  sl.recorded += 1
+                  unsaved = True
+                  sl.next_video += 1.0 / FPS
+                recorded_s = max(recorded_s, sl.recorded / FPS)
+                if now >= next_sync:
+                  sl.video.sync()
+              else:
+                with open(rec_dir / f"{sl.prefix}{sl.recorded:05d}_{now - t0:08.2f}.jpg", 'wb') as f:
+                  f.write(ensure_dht(sl.frame))
+                sl.recorded += 1
                 unsaved = True
-                next_video += 1.0 / FPS
-              if now >= next_sync:
-                video.sync()
-                next_sync = now + VIDEO_SYNC_EVERY
-            else:
-              with open(rec_dir / f"{recorded:05d}_{now - t0:08.2f}.jpg", 'wb') as f:
-                f.write(ensure_dht(frame))
-              recorded += 1
-              unsaved = True
-              if recorded % 600 == 0:  # every ~5 min
-                storage.trim(out_dir, on_card, keep=rec_dir)
-          except OSError as e:
-            cloudlog.warning(f"blindspotd: writing to {'the card' if on_card else '/data'} failed ({e}), switching to /data")
-            if video is not None:
-              try:
-                video.close()
-              except OSError:
-                pass
-              video = None
-            if on_card:
-              storage.unmount_card()
-            out_dir, on_card, rec_dir = storage.INTERNAL_DIR, False, None
-            next_card_check = now + 30.0  # don't retry a failing card right away
-          next_rec = now + 1.0 / RECORD_FPS
-        if view and now >= next_preview:
-          psize = preview_size(size)
-          if (rgba := preview_rgba(ensure_dht(frame), psize)) is not None:
+                wrote_this_loop = True
+                if sl.recorded % 600 == 0:  # every ~5 min
+                  storage.trim(out_dir, on_card, keep=rec_dir)
+            except OSError as e:
+              cloudlog.warning(f"blindspotd: writing to {'the card' if on_card else '/data'} failed ({e}), switching to /data")
+              end_recording()
+              if on_card:
+                storage.unmount_card()
+              out_dir, on_card = storage.INTERNAL_DIR, False
+              next_card_check = now + 30.0  # don't retry a failing card right away
+        if len(sl.asm.frames) > 50:
+          sl.asm.frames = sl.asm.frames[-1:]
+        sl.seen = len(sl.asm.frames)
+
+      if fmt == VIDEO and now >= next_sync:
+        next_sync = now + VIDEO_SYNC_EVERY
+      if wrote_this_loop:
+        next_rec = now + 1.0 / RECORD_FPS
+      # the blinker view: the camera on the side being signalled (the only camera, or the left one, otherwise)
+      if view and now >= next_preview and slots:
+        right = sm.seen['carState'] and sm['carState'].rightBlinker and 'right' in slots
+        src = slots['right'] if right else slots.get('left') or slots.get(None) or slots.get('rear')
+        if src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0:
+          psize = preview_size(src.size)
+          if (rgba := preview_rgba(ensure_dht(src.frame), psize)) is not None:
             previews += 1
-            write_preview(rgba, previews, psize)
-          next_preview = now + 1.0 / PREVIEW_FPS
-      if len(asm.frames) > 50:
-        asm.frames = asm.frames[-1:]
-      seen = len(asm.frames)
+            write_preview(rgba, previews, psize, RIGHT_PREVIEW_PATH if right else PREVIEW_PATH)
+        next_preview = now + 1.0 / PREVIEW_FPS
     outcome = 'done'
   except KeyboardInterrupt:
     outcome = 'done'
   finally:
-    if cam is not None:
-      try:
-        cam.close()
-      except Exception:
-        pass
+    for sl in slots.values():
+      sl.close_cam()
     usb_stop.set()
     usb_thread.join(timeout=1.0)
-    if video is not None:
-      try:
-        video.close()  # writes the index, so the last file plays without repair
-      except OSError:
-        pass
-    write_status(outcome, recorded if record else total, None, reconnects, storage='card' if on_card else 'internal',
+    for sl in slots.values():
+      sl.close_video()  # writes the index, so the last file plays without repair
+    frames, _, reconnects = totals() if slots else (0, None, 0)
+    write_status(outcome, frames, None, reconnects, storage='card' if on_card else 'internal',
                  video_s=recorded_s if (record and fmt == VIDEO) else None)
     # join this drive's 1-minute videos into one file, in the background: it can take longer than the manager waits
     # for us. It unmounts the card when done.
     up = on_home_wifi(sm) and upload.enabled() and upload.configured()
     if not (unsaved and fmt == VIDEO and start_stitch(out_dir, on_card, rec_dir, upload=up)) and on_card:
       storage.unmount_card()  # flush and release the card, so it can be pulled once parked
-    for p in (PREVIEW_PATH,):
+    for p in (PREVIEW_PATH, RIGHT_PREVIEW_PATH):
       try:
         os.remove(p)
       except OSError:
         pass
-    cloudlog.info(f"blindspotd: stopped, {total} frames, {recorded} jpegs, {recorded_s:.0f} s of video, {reconnects} reconnects")
+    cloudlog.info(f"blindspotd: stopped, {frames} frames, {recorded_s:.0f} s of video, {reconnects} reconnects, " +
+                  f"cameras: {', '.join(str(r or 'only') for r in slots) or 'none'}")
 
 
 if __name__ == "__main__":
