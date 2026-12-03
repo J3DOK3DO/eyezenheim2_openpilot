@@ -51,7 +51,8 @@ VIDEO_SEGMENT = 60.0  # s per .avi file: a power cut loses at most the end of on
 VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
 VIDEO_SYNC_EVERY = 2.0  # s: video is forced onto the storage this often, so a power cut loses at most ~2 s
                         # (Linux otherwise holds new data in memory for up to ~30 s). ~260 kB per sync.
-PREVIEW_FPS = 8.0
+PREVIEW_FPS = 8.0  # the small always-on view, and the blinker view's picture kept ready
+PREVIEW_FPS_BLINKER = 15.0  # while a blinker is on and the side camera fills the screen (the screen reads at 15)
 STATUS_EVERY = 0.5
 PARAMS_EVERY = 2.0
 PARK_SAVE_AFTER = 2.0  # s in park before the drive's video is saved: many commas lose power when the car turns off,
@@ -574,6 +575,7 @@ def main():
         next_rec = now + 1.0 / RECORD_FPS
       # the blinker view: the camera on the side being signalled (the only camera, or the left one, otherwise)
       if view and now >= next_preview and slots:
+        blinker = sm.seen['carState'] and (sm['carState'].leftBlinker or sm['carState'].rightBlinker)
         right = sm.seen['carState'] and sm['carState'].rightBlinker and 'right' in slots
         src = slots['right'] if right else slots.get('left') or slots.get(None) or slots.get('rear')
         if src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0:
@@ -581,7 +583,7 @@ def main():
           if (rgba := preview_rgba(ensure_dht(src.frame), psize)) is not None:
             previews += 1
             write_preview(rgba, previews, psize, RIGHT_PREVIEW_PATH if right else PREVIEW_PATH)
-        next_preview = now + 1.0 / PREVIEW_FPS
+        next_preview = now + 1.0 / (PREVIEW_FPS_BLINKER if blinker else PREVIEW_FPS)
     outcome = 'done'
   except KeyboardInterrupt:
     outcome = 'done'
