@@ -33,7 +33,8 @@ from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 from openpilot.selfdrive.blindspot import stitch
 from openpilot.selfdrive.blindspot import upload
 from openpilot.selfdrive.blindspot import cameras
-from openpilot.tools.blindspot.uvc_grab import Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap, write_status
+from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
+                                                write_status)
 
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'  # the left camera (or the only one), mirrored
@@ -457,15 +458,19 @@ def main():
           try:
             if info is None or not open_node(info['bus'], info['dev']):
               raise LookupError("camera not on the bus")
-            # sessions dying right away: every other try stays on single-transaction USB packets (some cameras can't
-            # stream the bigger ones they ask for)
+            # With several cameras, each is held to single-transaction USB packets (<= 1024 B) from the start: they ask
+            # for far more than their MJPEG needs (720p: ~120 kB frames, 3.6 MB/s; 800 B/packet carries 6.4 MB/s),
+            # and the first one to start took a 2400 B slot, squeezing the other onto a tiny one (~10 fps each).
+            # One camera: what it asks for, and while sessions die right away, every other try the small packets.
+            cap = SAFE_PACKET if len(slots) > 1 else packet_cap(sl.fail_streak)
             sl.cam = Camera(usb1, ctx, info['vid'], info['pid'], sl.sizes, FPS, sl.asm, verbose=False,
-                            max_packet=packet_cap(sl.fail_streak), where=(info['bus'], info['dev']))
+                            max_packet=cap, where=(info['bus'], info['dev']))
             sl.cam.start()
             if sl.cam.size != sl.size:
               if sl.video is not None:  # another size mid-drive (a different camera plugged in): a new recording
                 end_recording()
-              cloudlog.info(f"blindspotd: {name} recording at {sl.cam.size[0]}x{sl.cam.size[1]}")
+              cloudlog.info(f"blindspotd: {name} recording at {sl.cam.size[0]}x{sl.cam.size[1]}, " +
+                            f"{getattr(sl.cam, 'packet', None)} B/packet")
               sl.size = sl.cam.size
             sl.cam_opened_t = now
             if sl.last_frame_t is not None:

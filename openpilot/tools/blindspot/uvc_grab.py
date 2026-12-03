@@ -335,6 +335,7 @@ class Camera:
     where: (bus, device number) to open that one camera, when several of the same model are plugged in."""
     self.usb1, self.ctx, self.asm = usb1, ctx, asm
     self.max_packet = max_packet
+    self.packet: int | None = None
     self.recenter = recenter  # a gimbal camera (OBSBOT): point it straight ahead on every open
     self.quality = quality  # MJPEG compression quality to ask for (0..10000), None: the camera's own
     self.size: tuple[int, int] | None = None
@@ -419,6 +420,7 @@ class Camera:
       if chosen is None:
         raise OSError("every alt setting was refused: " + "; ".join(errors))
       alt, ep, pkt = chosen
+      self.packet = pkt  # bytes per USB packet it got (for the log)
       if verbose:
         print(f"using alt setting {alt}: {pkt} B/packet")
       for _ in range(NUM_TRANSFERS):
