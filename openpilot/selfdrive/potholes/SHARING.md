@@ -135,9 +135,20 @@ now appears in the shared folder. It starts out tiny, because spots get added as
 
 Drive right over a known pothole **3 times in a row without a jolt**, and the comma decides it's been fixed and stops
 warning about it. That applies to spots it felt, your own reports, and spots from other commas (those are only
-ignored on your comma; they fade out of the owner's file within 60 days anyway). Any jolt there starts the count over,
-and so does a near miss in the next lane: it only counts when you drive right over it. Speed bumps never clear this way,
-because crossed slowly they may not jolt hard enough. Clear those by hand (`fixed` / `fixed-near`, below).
+ignored on your comma; they fade out of the owner's file within 60 days anyway). A pass only counts when you drive
+right over it: missing it in the next lane doesn't count.
+
+These start the count over:
+- **A jolt there:** it's still there.
+- **Steering around it yourself,** or the car swinging off the lane's center in the last few seconds before it. You
+  most likely dodged it because it's still there. (openpilot itself never steers around potholes.)
+
+These don't count either way:
+- **A lane change,** with the blinker on, right there.
+- **No lane lines visible.** The comma can't tell whether you were centered.
+
+If a pothole really was fixed, just drive straight over it three times and it clears. Speed bumps never clear this
+way, because crossed slowly they may not jolt hard enough. Clear those by hand (`fixed` / `fixed-near`, below).
 
 ## Report one yourself
 

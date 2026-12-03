@@ -260,20 +260,26 @@ def test_forget_fixed_spots(tmp_path, capsys, monkeypatch):
   assert 'forgot spot' in capsys.readouterr().out
 
 
-def _pass_over(watcher, lat0, lane_m=0.0, speed=12.0):
-  """Drive north 120 m from 60 m before lat0, lane_m east of it; the passes the watcher reports."""
+def _pass_over(watcher, lat0, lane_m=0.0, speed=12.0, steer_at=None, blinker_at=None, swerve_at=None, lanes=True):
+  """Drive north 120 m from 60 m before lat0, lane_m east of it; the passes the watcher reports. *_at: metres before
+  the spot where the driver steers / the blinker is on / the car is 0.8 m off the lane's center."""
   m = 180 / math.pi / jolts.EARTH_R
   e = 1 / (jolts.EARTH_R * math.cos(math.radians(45.0))) * 180 / math.pi
   out = []
   for k in range(120):
-    out += watcher.update(lat0 + (-60 + k) * m, -93.0 + lane_m * e, 0.0, speed, k / speed)
+    before = 60 - k
+    off = 0.8 if swerve_at is not None and abs(before - swerve_at) < 5 else 0.1
+    out += watcher.update(lat0 + (-60 + k) * m, -93.0 + lane_m * e, 0.0, speed, k / speed,
+                          steered=steer_at is not None and abs(before - steer_at) < 3,
+                          blinker=blinker_at is not None and abs(before - blinker_at) < 10,
+                          lane_offset=off if lanes else None)
   return out
 
 
 def test_driving_right_over_a_pothole_counts_as_a_pass():
   hole = _spot(45.0, -93.0, 0, drives=2)
   w = jolts.PassWatcher([hole])
-  assert len(_pass_over(w, 45.0)) == 1
+  assert [v for _, _, v in _pass_over(w, 45.0)] == ['clean']
   assert _pass_over(jolts.PassWatcher([hole]), 45.0, lane_m=8.0) == []  # the next lane over: not a pass
   bump = _spot(45.0, -93.0, 0, drives=2)
   bump.fixed_kind = 'bump'
@@ -281,29 +287,42 @@ def test_driving_right_over_a_pothole_counts_as_a_pass():
 
 
 def test_three_smooth_passes_in_a_row_clear_it(tmp_path):
-  kw = dict(passes_path=tmp_path / 'passes.json', jolts_path=tmp_path / 'jolts.jsonl',
-            reports_path=tmp_path / 'reported.jsonl', cleared_path=tmp_path / 'cleared.jsonl')
+  kw = {'passes_path': tmp_path / 'passes.json', 'jolts_path': tmp_path / 'jolts.jsonl',
+        'reports_path': tmp_path / 'reported.jsonl', 'cleared_path': tmp_path / 'cleared.jsonl'}
   for d in ('a', 'b'):
     jolts.write_jolt(jolts.Jolt(45.0, -93.0, 0.0, 12.0, 6.0, d), kw['jolts_path'])
   hole = jolts.spots(jolts.read_jolts(kw['jolts_path']))[0]
-  assert not jolts.passed(hole, False, **kw) and not jolts.passed(hole, False, **kw)
-  assert not jolts.passed(hole, True, **kw)  # hit it: still there, count starts over
-  assert not jolts.passed(hole, False, **kw) and not jolts.passed(hole, False, **kw)
-  assert jolts.passed(hole, False, **kw)  # the third smooth pass in a row
+  assert not jolts.passed(hole, 'smooth', **kw) and not jolts.passed(hole, 'smooth', **kw)
+  assert not jolts.passed(hole, 'hit', **kw)  # hit it: still there, count starts over
+  assert not jolts.passed(hole, 'smooth', **kw) and not jolts.passed(hole, 'smooth', **kw)
+  assert not jolts.passed(hole, 'dodged', **kw)  # steered around it: most likely still there, starts over too
+  assert not jolts.passed(hole, 'smooth', **kw) and not jolts.passed(hole, 'smooth', **kw)
+  assert not jolts.passed(hole, 'unclear', **kw)  # a lane change: changes nothing
+  assert jolts.passed(hole, 'smooth', **kw)  # the third smooth pass in a row
   assert jolts.read_jolts(kw['jolts_path']) == []  # forgotten
 
 
 def test_a_smoothly_passed_report_or_shared_spot_is_cleared(tmp_path):
-  kw = dict(passes_path=tmp_path / 'passes.json', jolts_path=tmp_path / 'jolts.jsonl',
-            reports_path=tmp_path / 'reported.jsonl', cleared_path=tmp_path / 'cleared.jsonl')
+  kw = {'passes_path': tmp_path / 'passes.json', 'jolts_path': tmp_path / 'jolts.jsonl',
+        'reports_path': tmp_path / 'reported.jsonl', 'cleared_path': tmp_path / 'cleared.jsonl'}
   jolts.add_report(45.0, -93.0, path=kw['reports_path'])
   rep = jolts.reported_spots(kw['reports_path'])[0]
   for _ in range(3):
-    jolts.passed(rep, False, **kw)
+    jolts.passed(rep, 'smooth', **kw)
   assert jolts.read_reports(kw['reports_path']) == []  # your report removed
   friend = jolts.Spot(46.0, -93.0, 90)
   friend.source = 'shared'
   for _ in range(3):
-    jolts.passed(friend, False, **kw)
+    jolts.passed(friend, 'smooth', **kw)
   assert jolts.is_cleared(46.0, -93.0, 92, kw['cleared_path'])  # their spot: ignored on this comma
   assert not jolts.is_cleared(46.0, -93.0, 270, kw['cleared_path'])  # the other direction still counts
+
+
+def test_steering_around_it_is_a_dodge_and_a_lane_change_cant_tell():
+  hole = _spot(45.0, -93.0, 0, drives=2)
+  verdict = lambda **kw: [v for _, _, v in _pass_over(jolts.PassWatcher([hole]), 45.0, **kw)]  # noqa: E731
+  assert verdict(steer_at=20) == ['dodged']  # the driver turned the wheel just before it
+  assert verdict(swerve_at=15) == ['dodged']  # swung off the lane's center
+  assert verdict(steer_at=20, blinker_at=25) == ['unclear']  # changing lanes there
+  assert verdict(lanes=False) == ['unclear']  # no lane lines: can't tell
+  assert verdict(steer_at=55) == ['clean']  # steering well before (over 4 s at 27 mph): not about this pothole

@@ -32,10 +32,21 @@ def slowed_before(speeds, t_hit: float, window: float = 4.0) -> float | None:
   return max(0.0, max(before) - at[-1])
 
 
+def lane_offset(model) -> float | None:
+  """m from the center of our lane (from the lane lines either side, where the car is now), None without both seen."""
+  try:
+    lines, probs = model.laneLines, model.laneLineProbs
+    if len(lines) < 3 or len(probs) < 3 or min(probs[1], probs[2]) < 0.5:
+      return None
+    return (lines[1].y[0] + lines[2].y[0]) / 2.0
+  except (AttributeError, IndexError):
+    return None
+
+
 def main():
   params = Params()
   accel = messaging.sub_sock('accelerometer', conflate=False)  # every sample: a jolt lasts a few of them
-  sm = messaging.SubMaster(['gpsLocationExternal', 'carState'])
+  sm = messaging.SubMaster(['gpsLocationExternal', 'carState', 'modelV2'])
   detector = jolts.JoltDetector()
   track = jolts.Track()
   own_spots = jolts.spots(jolts.read_jolts()) + jolts.reported_spots()  # the map as this drive starts, and your reports
@@ -87,11 +98,17 @@ def main():
           next_last_fix = now + 5.0
         track.add(sm.logMonoTime['gpsLocationExternal'] * 1e-9, gps.latitude, gps.longitude, bearing, gps.speed)
         if enabled:
-          for i, t_at in watcher.update(gps.latitude, gps.longitude, bearing, gps.speed, now):
+          cs = sm['carState']
+          for i, t_at, verdict in watcher.update(gps.latitude, gps.longitude, bearing, gps.speed, now,
+                                                 steered=bool(cs.steeringPressed),
+                                                 blinker=bool(cs.leftBlinker or cs.rightBlinker),
+                                                 lane_offset=lane_offset(sm['modelV2']) if sm.seen['modelV2'] else None):
             spot = watcher.spots[i]
             jolted = any(t >= t_at - 3.0 and jolts.distance_m(spot.lat, spot.lon, la, lo) <= jolts.PASS_JOLT_M
                          for t, la, lo in recent_hits)
-            if jolts.passed(spot, jolted):
+            outcome = 'hit' if jolted else ('smooth' if verdict == 'clean' else verdict)
+            cloudlog.info(f"potholed: passed a known pothole: {outcome}")
+            if jolts.passed(spot, outcome):
               cloudlog.info(f"potholed: drove over a known {spot.source} pothole smoothly {jolts.SMOOTH_PASSES} times: cleared")
         if enabled:
           for w in warner.update(gps.latitude, gps.longitude, bearing, gps.speed, now):

@@ -46,6 +46,8 @@ CLEARED_PATH = Path('/data/media/0/potholes/cleared.jsonl')  # other commas' spo
 SMOOTH_PASSES = 3  # in a row: a pothole is often under one wheel only, so one clean pass can just be a miss
 PASS_LATERAL_M = 4.0  # m from the spot, across: we drove right over it (not the next lane)
 PASS_JOLT_M = 15.0  # m: a jolt this close to the spot while passing it means it's still there
+APPROACH_S = 4.0  # s before a known pothole we watch for the driver steering around it
+OFF_CENTER_M = 0.5  # m off the lane's center coming up to it: swung around it
 CLEARED_DAYS = 60  # an ignored shared spot stays ignored this long (by then its own sharing has run out)
 MAX_FILE_BYTES = 20_000_000  # ~100k jolts: past this the oldest half goes
 HIGHPASS_TAU = 0.25  # s: slower than this (braking, turns, hills, gravity) isn't a jolt
@@ -463,43 +465,70 @@ def spot_key(s: Spot) -> str:
 
 
 class PassWatcher:
-  """Notices when we drive right over a known pothole: within PASS_LATERAL_M across, going its way. update() returns the
-  spots just passed (once we're 30 m beyond them); the caller says whether there was a jolt there (passed())."""
+  """Notices when we drive right over a known pothole: within PASS_LATERAL_M across, going its way, and how we came up
+  to it: in the last few seconds before it, did the driver steer (openpilot never steers around potholes) or the car
+  swing off the lane's center (a dodge), or was the blinker on (a lane change, so it can't tell)? update() returns each
+  spot just passed (once we're 30 m beyond it) with that verdict; the caller adds whether there was a jolt (passed())."""
   def __init__(self, found: list[Spot]):
     self.spots = [s for s in found if s.kind != 'bump']  # speed bumps aren't cleared: crossed slowly they may not jolt
     self.near: dict[int, float] = {}  # spot index -> when we were right at it
+    self.approach: dict[int, dict] = {}  # spot index -> what happened coming up to it
 
-  def update(self, lat: float, lon: float, bearing: float | None, speed: float, now: float) -> list[tuple[int, float]]:
-    """(spot index, when we were at it) for each pothole we've just driven past."""
+  def update(self, lat: float, lon: float, bearing: float | None, speed: float, now: float, steered: bool = False,
+             blinker: bool = False, lane_offset: float | None = None) -> list[tuple[int, float, str]]:
+    """(spot index, when we were at it, 'clean' / 'dodged' / 'unclear') for each pothole we've just driven past.
+    steered: the driver is turning the wheel; lane_offset: m from the lane's center (None: no lane lines seen)."""
     if bearing is None or speed < RECORD_MIN_SPEED:
       return []
     hx, hy = math.cos(math.radians(bearing)), math.sin(math.radians(bearing))
+    approach_m = max(40.0, speed * APPROACH_S)
     out = []
     for i, s in enumerate(self.spots):
       n, e = offset_m(lat, lon, s.lat, s.lon)
       if abs(n) > 200 or abs(e) > 200:
         self.near.pop(i, None)
+        self.approach.pop(i, None)
         continue
       along, across = n * hx + e * hy, abs(-n * hy + e * hx)
       if heading_diff(s.bearing, bearing) > WARN_HEADING:
         continue
+      if 0.0 < along <= approach_m and across <= 15.0 and i not in self.near:
+        a = self.approach.setdefault(i, {'steered': False, 'blinker': False, 'off': False, 'lanes': False})
+        a['steered'] |= steered
+        a['blinker'] |= blinker
+        if lane_offset is not None:
+          a['lanes'] = True
+          a['off'] |= abs(lane_offset) > OFF_CENTER_M
       if i not in self.near and -3.0 <= along <= 3.0 and across <= PASS_LATERAL_M:
         self.near[i] = now  # right over it
       elif i in self.near and along < -30.0:  # far enough on that a jolt there has been reported
-        out.append((i, self.near.pop(i)))
+        a = self.approach.pop(i, None) or {'steered': False, 'blinker': False, 'off': False, 'lanes': False}
+        if a['blinker']:
+          verdict = 'unclear'  # a lane change
+        elif a['steered'] or a['off']:
+          verdict = 'dodged'
+        elif not a['lanes']:
+          verdict = 'unclear'  # no lane lines: can't tell if we were centered
+        else:
+          verdict = 'clean'
+        out.append((i, self.near.pop(i), verdict))
     return out
 
 
-def passed(s: Spot, jolted: bool, passes_path: Path = PASSES_PATH, jolts_path: Path = JOLTS_PATH,
+def passed(s: Spot, outcome: str, passes_path: Path = PASSES_PATH, jolts_path: Path = JOLTS_PATH,
            reports_path: Path = REPORTED_PATH, cleared_path: Path = CLEARED_PATH) -> bool:
-  """Count a pass over spot s: a jolt there resets its count, a smooth one adds one. At SMOOTH_PASSES in a row it's
-  cleared: our jolts there forgotten, your report there removed, another comma's spot ignored. True when cleared."""
+  """Count a pass over spot s. outcome: 'smooth' (centered, no steering, no jolt) adds one; 'hit' (a jolt there) or
+  'dodged' (the driver steered around it: most likely it's still there) starts the count over; 'unclear' (a lane
+  change, no lane lines) changes nothing. At SMOOTH_PASSES in a row it's cleared: our jolts there forgotten, your
+  report there removed, another comma's spot ignored. True when cleared."""
   try:
     counts = json.loads(passes_path.read_text())
   except (OSError, ValueError):
     counts = {}
   key = spot_key(s)
-  counts[key] = 0 if jolted else counts.get(key, 0) + 1
+  if outcome == 'unclear':
+    return False
+  counts[key] = counts.get(key, 0) + 1 if outcome == 'smooth' else 0
   cleared = counts[key] >= SMOOTH_PASSES
   if cleared:
     del counts[key]
