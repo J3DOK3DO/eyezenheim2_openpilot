@@ -24,7 +24,7 @@ re-encodes, so it isn't done on the comma. Single-camera folders join as before.
 
 With one camera plugged in, it records as always (`drive_<time>.avi`). With two or more, each records its own video
 (`drive_<time>_left.avi`, `_right.avi`, `_rear.avi`), all in the same recording. The side cameras record at 480p (at 720p, three cameras managed only ~12 fps in daylight), the
-rear at 720p (a camera on its own: 1080p). The left blinker shows the left camera full screen, and the right blinker the right one.
+rear at 480p for now too, testing whether the cameras stop dropping out together (it was 720p; a camera on its own: 1080p). The left blinker shows the left camera full screen, and the right blinker the right one.
 Flashing the high beams (pulling the stalk toward you) shows the rear camera full screen for 10 seconds; flash again to
 close it sooner. A blinker takes over. (Read from the car's STALK_STATUS message, 0x374 byte 5 bit 5.)
 
