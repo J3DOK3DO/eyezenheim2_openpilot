@@ -94,7 +94,8 @@ def write_own(spots: list[dict], path: Path) -> None:
   path.write_text(json.dumps({'version': 1, 'spots': spots}, separators=(',', ':')))
 
 
-def load_shared(share_dir: Path = SHARE_DIR, own_id: str | None = None) -> list[jolts.Spot]:
+def load_shared(share_dir: Path = SHARE_DIR, own_id: str | None = None,
+                cleared_path: Path = jolts.CLEARED_PATH) -> list[jolts.Spot]:
   """Every other comma's spots, as jolts.Spot (with their drive count), ready for jolts.Warner."""
   out = []
   for f in sorted(share_dir.glob('spots_*.json')):
@@ -106,6 +107,9 @@ def load_shared(share_dir: Path = SHARE_DIR, own_id: str | None = None) -> list[
         s.drives = {f"{f.stem}:{i}" for i in range(int(d.get('drives', 0)))}
         s.hits, s.worst = len(s.drives), float(d.get('worst', 0.0))
         s.fixed_kind = 'bump' if d.get('kind') == 'bump' else 'pothole'
+        s.source = 'shared'
+        if jolts.is_cleared(s.lat, s.lon, s.bearing, cleared_path):
+          continue  # we've driven over it smoothly enough times: fixed, as far as we're concerned
         out.append(s)
     except (OSError, ValueError, KeyError, TypeError):
       continue  # a broken or half-synced file: skip it

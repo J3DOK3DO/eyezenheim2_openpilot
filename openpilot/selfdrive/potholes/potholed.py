@@ -42,6 +42,8 @@ def main():
   sharing = params.get_bool("SharePotholes")
   sid = share.device_id() if sharing else None
   warner = jolts.Warner(own_spots + (share.load_shared(own_id=sid) if sharing else []))  # last drive's download
+  watcher = jolts.PassWatcher(warner.spots + [s for s in own_spots if s not in warner.spots])  # smooth passes clear
+  recent_hits: deque[tuple[float, float, float]] = deque(maxlen=50)  # (t, lat, lon) of this drive's last jolts
   cloudlog.info(f"potholed: {len(warner.spots)} known spot(s) to warn about")
   synced = threading.Event()
   if sharing and share.configured():
@@ -71,6 +73,7 @@ def main():
     if synced.is_set():  # everyone's spots just came in: watch for them too
       synced.clear()
       warner = jolts.Warner(own_spots + share.load_shared(own_id=sid))
+      watcher = jolts.PassWatcher(warner.spots + [s for s in own_spots if s not in warner.spots])
       cloudlog.info(f"potholed: {len(warner.spots)} known spot(s) to warn about, with shared ones")
     if sm.updated['gpsLocationExternal']:
       gps = sm['gpsLocationExternal']
@@ -83,6 +86,13 @@ def main():
           jolts.save_last_fix(drive, gps.latitude, gps.longitude)
           next_last_fix = now + 5.0
         track.add(sm.logMonoTime['gpsLocationExternal'] * 1e-9, gps.latitude, gps.longitude, bearing, gps.speed)
+        if enabled:
+          for i, t_at in watcher.update(gps.latitude, gps.longitude, bearing, gps.speed, now):
+            spot = watcher.spots[i]
+            jolted = any(t >= t_at - 3.0 and jolts.distance_m(spot.lat, spot.lon, la, lo) <= jolts.PASS_JOLT_M
+                         for t, la, lo in recent_hits)
+            if jolts.passed(spot, jolted):
+              cloudlog.info(f"potholed: drove over a known {spot.source} pothole smoothly {jolts.SMOOTH_PASSES} times: cleared")
         if enabled:
           for w in warner.update(gps.latitude, gps.longitude, bearing, gps.speed, now):
             jolts.write_warning(w, time.monotonic())
@@ -106,6 +116,7 @@ def main():
         jolts.write_jolt(jolts.Jolt(lat, lon, bearing, max(v_ego, speed), peak, drive, up_first=hit.up_first,
                                     dur=hit.dur, slowed=slowed_before(speeds, t_hit)))
         written += 1
+        recent_hits.append((time.monotonic(), lat, lon))
         if written <= 3 or written % 50 == 0:
           cloudlog.info(f"potholed: jolt {peak:.1f} m/s2 at {v_ego:.0f} m/s ({written} this drive)")
       except OSError as e:

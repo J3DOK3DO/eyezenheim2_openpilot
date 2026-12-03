@@ -258,3 +258,52 @@ def test_forget_fixed_spots(tmp_path, capsys, monkeypatch):
   assert jolts.forget_near(45.0, -93.0, 50.0, path=jp, reports_path=rp) == (2, 1)
   assert len(jolts.spots(jolts.read_jolts(jp))) == 1 and jolts.read_reports(rp) == []
   assert 'forgot spot' in capsys.readouterr().out
+
+
+def _pass_over(watcher, lat0, lane_m=0.0, speed=12.0):
+  """Drive north 120 m from 60 m before lat0, lane_m east of it; the passes the watcher reports."""
+  m = 180 / math.pi / jolts.EARTH_R
+  e = 1 / (jolts.EARTH_R * math.cos(math.radians(45.0))) * 180 / math.pi
+  out = []
+  for k in range(120):
+    out += watcher.update(lat0 + (-60 + k) * m, -93.0 + lane_m * e, 0.0, speed, k / speed)
+  return out
+
+
+def test_driving_right_over_a_pothole_counts_as_a_pass():
+  hole = _spot(45.0, -93.0, 0, drives=2)
+  w = jolts.PassWatcher([hole])
+  assert len(_pass_over(w, 45.0)) == 1
+  assert _pass_over(jolts.PassWatcher([hole]), 45.0, lane_m=8.0) == []  # the next lane over: not a pass
+  bump = _spot(45.0, -93.0, 0, drives=2)
+  bump.fixed_kind = 'bump'
+  assert _pass_over(jolts.PassWatcher([bump]), 45.0) == []  # speed bumps aren't cleared this way
+
+
+def test_three_smooth_passes_in_a_row_clear_it(tmp_path):
+  kw = dict(passes_path=tmp_path / 'passes.json', jolts_path=tmp_path / 'jolts.jsonl',
+            reports_path=tmp_path / 'reported.jsonl', cleared_path=tmp_path / 'cleared.jsonl')
+  for d in ('a', 'b'):
+    jolts.write_jolt(jolts.Jolt(45.0, -93.0, 0.0, 12.0, 6.0, d), kw['jolts_path'])
+  hole = jolts.spots(jolts.read_jolts(kw['jolts_path']))[0]
+  assert not jolts.passed(hole, False, **kw) and not jolts.passed(hole, False, **kw)
+  assert not jolts.passed(hole, True, **kw)  # hit it: still there, count starts over
+  assert not jolts.passed(hole, False, **kw) and not jolts.passed(hole, False, **kw)
+  assert jolts.passed(hole, False, **kw)  # the third smooth pass in a row
+  assert jolts.read_jolts(kw['jolts_path']) == []  # forgotten
+
+
+def test_a_smoothly_passed_report_or_shared_spot_is_cleared(tmp_path):
+  kw = dict(passes_path=tmp_path / 'passes.json', jolts_path=tmp_path / 'jolts.jsonl',
+            reports_path=tmp_path / 'reported.jsonl', cleared_path=tmp_path / 'cleared.jsonl')
+  jolts.add_report(45.0, -93.0, path=kw['reports_path'])
+  rep = jolts.reported_spots(kw['reports_path'])[0]
+  for _ in range(3):
+    jolts.passed(rep, False, **kw)
+  assert jolts.read_reports(kw['reports_path']) == []  # your report removed
+  friend = jolts.Spot(46.0, -93.0, 90)
+  friend.source = 'shared'
+  for _ in range(3):
+    jolts.passed(friend, False, **kw)
+  assert jolts.is_cleared(46.0, -93.0, 92, kw['cleared_path'])  # their spot: ignored on this comma
+  assert not jolts.is_cleared(46.0, -93.0, 270, kw['cleared_path'])  # the other direction still counts

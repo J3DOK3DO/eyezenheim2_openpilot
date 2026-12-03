@@ -131,6 +131,14 @@ python -m openpilot.selfdrive.potholes.share now
 You should see `synced`, how many spots you share, and how many came from other commas. Your file `spots_<id>.json`
 now appears in the shared folder. It starts out tiny, because spots get added as your drives confirm them.
 
+## Fixed potholes clear themselves
+
+Drive right over a known pothole **3 times in a row without a jolt**, and the comma decides it's been fixed and stops
+warning about it. That applies to spots it felt, your own reports, and spots from other commas (those are only
+ignored on your comma; they fade out of the owner's file within 60 days anyway). Any jolt there starts the count over,
+and so does a near miss in the next lane: it only counts when you drive right over it. Speed bumps never clear this way,
+because crossed slowly they may not jolt hard enough. Clear those by hand (`fixed` / `fixed-near`, below).
+
 ## Report one yourself
 
 Know a pothole or speed bump the comma hasn't felt yet? Report it, and it warns you from your next drive:

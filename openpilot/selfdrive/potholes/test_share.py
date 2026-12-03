@@ -108,3 +108,13 @@ def test_your_reports_are_shared_too_but_not_near_where_you_park():
   assert len(out) == 1 and out[0]['reported'] and out[0]['kind'] == 'pothole' and out[0]['bearing'] == 90
   assert out[0]['drives'] >= 2  # warns the others right away
   assert share.shareable_spots([], {}, now=NOW, reports=reports) == []  # where you park isn't known yet: nothing
+
+
+def test_shared_spots_we_drove_over_smoothly_are_ignored(tmp_path):
+  share.write_own([{'lat': 45.0, 'lon': -93.0, 'bearing': 0, 'drives': 3, 'worst': 7.0, 'day': '2027-01-01'},
+                   {'lat': 45.1, 'lon': -93.0, 'bearing': 0, 'drives': 3, 'worst': 7.0, 'day': '2027-01-01'}],
+                  tmp_path / 'spots_friend.json')
+  cleared = tmp_path / 'cleared.jsonl'
+  cleared.write_text(json.dumps({'t': 4e9, 'lat': 45.0, 'lon': -93.0, 'bearing': 0}) + '\n')
+  out = share.load_shared(tmp_path, own_id='mine', cleared_path=cleared)
+  assert [round(s.lat, 1) for s in out] == [45.1]

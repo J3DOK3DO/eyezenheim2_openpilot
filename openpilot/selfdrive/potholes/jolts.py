@@ -20,7 +20,8 @@ warned about separately ("Speed bump ahead."). It never affects driving; it only
 Warnings: spots felt on WARN_MIN_DRIVES+ drives are watched while driving. One WARN_AHEAD_S ahead on our road, going
 our way, gets "Pothole ahead." from the narrator voice (potholed writes WARN_PATH, the narrator says it once). Spots
 close together (GROUP_GAP_M) are one stretch: ROUGH_MIN or more gets "Rough road ahead." once, with the sign up until
-we're past the last one; at most one warning every WARN_COOLDOWN_S.
+we're past the last one; at most one warning every WARN_COOLDOWN_S. Driving right over a known pothole SMOOTH_PASSES
+times in a row without a jolt clears it (PassWatcher / passed()).
 """
 import argparse
 import json
@@ -39,6 +40,13 @@ LAST_FIX_PATH = Path('/data/media/0/potholes/last_fix.json')
 # spots you report yourself (`report LAT LON`): warned about from the next drive, no need to feel them twice. Shared
 # (with SharePotholes) like felt spots: not near where you park, for 60 days from the report.
 REPORTED_PATH = Path('/data/media/0/potholes/reported.jsonl')
+# smooth passes: driving right over a known pothole SMOOTH_PASSES times in a row without a jolt clears it (fixed).
+PASSES_PATH = Path('/data/media/0/potholes/smooth_passes.json')  # spot key -> smooth passes in a row
+CLEARED_PATH = Path('/data/media/0/potholes/cleared.jsonl')  # other commas' spots we drove over smoothly: ignored
+SMOOTH_PASSES = 3  # in a row: a pothole is often under one wheel only, so one clean pass can just be a miss
+PASS_LATERAL_M = 4.0  # m from the spot, across: we drove right over it (not the next lane)
+PASS_JOLT_M = 15.0  # m: a jolt this close to the spot while passing it means it's still there
+CLEARED_DAYS = 60  # an ignored shared spot stays ignored this long (by then its own sharing has run out)
 MAX_FILE_BYTES = 20_000_000  # ~100k jolts: past this the oldest half goes
 HIGHPASS_TAU = 0.25  # s: slower than this (braking, turns, hills, gravity) isn't a jolt
 JOLT_MIN = 3.0  # m/s^2 of shake to count (normal road texture stays under ~1.5)
@@ -258,6 +266,7 @@ class Spot:
   slowed: list = field(default_factory=list)  # m/s slowed down before each hit (where known)
   ups: list = field(default_factory=list)  # 1 pushed up first, 0 dropped first (where known)
   fixed_kind: str | None = None  # from another comma's file
+  source: str = 'felt'  # 'felt' (our jolts), 'report' (yours) or 'shared' (another comma's)
 
   @property
   def kind(self) -> str:
@@ -449,6 +458,77 @@ def forget_near(lat: float, lon: float, radius: float, bearing: float | None = N
   return gone, len(reports) - len(kept_r)
 
 
+def spot_key(s: Spot) -> str:
+  return f"{s.lat:.5f},{s.lon:.5f},{'-' if s.bearing is None else round(s.bearing)}"
+
+
+class PassWatcher:
+  """Notices when we drive right over a known pothole: within PASS_LATERAL_M across, going its way. update() returns the
+  spots just passed (once we're 30 m beyond them); the caller says whether there was a jolt there (passed())."""
+  def __init__(self, found: list[Spot]):
+    self.spots = [s for s in found if s.kind != 'bump']  # speed bumps aren't cleared: crossed slowly they may not jolt
+    self.near: dict[int, float] = {}  # spot index -> when we were right at it
+
+  def update(self, lat: float, lon: float, bearing: float | None, speed: float, now: float) -> list[tuple[int, float]]:
+    """(spot index, when we were at it) for each pothole we've just driven past."""
+    if bearing is None or speed < RECORD_MIN_SPEED:
+      return []
+    hx, hy = math.cos(math.radians(bearing)), math.sin(math.radians(bearing))
+    out = []
+    for i, s in enumerate(self.spots):
+      n, e = offset_m(lat, lon, s.lat, s.lon)
+      if abs(n) > 200 or abs(e) > 200:
+        self.near.pop(i, None)
+        continue
+      along, across = n * hx + e * hy, abs(-n * hy + e * hx)
+      if heading_diff(s.bearing, bearing) > WARN_HEADING:
+        continue
+      if i not in self.near and -3.0 <= along <= 3.0 and across <= PASS_LATERAL_M:
+        self.near[i] = now  # right over it
+      elif i in self.near and along < -30.0:  # far enough on that a jolt there has been reported
+        out.append((i, self.near.pop(i)))
+    return out
+
+
+def passed(s: Spot, jolted: bool, passes_path: Path = PASSES_PATH, jolts_path: Path = JOLTS_PATH,
+           reports_path: Path = REPORTED_PATH, cleared_path: Path = CLEARED_PATH) -> bool:
+  """Count a pass over spot s: a jolt there resets its count, a smooth one adds one. At SMOOTH_PASSES in a row it's
+  cleared: our jolts there forgotten, your report there removed, another comma's spot ignored. True when cleared."""
+  try:
+    counts = json.loads(passes_path.read_text())
+  except (OSError, ValueError):
+    counts = {}
+  key = spot_key(s)
+  counts[key] = 0 if jolted else counts.get(key, 0) + 1
+  cleared = counts[key] >= SMOOTH_PASSES
+  if cleared:
+    del counts[key]
+    if s.source == 'shared':
+      cleared_path.parent.mkdir(parents=True, exist_ok=True)
+      with open(cleared_path, 'a') as f:
+        f.write(json.dumps({'t': round(time.time()), 'lat': round(s.lat, 5), 'lon': round(s.lon, 5),  # noqa: TID251
+                            'bearing': s.bearing}) + '\n')
+    else:
+      forget_near(s.lat, s.lon, SPOT_RADIUS * 1.5, s.bearing, path=jolts_path, reports_path=reports_path)
+  passes_path.parent.mkdir(parents=True, exist_ok=True)
+  passes_path.write_text(json.dumps(counts))
+  return cleared
+
+
+def is_cleared(lat: float, lon: float, bearing: float | None, cleared_path: Path = CLEARED_PATH,
+               now: float | None = None) -> bool:
+  """An other comma's spot we've driven over smoothly SMOOTH_PASSES times (within CLEARED_DAYS)."""
+  now = time.time() if now is None else now  # noqa: TID251
+  for d in read_jolts(cleared_path):
+    try:
+      if now - float(d['t']) <= CLEARED_DAYS * 86400 and distance_m(lat, lon, d['lat'], d['lon']) <= SPOT_RADIUS and \
+         heading_diff(d.get('bearing'), bearing) <= SPOT_HEADING:
+        return True
+    except (KeyError, TypeError, ValueError):
+      continue
+  return False
+
+
 def read_reports(path: Path = REPORTED_PATH) -> list[dict]:
   return [d for d in read_jolts(path) if 'lat' in d and 'lon' in d]
 
@@ -479,6 +559,7 @@ def reported_spots(path: Path = REPORTED_PATH) -> list[Spot]:
     s = Spot(float(d['lat']), float(d['lon']), d.get('bearing'))
     s.drives = {'reported', 'reported:you'}  # counts as confirmed (WARN_MIN_DRIVES)
     s.fixed_kind = d.get('kind', 'pothole')
+    s.source = 'report'
     out.append(s)
   return out
 
