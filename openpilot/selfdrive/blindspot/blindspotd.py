@@ -463,14 +463,15 @@ def main():
             # and the first one to start took a 2400 B slot, squeezing the other onto a tiny one (~10 fps each).
             # One camera: what it asks for, and while sessions die right away, every other try the small packets.
             cap = SAFE_PACKET if len(slots) > 1 else packet_cap(sl.fail_streak)
+            # hold the frame rate in the dark: night drives at a smooth 30 fps, a bit darker, not a bright 10 fps
             sl.cam = Camera(usb1, ctx, info['vid'], info['pid'], sl.sizes, FPS, sl.asm, verbose=False,
-                            max_packet=cap, where=(info['bus'], info['dev']))
+                            max_packet=cap, where=(info['bus'], info['dev']), steady_fps=True)
             sl.cam.start()
             if sl.cam.size != sl.size:
               if sl.video is not None:  # another size mid-drive (a different camera plugged in): a new recording
                 end_recording()
               cloudlog.info(f"blindspotd: {name} recording at {sl.cam.size[0]}x{sl.cam.size[1]}, " +
-                            f"{getattr(sl.cam, 'packet', None)} B/packet")
+                            f"{getattr(sl.cam, 'packet', None)} B/packet, steady fps {getattr(sl.cam, 'steady', None)}")
               sl.size = sl.cam.size
             sl.cam_opened_t = now
             if sl.last_frame_t is not None:

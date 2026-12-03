@@ -171,3 +171,9 @@ def test_finds_every_webcam_with_its_port(tmp_path):
   got = find_uvc_cameras(tmp_path)
   assert [(c['port'], c['bus'], c['dev']) for c in got] == [('3-1.2', 3, 5), ('3-1.3', 3, 7)]
   assert find_uvc_cameras(tmp_path / 'nothing') == []
+
+
+def test_hold_the_frame_rate_in_the_dark():
+  from openpilot.tools.blindspot.uvc_grab import steady_fps_request
+  assert steady_fps_request(1, 1 << 2 | 1 << 11, 0) == (0x03 << 8, (1 << 8) | 0, bytes([0]))  # AE priority off
+  assert steady_fps_request(1, 1 << 11, 0) is None  # a camera without the control: nothing sent

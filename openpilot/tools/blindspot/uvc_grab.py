@@ -65,6 +65,17 @@ def mjpeg_frames(extra: bytes) -> tuple[int | None, dict[tuple[int, int], int]]:
 VC_INPUT_TERMINAL, ITT_CAMERA = 0x02, 0x0201
 CT_ZOOM_ABSOLUTE, CT_PANTILT_ABSOLUTE = 0x0B, 0x0D  # control selectors; bits 9 and 11 of the camera's bmControls
 CT_ZOOM_BIT, CT_PANTILT_BIT = 9, 11
+# Auto-exposure priority (selector 0x03, bmControls bit 2): 1 lets the camera slow its frame rate in the dark for a
+# brighter picture (an Innomaker U20 fell to ~10 fps at night), 0 holds the frame rate and the picture gets darker.
+CT_AE_PRIORITY, CT_AE_PRIORITY_BIT = 0x03, 2
+
+
+def steady_fps_request(terminal: int, controls: int, vc_if: int) -> tuple[int, int, bytes] | None:
+  """The SET_CUR that holds the frame rate in the dark (auto-exposure priority 0), or None if the camera has no such
+  control."""
+  if not controls >> CT_AE_PRIORITY_BIT & 1:
+    return None
+  return (CT_AE_PRIORITY << 8, (terminal << 8) | vc_if, bytes([0]))
 
 
 def camera_terminal(extra: bytes) -> tuple[int, int] | None:
@@ -330,12 +341,15 @@ class Camera:
   """One open session with the camera: descriptors, probe/commit, streaming transfers feeding a FrameAssembler."""
   def __init__(self, usb1, ctx, vid: int, pid: int, size, fps: int, asm: FrameAssembler, verbose: bool,
                max_packet: int | None = None, recenter: bool = True, quality: int | None = None,
+               steady_fps: bool = False,
                where: tuple[int, int] | None = None):
     """size: (w, h), or several in order of preference: the first one the camera offers is used (self.size).
     where: (bus, device number) to open that one camera, when several of the same model are plugged in."""
     self.usb1, self.ctx, self.asm = usb1, ctx, asm
     self.max_packet = max_packet
     self.packet: int | None = None
+    self.steady_fps = steady_fps  # hold the frame rate in the dark (auto-exposure priority 0)
+    self.steady: bool | None = None  # whether it took
     self.recenter = recenter  # a gimbal camera (OBSBOT): point it straight ahead on every open
     self.quality = quality  # MJPEG compression quality to ask for (0..10000), None: the camera's own
     self.size: tuple[int, int] | None = None
@@ -395,6 +409,18 @@ class Camera:
         self.claimed.append(intf)
     if self.recenter and vc_if is not None and terminal is not None:
       self._recenter(vc_if, terminal, verbose)
+    if self.steady_fps and vc_if is not None and terminal is not None:
+      req = steady_fps_request(terminal[0], terminal[1], vc_if)
+      try:
+        if req is not None:
+          self.handle.controlWrite(REQ_OUT, SET_CUR, req[0], req[1], req[2], TIMEOUT_MS)
+        self.steady = req is not None
+      except Exception as e:
+        self.steady = False
+        if verbose:
+          print(f"hold the frame rate in the dark: refused ({e})")
+      if verbose:
+        print(f"hold the frame rate in the dark: {'on' if self.steady else 'not offered by this camera'}")
     h.setInterfaceAltSetting(self.vs_if, 0)
     cur = h.controlRead(REQ_IN, GET_CUR, VS_PROBE << 8, self.vs_if, 48, TIMEOUT_MS)
     probe = build_probe(bytes(cur), fmt_index, frames[size], round(1e7 / fps), self.quality)
@@ -530,6 +556,7 @@ def main():
   ap.add_argument('--seconds', type=float, default=10.0)
   ap.add_argument('--quality', type=int, default=None,
                   help='ask for this MJPEG compression quality, 0..10000 (10000 = least compression); default: the camera\'s own')
+  ap.add_argument('--steady-fps', action='store_true', help='hold the frame rate in the dark (a darker picture)')
   ap.add_argument('--force', action='store_true', help="run even while the recorder (blindspotd) has the camera")
   ap.add_argument('--max-packet', type=int, default=0,
                   help=f'largest USB packet to use, bytes (default: what the camera asks for, and {SAFE_PACKET} on every ' +
@@ -576,7 +603,8 @@ def main():
       if cam is None:
         try:
           cam = Camera(usb1, ctx, vid, pid, size, args.fps, asm, verbose=(reconnects == 0 and down_since is None),
-                       max_packet=args.max_packet or packet_cap(quick_drops), quality=args.quality)
+                       max_packet=args.max_packet or packet_cap(quick_drops), quality=args.quality,
+                       steady_fps=args.steady_fps)
           cam.start()
           opened_t = time.monotonic()
           if down_since is not None:
