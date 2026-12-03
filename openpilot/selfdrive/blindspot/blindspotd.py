@@ -89,9 +89,12 @@ NO_FRAME_REOPEN = 3.0  # s without a frame from an open camera: treat it as gone
 # they share (its USB 2 half only: the card and the chestnut on its USB 3 half stay) does what the reboot did.
 HUB_RESET_STREAK = 4  # each camera this many failures in a row (its own reset, at 3, didn't help)
 HUB_RESET_EVERY = 60.0  # s: at most this often, so a hub that won't come back isn't hammered
-# After the hub reconnect the cameras are back on USB with new device numbers, but the recorder's USB connection
-# (libusb context) never sees them: "not found or not accessible" until a reboot. So it opens a fresh one. (Starting
-# the whole process over instead left it not running at all.)
+# After the hub reconnect the cameras are back on USB with new device numbers, but this process never sees them
+# ("not found or not accessible"), not even through a fresh libusb context. A new process does: turning the camera
+# setting off and on, as by hand, has the manager stop this one and start another. A small helper outside this
+# process does the off and on. (Starting the process over with exec left it not running at all.)
+RESTART_OFF_S = 4.0
+REPO_DIR = Path(__file__).resolve().parents[3]  # /data/openpilot
 # The kernel caps the memory all USB programs together may have queued (usbfs_memory_mb, 16 MB). The cameras ran into
 # it: "usb_submit_urb returned -12" (out of memory) in dmesg, then LIBUSB_ERROR_IO on every camera at once.
 USBFS_MEMORY_MB = 256
@@ -163,6 +166,24 @@ def raise_usbfs_memory(path: str = USBFS_MEMORY_PATH, mb: int = USBFS_MEMORY_MB)
     return int(Path(path).read_text())
   except (OSError, ValueError, subprocess.TimeoutExpired):
     return current
+
+
+def restart_via_manager(params) -> bool:
+  """Turn BlindspotCam off and, from a helper that outlives this process, on again after RESTART_OFF_S. True once off."""
+  code = "; ".join(["import time", "from openpilot.common.params import Params", "p = Params()",
+                    "p.put_bool('BlindspotCam', False)", f"time.sleep({RESTART_OFF_S})", "p.put_bool('BlindspotCam', True)"])
+  env = dict(os.environ, PYTHONPATH=str(REPO_DIR))
+  try:
+    subprocess.Popen([sys.executable, '-c', code], cwd=str(REPO_DIR), env=env, start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+  except OSError:
+    return False
+  deadline = time.monotonic() + 3.0
+  while time.monotonic() < deadline:
+    if not params.get_bool("BlindspotCam"):
+      return True
+    time.sleep(0.1)
+  return False
 
 
 def reopen_delay(streak: int) -> float:
@@ -384,20 +405,6 @@ def main():
   usb_thread = threading.Thread(target=usb_events, name='blindspot_usb', daemon=True)
   usb_thread.start()
 
-  def fresh_usb():
-    """A new libusb context and event thread, to see devices that came back with new numbers. Cameras closed first."""
-    nonlocal ctx, usb_thread
-    usb_stop.set()
-    usb_thread.join(timeout=1.0)
-    try:
-      ctx.close()
-    except Exception:
-      pass
-    ctx = usb1.USBContext()
-    usb_stop.clear()
-    usb_error.clear()
-    usb_thread = threading.Thread(target=usb_events, name='blindspot_usb', daemon=True)
-    usb_thread.start()
   slots: dict[str | None, CamSlot] = {}  # role -> slot: one per camera plugged in
   next_cams = 0.0
   record = params.get_bool("BlindspotCamRecord")
@@ -420,6 +427,7 @@ def main():
   rec_started = 0.0
   park_since: float | None = None
   last_hub_reset = -HUB_RESET_EVERY
+  restart = False  # stopping so the manager starts a new recorder
   moved = False  # the car has driven since the last save: Park right after starting it isn't the end of a drive
   paused = False  # in park and this drive's video saved: wait for the next drive
   unsaved = False  # something recorded since the last save
@@ -503,11 +511,10 @@ def main():
           ok = reset_hub(hub)
           cloudlog.warning(f"blindspotd: every camera stuck, reconnected the hub {hub}" if ok else
                            f"blindspotd: every camera stuck, couldn't reconnect the hub {hub}")
-          if ok:
-            cloudlog.warning("blindspotd: fresh USB connection after the hub reconnect")
-            fresh_usb()  # to see the cameras' new device numbers
-            for sl in slots.values():
-              sl.fail_streak, sl.next_open = 0, 0.0
+          if ok and restart_via_manager(params):
+            cloudlog.warning("blindspotd: restarting the recorder after the hub reconnect")
+            restart = True
+            break
           next_cams = 0.0
           now = time.monotonic()
 
@@ -734,7 +741,7 @@ def main():
             previews += 1
             write_preview(rgba, previews, psize, RIGHT_PREVIEW_PATH if right else REAR_PREVIEW_PATH if rear else PREVIEW_PATH)
         next_preview = now + 1.0 / (PREVIEW_FPS_BLINKER if blinker or rear else PREVIEW_FPS)
-    outcome = 'done'
+    outcome = 'reconnecting' if restart else 'done'
   except KeyboardInterrupt:
     outcome = 'done'
   finally:
@@ -750,7 +757,9 @@ def main():
     # join this drive's 1-minute videos into one file, in the background: it can take longer than the manager waits
     # for us. It unmounts the card when done.
     up = on_home_wifi(sm) and upload.enabled() and upload.configured()
-    if not (unsaved and fmt == VIDEO and start_stitch(out_dir, on_card, rec_dir, upload=up)) and on_card:
+    if restart:
+      pass  # back in a few seconds: the video is joined when the drive ends, with the rest
+    elif not (unsaved and fmt == VIDEO and start_stitch(out_dir, on_card, rec_dir, upload=up)) and on_card:
       storage.unmount_card()  # flush and release the card, so it can be pulled once parked
     for p in (PREVIEW_PATH, RIGHT_PREVIEW_PATH, REAR_PREVIEW_PATH):
       try:
