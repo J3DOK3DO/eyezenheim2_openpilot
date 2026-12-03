@@ -68,6 +68,8 @@ STATUS_EVERY = 0.5
 PARAMS_EVERY = 2.0
 PARK_SAVE_AFTER = 2.0  # s in park before the drive's video is saved: many commas lose power when the car turns off,
                        # so saving after offroad would never happen for them
+MOVED_SPEED = 2.0  # m/s (~4.5 mph): faster than this once and Park saves the drive. Without it, sitting in Park for
+                   # 2 s after starting the car saved a few-second clip and showed "saving" just as the drive began
 REOPEN_BACKOFF_MAX = 30.0  # s: a camera that keeps dropping (not enough power) is retried less and less often,
                            # since every reconnect costs the USB bus and the CPU something
 SENTRY_MIN_VOLTAGE = 12.2  # V: sentry mode stops below this for SENTRY_LOW_S. Was 11.9, just above the comma's own
@@ -334,6 +336,7 @@ def main():
   sentry_rearmed = False  # BlindspotSentryStopped cleared for this drive
   rec_started = 0.0
   park_since: float | None = None
+  moved = False  # the car has driven since the last save: Park right after starting it isn't the end of a drive
   paused = False  # in park and this drive's video saved: wait for the next drive
   unsaved = False  # something recorded since the last save
   stitch_proc: subprocess.Popen | None = None
@@ -410,6 +413,8 @@ def main():
       # sentry mode keeps recording in park: nothing to save until it stops
       in_park = sm.seen['carState'] and sm['carState'].gearShifter == car.CarState.GearShifter.park and not sentry
       park_since = (park_since or now) if in_park else None
+      if sm.seen['carState'] and sm['carState'].vEgo > MOVED_SPEED:
+        moved = True
       if sentry and not car_on:
         off_since = off_since or now
         stop_why = sentry_stop_reason(sm, now, off_since, low_since)
@@ -439,8 +444,8 @@ def main():
         if card_busy(stitch_proc):
           stop_upload(stitch_proc)  # an upload must not share the hub (or a hotspot) with driving
         cloudlog.info("blindspotd: out of park, recording again")
-      elif not paused and park_since is not None and now - park_since >= PARK_SAVE_AFTER and record:
-        paused = True
+      elif not paused and park_since is not None and now - park_since >= PARK_SAVE_AFTER and record and moved:
+        paused, moved = True, False
         finished = rec_dir
         end_recording()
         if unsaved and fmt == VIDEO:
