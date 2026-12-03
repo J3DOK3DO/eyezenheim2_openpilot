@@ -65,6 +65,16 @@ def brightness(jpeg: bytes) -> float:
 
 
 def grab(cam_info: dict, seconds: float = 3.0) -> list[bytes]:
+  """grab_once(), and if that fails, again with single-transaction USB packets (the recorder's fallback: some cameras,
+  or ports behind a hub's second chip, can't stream the bigger packets they ask for)."""
+  from openpilot.tools.blindspot.uvc_grab import SAFE_PACKET
+  try:
+    return grab_once(cam_info, seconds)
+  except Exception:
+    return grab_once(cam_info, seconds, max_packet=SAFE_PACKET)
+
+
+def grab_once(cam_info: dict, seconds: float = 3.0, max_packet: int | None = None) -> list[bytes]:
   """A few frames from one camera (the recorder must not be using it), asked for as the recorder does (720p, 30 fps).
   Raises with the camera's own reason when it sends nothing."""
   import subprocess
@@ -77,7 +87,7 @@ def grab(cam_info: dict, seconds: float = 3.0) -> list[bytes]:
   ctx = usb1.USBContext()
   asm = FrameAssembler()
   cam = Camera(usb1, ctx, cam_info['vid'], cam_info['pid'], ((1280, 720), (640, 480)), 30, asm,
-               verbose=False, recenter=False, where=(cam_info['bus'], cam_info['dev']))
+               verbose=False, recenter=False, where=(cam_info['bus'], cam_info['dev']), max_packet=max_packet)
   try:
     cam.start()
     end = time.monotonic() + seconds
