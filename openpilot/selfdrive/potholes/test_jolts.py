@@ -235,3 +235,26 @@ def test_a_bit_earlier_on_surface_streets():
   assert 92 < street[0][1] <= 94  # 7 s at 30 mph
   assert 143 < freeway[0][1] <= 145.1  # still 5 s at 65 mph
   assert 44 < slow[0][1] <= 45.1  # never closer than 45 m
+
+
+def test_forget_fixed_spots(tmp_path, capsys, monkeypatch):
+  m = 180 / math.pi / jolts.EARTH_R
+  jp, rp = tmp_path / 'jolts.jsonl', tmp_path / 'reported.jsonl'
+  for d in ('a', 'b'):
+    jolts.write_jolt(jolts.Jolt(45.0, -93.0, 0.0, 12.0, 6.0, d), jp)  # spot 1, northbound
+    jolts.write_jolt(jolts.Jolt(45.0 + 3 * m, -93.0, 180.0, 12.0, 6.0, d), jp)  # the other lane, southbound
+    jolts.write_jolt(jolts.Jolt(45.0 + 500 * m, -93.0, 0.0, 12.0, 6.0, d), jp)  # 500 m on
+  jolts.add_report(45.0 + 10 * m, -93.0, path=rp)
+  # one spot, by itself: only its own direction
+  monkeypatch.setattr(jolts, 'JOLTS_PATH', jp)
+  monkeypatch.setattr(jolts, 'REPORTED_PATH', rp)
+  first = [s for s in jolts.spots(jolts.read_jolts(jp)) if len(s.drives) >= 2]
+  n = next(i for i, s in enumerate(first, 1) if s.bearing == 0 and abs(s.lat - 45.0) < 1e-5)
+  jolts.main(['fixed', str(n)])
+  left = jolts.spots(jolts.read_jolts(jp))
+  assert len(left) == 2 and {s.bearing for s in left} == {0, 180}  # the southbound one and the one 500 m on stay
+  assert len(jolts.read_reports(rp)) == 1  # reports are only removed with unreport or fixed-near
+  # everything around a place: both lanes and the report
+  assert jolts.forget_near(45.0, -93.0, 50.0, path=jp, reports_path=rp) == (2, 1)
+  assert len(jolts.spots(jolts.read_jolts(jp))) == 1 and jolts.read_reports(rp) == []
+  assert 'forgot spot' in capsys.readouterr().out

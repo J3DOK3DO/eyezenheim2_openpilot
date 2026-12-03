@@ -426,6 +426,29 @@ def to_kml(found: list[Spot]) -> str:
           '<name>Rough spots</name>' + ''.join(marks) + '</Document></kml>\n')
 
 
+def forget_near(lat: float, lon: float, radius: float, bearing: float | None = None, path: Path = JOLTS_PATH,
+                reports_path: Path = REPORTED_PATH) -> tuple[int, int]:
+  """Fixed: forget every felt jolt (and your reports) within radius m of here (going `bearing` only, if given). They
+  stop warning from the next drive and aren't shared any more. Returns (jolts, reports) forgotten."""
+  def near(d):
+    return distance_m(lat, lon, float(d['lat']), float(d['lon'])) <= radius and \
+      (bearing is None or heading_diff(d.get('bearing'), bearing) <= SPOT_HEADING)
+  gone = 0
+  kept = []
+  for d in read_jolts(path):
+    if near(d):
+      gone += 1
+    else:
+      kept.append(d)
+  if gone:
+    path.write_text(''.join(json.dumps(d) + '\n' for d in kept))
+  reports = read_reports(reports_path)
+  kept_r = [d for d in reports if not near(d)]
+  if len(kept_r) != len(reports):
+    reports_path.write_text(''.join(json.dumps(d) + '\n' for d in kept_r))
+  return gone, len(reports) - len(kept_r)
+
+
 def read_reports(path: Path = REPORTED_PATH) -> list[dict]:
   return [d for d in read_jolts(path) if 'lat' in d and 'lon' in d]
 
@@ -478,6 +501,13 @@ def main(argv: list[str] | None = None) -> None:
   sub.add_parser('reports', help='list your reports')
   ur = sub.add_parser('unreport', help='remove one of your reports (its number in `reports`)')
   ur.add_argument('n', type=int)
+  fx = sub.add_parser('fixed', help='a spot was fixed: forget it (its number in `list`, with the same --min-drives)')
+  fx.add_argument('n', type=int)
+  fx.add_argument('--min-drives', type=int, default=2)
+  fn = sub.add_parser('fixed-near', help='forget every spot around a place (all fixed, a repaved street)')
+  fn.add_argument('lat', type=float)
+  fn.add_argument('lon', type=float)
+  fn.add_argument('--radius', type=float, default=50.0, help='metres around it (default 50)')
   args = ap.parse_args(argv)
   if args.cmd == 'report':
     add_report(args.lat, args.lon, 'bump' if args.bump else 'pothole', args.heading, args.note)
@@ -492,6 +522,20 @@ def main(argv: list[str] | None = None) -> None:
       head = f"heading {d['bearing']:3d}" if d.get('bearing') is not None else "either way "
       print(f"{i:3d}. {'speed bump' if d.get('kind') == 'bump' else 'pothole   '}  {d['lat']:.6f}, {d['lon']:.6f}  {head}  " +
             d.get('note', ''))
+    return
+  if args.cmd == 'fixed':
+    found = [s for s in spots(read_jolts(JOLTS_PATH)) if len(s.drives) >= args.min_drives]
+    if not 1 <= args.n <= len(found):
+      print(f"no spot {args.n} (see `list --min-drives {args.min_drives}`)")
+      return
+    s = found[args.n - 1]
+    j, _ = forget_near(s.lat, s.lon, SPOT_RADIUS * 1.5, s.bearing, path=JOLTS_PATH,
+                       reports_path=Path('/nonexistent'))  # its jolts, not your reports
+    print(f"forgot spot {args.n} at {s.lat:.6f}, {s.lon:.6f} ({j} jolt(s)): no more warnings there")
+    return
+  if args.cmd == 'fixed-near':
+    j, rep = forget_near(args.lat, args.lon, args.radius, path=JOLTS_PATH, reports_path=REPORTED_PATH)
+    print(f"forgot {j} jolt(s) and {rep} report(s) within {args.radius:.0f} m of {args.lat:.6f}, {args.lon:.6f}")
     return
   if args.cmd == 'unreport':
     gone = remove_report(args.n)

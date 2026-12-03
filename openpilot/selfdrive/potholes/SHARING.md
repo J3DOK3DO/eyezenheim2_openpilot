@@ -162,6 +162,8 @@ python -m openpilot.selfdrive.potholes.jolts export /data/media/0/potholes/spots
 python -m openpilot.selfdrive.potholes.jolts report LAT LON        # report a pothole yourself (--bump: a speed bump;
                                                                    #   --heading 90: only going east)
 python -m openpilot.selfdrive.potholes.jolts reports               # your reports; unreport N removes one
+python -m openpilot.selfdrive.potholes.jolts fixed N               # pothole N (from `list`) was fixed: forget it
+python -m openpilot.selfdrive.potholes.jolts fixed-near LAT LON    # forget everything within 50 m (--radius 200: more)
 python -m openpilot.selfdrive.potholes.share now                   # sync with the shared folder now
 python -m openpilot.selfdrive.potholes.share status                # what's been downloaded
 ```
