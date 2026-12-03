@@ -30,6 +30,7 @@ STATUS_PATH = '/dev/shm/blindspot_status.json'
 SAVE_STATUS_PATH = '/dev/shm/blindspot_stitch.json'  # stitch.STATUS_PATH
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'  # the left camera (or the only one)
 RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera, while signalling right
+REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after flashing the high beams
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter
 PREVIEW_STALE_S = 1.0  # no new preview frame for this long: don't show a frozen picture
 INSET_SIZE = (120, 90)  # the small view on screen: clear of the speed above and the PRNDL and gauge row to the right

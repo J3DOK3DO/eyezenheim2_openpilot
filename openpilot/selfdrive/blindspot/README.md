@@ -25,6 +25,8 @@ re-encodes, so it isn't done on the comma. Single-camera folders join as before.
 With one camera plugged in, it records as always (`drive_<time>.avi`). With two or more, each records its own video
 (`drive_<time>_left.avi`, `_right.avi`, `_rear.avi`), all in the same recording. The side cameras record at 720p, the
 rear at 1080p if it can. The left blinker shows the left camera full screen, and the right blinker the right one.
+Flashing the high beams (pulling the stalk toward you) shows the rear camera full screen for 10 seconds; flash again to
+close it sooner. A blinker takes over. (Read from the car's STALK_STATUS message, 0x374 byte 5 bit 5.)
 
 Cameras of the same model look alike, so each one is known by the USB port it's plugged into. Tell them apart once,
 with the car off and sentry mode off (so the recorder isn't using them):

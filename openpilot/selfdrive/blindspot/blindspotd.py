@@ -40,6 +40,11 @@ from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssemb
 CARD_CHECK_EVERY = 5.0  # s between looks for a USB card while recording to /data
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'  # the left camera (or the only one), mirrored
 RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera, while signalling right
+REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after flashing the high beams
+# Honda STALK_STATUS (0x374, opendbc _honda_common.dbc): byte 5 bit 5 HIGH_BEAM_FLASH (stalk pulled)
+STALK_STATUS = 884
+FLASH_BYTE, FLASH_MASK = 5, 0x20
+REAR_VIEW_S = 10.0  # the rear camera's full-screen view after a flash; flash again to close it early
 CAMS_CHECK_EVERY = 5.0  # s between looks at which cameras are plugged in
 ACTIVE_S = 10.0  # joining skips a folder with a file written this recently: a recording still going (30 fps = 0.03 s)
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
@@ -119,6 +124,14 @@ def preview_rgba(jpeg: bytes, size: tuple[int, int] = PREVIEW_SIZE) -> bytes | N
     return im.tobytes()
   except Exception:
     return None
+
+
+def stalk_flash(frames) -> bool | None:
+  """The high-beam flash bit from the car's stalk message in one `can` packet, or None if it isn't in this one."""
+  for f in frames:
+    if f.address == STALK_STATUS and f.src < 128 and len(f.dat) > FLASH_BYTE:
+      return bool(f.dat[FLASH_BYTE] & FLASH_MASK)
+  return None
 
 
 def write_preview(rgba: bytes, counter: int, size: tuple[int, int] = PREVIEW_SIZE, path: str = PREVIEW_PATH) -> None:
@@ -306,7 +319,9 @@ def main():
   out_dir, on_card = storage.INTERNAL_DIR, False
   next_card_check = 0.0
   previews = 0
-  sm = messaging.SubMaster(['carState', 'deviceState', 'pandaStates'])
+  sm = messaging.SubMaster(['carState', 'deviceState', 'pandaStates', 'can'])
+  flashing = False  # the high-beam stalk pulled (last STALK_STATUS seen)
+  rear_until = 0.0  # the rear camera fills the screen until then
   sentry = params.get_bool("BlindspotCamSentry")
   off_since: float | None = None  # car turned off with sentry mode on
   low_since: float | None = None
@@ -586,17 +601,26 @@ def main():
         next_sync = now + VIDEO_SYNC_EVERY
       if wrote_this_loop:
         next_rec = now + 1.0 / RECORD_FPS
-      # the blinker view: the camera on the side being signalled (the only camera, or the left one, otherwise)
+      # flashing the high beams (pulling the stalk) opens the rear camera full screen, or closes it if it's open
+      if sm.updated['can']:
+        flash = stalk_flash(sm['can'])
+        if flash is not None:
+          if flash and not flashing and 'rear' in slots:
+            rear_until = 0.0 if now < rear_until else now + REAR_VIEW_S
+          flashing = flash
+      # the blinker view: the camera on the side being signalled (the only camera, or the left one, otherwise);
+      # with no blinker, the rear camera for a while after a flash
       if view and now >= next_preview and slots:
         blinker = sm.seen['carState'] and (sm['carState'].leftBlinker or sm['carState'].rightBlinker)
         right = sm.seen['carState'] and sm['carState'].rightBlinker and 'right' in slots
-        src = slots['right'] if right else slots.get('left') or slots.get(None) or slots.get('rear')
+        rear = not blinker and now < rear_until and 'rear' in slots
+        src = slots['right'] if right else slots['rear'] if rear else slots.get('left') or slots.get(None) or slots.get('rear')
         if src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0:
           psize = preview_size(src.size)
           if (rgba := preview_rgba(ensure_dht(src.frame), psize)) is not None:
             previews += 1
-            write_preview(rgba, previews, psize, RIGHT_PREVIEW_PATH if right else PREVIEW_PATH)
-        next_preview = now + 1.0 / (PREVIEW_FPS_BLINKER if blinker else PREVIEW_FPS)
+            write_preview(rgba, previews, psize, RIGHT_PREVIEW_PATH if right else REAR_PREVIEW_PATH if rear else PREVIEW_PATH)
+        next_preview = now + 1.0 / (PREVIEW_FPS_BLINKER if blinker or rear else PREVIEW_FPS)
     outcome = 'done'
   except KeyboardInterrupt:
     outcome = 'done'
@@ -615,7 +639,7 @@ def main():
     up = on_home_wifi(sm) and upload.enabled() and upload.configured()
     if not (unsaved and fmt == VIDEO and start_stitch(out_dir, on_card, rec_dir, upload=up)) and on_card:
       storage.unmount_card()  # flush and release the card, so it can be pulled once parked
-    for p in (PREVIEW_PATH, RIGHT_PREVIEW_PATH):
+    for p in (PREVIEW_PATH, RIGHT_PREVIEW_PATH, REAR_PREVIEW_PATH):
       try:
         os.remove(p)
       except OSError:
