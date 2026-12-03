@@ -35,7 +35,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.blindspot import storage
+from openpilot.selfdrive.blindspot import storage, timestamps
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 
 CAMERAS = ('left', 'rear', 'right')
@@ -137,6 +137,7 @@ def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES, on_segment=None) -> 
   outputs: list[Path] = []
   info: dict[str, dict] = {}
   failed: list[str] = []
+  seconds = 0.0  # the longest camera's video
   for cam in sorted(by_cam, key=lambda c: (c is not None, c or '')):
     segs = by_cam[cam]
     try:
@@ -145,6 +146,8 @@ def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES, on_segment=None) -> 
       failed.append(f"{cam or 'camera'}: {e}")
       continue
     outputs += outs
+    if fps:
+      seconds = max(seconds, frames / fps)
     if cam is not None and outs:
       info[cam] = {'files': [o.name for o in outs], 'start_wall': _start_wall(rec_dir, cam),
                    'start_hms': SEGMENT_RE.match(segs[0].name).group(3), 'fps': round(fps, 3), 'frames': frames}
@@ -162,6 +165,7 @@ def stitch_dir(rec_dir: Path, max_frames: int = MAX_FRAMES, on_segment=None) -> 
     old.update(info)
     meta.write_text(json.dumps(old, indent=1, sort_keys=True))
   if outputs:
+    _write_subtitles(rec_dir, start, info, seconds)
     cloudlog.info(f"blindspot stitch: {rec_dir.name}: -> {', '.join(o.name for o in outputs)}")
   if failed:
     raise OSError('; '.join(failed))
@@ -217,6 +221,27 @@ def _stitch_camera(rec_dir: Path, cam: str | None, segs: list[Path], start: str,
   for seg in segs:
     seg.unlink()
   return outputs, total, (total / all_seconds if all_seconds else 0.0)
+
+
+def _write_subtitles(rec_dir: Path, start: str, info: dict, seconds: float) -> None:
+  """drive_<start>.srt and .ass: date, time and speed (timestamps.py), from the first camera's first frame, else the
+  folder's time to the second. Never fails the join."""
+  try:
+    walls = [v['start_wall'] for v in info.values() if v.get('start_wall')]
+    if walls:
+      t0 = min(walls)
+    else:
+      m = re.search(r'(\d{8})_(\d{6})$', rec_dir.name)
+      if not m:
+        return  # never dated (--unsynced): no clock to show
+      t0 = time.mktime(time.strptime(''.join(m.groups()), '%Y%m%d%H%M%S'))
+    for old in rec_dir.glob('drive_*.srt'):
+      old.unlink()
+    for old in rec_dir.glob('drive_*.ass'):
+      old.unlink()
+    timestamps.write_subtitles(rec_dir / f'drive_{start}', t0, seconds, timestamps.read_speeds(rec_dir))
+  except (OSError, ValueError) as e:
+    cloudlog.warning(f"blindspot stitch: {rec_dir.name}: no subtitles: {e}")
 
 
 def stitch_running(pid_path: str = RUNNING_PATH) -> bool:

@@ -33,6 +33,7 @@ from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 from openpilot.selfdrive.blindspot import stitch
 from openpilot.selfdrive.blindspot import upload
 from openpilot.selfdrive.blindspot import cameras
+from openpilot.selfdrive.blindspot import timestamps
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
                                                 write_status)
 
@@ -324,7 +325,7 @@ def main():
     stop.append(signum)
   signal.signal(signal.SIGINT, on_stop)
   signal.signal(signal.SIGTERM, on_stop)
-  next_status = next_rec = next_preview = next_params = 0.0
+  next_status = next_rec = next_preview = next_params = next_speed = 0.0
   t0 = time.monotonic()
   outcome = 'failed'
   cloudlog.info("blindspotd: started")
@@ -441,6 +442,10 @@ def main():
         elif storage.usb_disks():
           next_card_check = now + 60.0  # a card is there but won't mount (exFAT/NTFS?): don't hammer it
           cloudlog.warning("blindspotd: USB card found but it won't mount, format it FAT32 or ext4")
+      # the speed, once a second while recording with the car on: the drive's subtitles show it (timestamps.py)
+      if now >= next_speed and rec_dir is not None and car_on and sm.seen['carState']:
+        next_speed = now + 1.0
+        timestamps.log_speed(rec_dir, time.time(), sm['carState'].vEgo)  # noqa: TID251  (wall clock, by design)
       if now >= next_status:
         frames, age, reconnects = totals()
         streaming = any(sl.cam is not None for sl in slots.values())

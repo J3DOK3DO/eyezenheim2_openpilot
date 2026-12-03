@@ -48,8 +48,8 @@ def test_recordings_minutes_apart_become_one_video(tmp_path):
   later = _drive(tmp_path, "rec_00000008--20261201_103414", f[:10])  # almost 2 hours later: its own trip
   assert trips.plan(tmp_path) == [[a, tmp_path / "rec_00000006--20261201_084316", tmp_path / "rec_00000007--20261201_084637"]]
   assert trips.join_trips(tmp_path) == 2
-  assert sorted(p.name for p in tmp_path.iterdir()) == [a.name, later.name]
-  assert sorted(p.name for p in a.iterdir()) == ["drive_084156.avi"]
+  assert sorted(p.name for p in tmp_path.iterdir() if p.suffix not in ('.srt', '.ass')) == [a.name, later.name]
+  assert sorted(p.name for p in a.iterdir() if p.suffix not in ('.srt', '.ass')) == ["drive_084156.avi"]
   assert _frames(a / "drive_084156.avi") == f
   assert trips.plan(tmp_path) == []  # 10:34 is still far from the joined trip's end
 
@@ -76,7 +76,7 @@ def test_several_cameras_join_camera_by_camera(tmp_path):
   a = _drive(tmp_path, "rec_00000001--20261202_080216", f[:10], cams=('left', 'rear'))
   _drive(tmp_path, "rec_00000002--20261202_080311", f[10:], cams=('left', 'rear'))
   assert trips.join_trips(tmp_path) == 1
-  assert sorted(p.name for p in a.iterdir()) == ["drive_080216.json", "drive_080216_left.avi", "drive_080216_rear.avi"]
+  assert sorted(p.name for p in a.iterdir() if p.suffix not in ('.srt', '.ass')) == ["drive_080216.json", "drive_080216_left.avi", "drive_080216_rear.avi"]
   assert _frames(a / "drive_080216_left.avi") == f and _frames(a / "drive_080216_rear.avi") == f
   meta = json.loads((a / "drive_080216.json").read_text())
   assert meta['left']['frames'] == 20 and meta['left']['start_wall'] == 1000.0  # the first recording's start
@@ -88,4 +88,5 @@ def test_upload_joins_the_trip_first(tmp_path):
   calls = []
   assert upload.upload_all(tmp_path, is_enabled=lambda: True, lock_path=str(tmp_path / 'lock'),
                            run=lambda cmd: calls.append(cmd) or 0, status_path=str(tmp_path / "s")) is True
-  assert [c[3] for c in calls] == ["gdrive:comma-dashcam/2026-12-02_09-28-55.avi"]
+  assert [c[3] for c in calls] == ["gdrive:comma-dashcam/2026-12-02_09-28-55.avi",  # and its date, time and speed
+                                   "gdrive:comma-dashcam/2026-12-02_09-28-55.ass", "gdrive:comma-dashcam/2026-12-02_09-28-55.srt"]

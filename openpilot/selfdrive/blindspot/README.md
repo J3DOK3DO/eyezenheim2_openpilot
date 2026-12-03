@@ -40,6 +40,14 @@ one becomes the right. Until then, they're named in port order, which may be the
 camera to another port, run `identify` again. `cameras set right 3-1.3` sets one by its port, and `cameras clear`
 forgets them all.
 
+## Date, time and speed
+
+Each joined drive also gets two small subtitle files next to its videos (selfdrive/blindspot/timestamps.py): the day,
+date and time ticking each second in the lower left, and the speed (mph, from the car, logged once a second while the
+car is on) big in the lower right. drive_<time>.ass is the styled one (drag it onto the video in VLC or mpv);
+drive_<time>.srt is plain, for video editors to import as captions. Nothing is re-encoded, so it costs no battery.
+They're uploaded with the videos.
+
 ## Upload to Google Drive
 
 Once set up, every drive's joined video (drive_*.avi, plus drive_*.json with several cameras; nothing else) is

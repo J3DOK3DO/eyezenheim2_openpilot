@@ -40,6 +40,7 @@ MARKER = '.uploaded'
 STATUS_PATH = '/dev/shm/blindspot_upload.json'
 LOCK_PATH = '/dev/shm/blindspot_upload.lock'
 VIDEO = re.compile(r'^drive_\d{6}(_[a-z]+)?(_\d+)?\.avi$')  # joined videos: drive_<time>[_<camera>][_<part>].avi
+SUBTITLES = re.compile(r'^drive_\d{6}\.(?:srt|ass)$')  # date, time and speed (timestamps.py), next to the videos
 _STARTED = re.compile(r'(\d{8})_(\d{6})$')  # rec_<count>--20261202_093006, or the older rec_20261202_093006
 
 
@@ -94,6 +95,10 @@ def videos(rec_dir: Path) -> list[Path]:
   return sorted(p for p in rec_dir.iterdir() if VIDEO.match(p.name))
 
 
+def subtitle_files(rec_dir: Path) -> list[Path]:
+  return sorted(p for p in rec_dir.iterdir() if SUBTITLES.match(p.name))
+
+
 def video_name(rec_name: str, video: str, fallback: float | None = None) -> str:
   """What a joined video is called on Drive: when the drive started, then camera and part if any.
   rec_00000024--20261202_093006 + drive_093006_left_2.avi -> 2026-12-02_09-30-06_left_2.avi. A folder started before
@@ -141,6 +146,9 @@ def rclone_commands(rec_dir: Path, rclone: Path = RCLONE, config: Path = CONFIG,
     name = video_name(rec_dir.name, v.name)
     out.append([str(rclone), 'copyto', str(v), f'{base}/{name}', '--drive-chunk-size', '32M']
                + _rclone_opts(config))
+  for sub in subtitle_files(rec_dir):  # named like the video(s), so a player finds them: 2026-12-02_09-30-06.srt
+    name = video_name(rec_dir.name, sub.stem + '.avi').removesuffix('.avi') + sub.suffix
+    out.append([str(rclone), 'copyto', str(sub), f'{base}/{name}'] + _rclone_opts(config))
   return out
 
 

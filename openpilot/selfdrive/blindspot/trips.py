@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.blindspot import stitch, storage
+from openpilot.selfdrive.blindspot import stitch, storage, timestamps
 
 TRIP_GAP_S = 10 * 60  # parked less than this between recordings: the same trip
 MARKER = '.uploaded'  # upload.MARKER (upload imports this module)
@@ -139,6 +139,15 @@ def join_trip(dirs: list[Path]) -> Path:
   for d in dirs:
     for j in d.glob('drive_*.json'):
       j.unlink()
+    for sub in [*d.glob('drive_*.srt'), *d.glob('drive_*.ass')]:
+      sub.unlink()  # stitch_dir writes the trip's own
+  speeds = first / timestamps.SPEED_FILE
+  for d in dirs[1:]:  # each recording's speed readings, into the trip's (by clock time, so order doesn't matter)
+    other = d / timestamps.SPEED_FILE
+    if other.exists():
+      with open(speeds, 'a') as f:
+        f.write(other.read_text())
+      other.unlink()
   for d in dirs[1:]:
     try:
       d.rmdir()
