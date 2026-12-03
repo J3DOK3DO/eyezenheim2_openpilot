@@ -65,20 +65,29 @@ def brightness(jpeg: bytes) -> float:
 
 
 def grab(cam_info: dict, seconds: float = 3.0) -> list[bytes]:
-  """A few frames from one camera (the recorder must not be using it)."""
+  """A few frames from one camera (the recorder must not be using it), asked for as the recorder does (720p, 30 fps).
+  Raises with the camera's own reason when it sends nothing."""
+  import subprocess
+  import os
   import usb1
   from openpilot.tools.blindspot.uvc_grab import Camera, FrameAssembler
+  node = f"/dev/bus/usb/{cam_info['bus']:03d}/{cam_info['dev']:03d}"
+  if os.path.exists(node) and not os.access(node, os.R_OK | os.W_OK):  # as the recorder does: usbfs is root-only
+    subprocess.run(['sudo', '-n', 'chmod', '666', node], check=False, timeout=5, capture_output=True)
   ctx = usb1.USBContext()
   asm = FrameAssembler()
-  cam = Camera(usb1, ctx, cam_info['vid'], cam_info['pid'], ((640, 480), (1280, 720), (1920, 1080)), 15, asm,
+  cam = Camera(usb1, ctx, cam_info['vid'], cam_info['pid'], ((1280, 720), (640, 480)), 30, asm,
                verbose=False, recenter=False, where=(cam_info['bus'], cam_info['dev']))
   try:
     cam.start()
     end = time.monotonic() + seconds
-    while time.monotonic() < end:
-      ctx.handleEventsTimeout(tv=0.05)
+    while time.monotonic() < end and not cam.failed:
+      ctx.handleEventsTimeout(tv=0.1)
   finally:
     cam.close()
+    time.sleep(0.5)  # let it settle before the next camera on the same hub
+  if not asm.frames:
+    raise OSError(getattr(cam, 'fail_reason', '') or "it sent no picture")
   return list(asm.frames[-5:])  # the last ones: a camera's first frames can be dark while its exposure settles
 
 
@@ -123,11 +132,9 @@ def main(argv: list[str] | None = None) -> None:
     levels, failed = {}, []
     for c in found:
       try:
-        frames = grab(c)
+        frames, why = grab(c), ""
       except Exception as e:
-        frames, why = [], str(e)
-      else:
-        why = "it sent no picture"
+        frames, why = [], f"{type(e).__name__}: {e}"
       if not frames:
         failed.append(c['port'])
         print(f"  port {c['port']}: couldn't get a picture ({why})")
