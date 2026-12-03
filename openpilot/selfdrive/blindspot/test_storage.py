@@ -123,3 +123,14 @@ def test_trim_internal_keeps_15_gb_free_not_a_2_gb_cap(tmp_path, monkeypatch):
     "rec_00000001--20261203_000000", "rec_00000002--20261203_010000"]
   free[0] = 34  # plenty of room: a big earlier drive stays, however big
   assert storage.trim(tmp_path, on_card=False, keep=current) == []
+
+
+def test_is_full(tmp_path, monkeypatch):
+  import shutil
+  from collections import namedtuple
+  from openpilot.selfdrive.blindspot import storage
+  Usage = namedtuple('Usage', 'total used free')
+  monkeypatch.setattr(shutil, 'disk_usage', lambda p: Usage(100, 95, 5))
+  assert storage.is_full(tmp_path, True)  # card over 90% used
+  assert not storage.is_full(tmp_path, False, min_free=4)
+  assert storage.is_full(tmp_path, False, min_free=5)

@@ -44,3 +44,20 @@ def test_a_letter_for_each_camera():
   status = {'cams': {'rear': 0.1, 'right': None, 'left': 9.0}}
   assert camera_letters(status) == [('L', False), ('R', False), ('B', True)]
   assert camera_letters({'cams': {'left': 0.0, 'right': 0.2}}) == [('L', True), ('R', True)]
+
+
+def test_drops_label():
+  from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import drops_label
+  assert drops_label(None) is None
+  assert drops_label({'drops': 0}) is None
+  assert drops_label({'drops': 1}) == "1 drop"
+  assert drops_label({'drops': 3}) == "3 drops"
+  assert drops_label({'drops': 'x'}) is None
+
+
+def test_storage_tag():
+  from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import storage_tag
+  assert storage_tag({'storage': 'internal'}) is None
+  assert storage_tag({'storage': 'card'}) == ("SD", False)
+  assert storage_tag({'storage': 'card', 'full': True}) == ("SD FULL", True)
+  assert storage_tag({'storage': 'internal', 'full': True}) == ("FULL", True)

@@ -111,6 +111,25 @@ def camera_letters(status: dict | None) -> list[tuple[str, bool]]:
   return out
 
 
+def drops_label(status: dict | None) -> str | None:
+  """How many times the cameras dropped out this drive ("3 drops"), None before the first."""
+  try:
+    n = int((status or {}).get('drops') or 0)
+  except (TypeError, ValueError):
+    return None
+  return f"{n} drop{'s' if n != 1 else ''}" if n > 0 else None
+
+
+def storage_tag(status: dict | None) -> tuple[str, bool] | None:
+  """(text, warn) beside the icon: "SD" when recording to the card; "FULL" (warn) when the oldest recordings are
+  being deleted to make room. None: internal storage with room to spare."""
+  status = status or {}
+  card, full = status.get('storage') == 'card', bool(status.get('full'))
+  if card:
+    return ("SD FULL", True) if full else ("SD", False)
+  return ("FULL", True) if full else None
+
+
 def camera_polygons(x: float, y: float, h: float) -> list[np.ndarray]:
   """Video camera: body and lens hood (triangle), top-left at (x, y), h tall. Screen coordinates."""
   body = np.array([(x, y + h * 0.15), (x + h * 0.95, y + h * 0.15), (x + h * 0.95, y + h * 0.85), (x, y + h * 0.85)])
@@ -238,11 +257,20 @@ class BlindspotIndicator:
         rl.draw_text_ex(tag_font, letter, rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
         rl.draw_text_ex(tag_font, letter, rl.Vector2(tx, y), 18, 0, GREEN if working else WARN)
         tx += 16
-    if state != DONE and self._status and self._status.get('storage') == 'card':
-      # "SD" beside the icon: recordings are going to the USB card, not the comma's own storage
+    tag = storage_tag(self._status) if state != DONE else None
+    if tag is not None:
+      # "SD": recordings go to the USB card. "FULL" (amber): the oldest recordings are being deleted to make room
+      text, warn = tag
       tx += 4
-      rl.draw_text_ex(tag_font, "SD", rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
-      rl.draw_text_ex(tag_font, "SD", rl.Vector2(tx, y), 18, 0, rl.WHITE)
+      rl.draw_text_ex(tag_font, text, rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
+      rl.draw_text_ex(tag_font, text, rl.Vector2(tx, y), 18, 0, WARN if warn else rl.WHITE)
+      tx += measure_text_cached(tag_font, text, 18).x
+    drops = drops_label(self._status) if state != DONE else None
+    if drops is not None:
+      # how flaky the cameras are this drive, at a glance
+      tx += 8
+      rl.draw_text_ex(tag_font, drops, rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
+      rl.draw_text_ex(tag_font, drops, rl.Vector2(tx, y), 18, 0, rl.Color(255, 255, 255, 200))
 
     if message and save == SAVE_HIDDEN:
       self._draw_pill(content, message, rl.Color(0, 90, 30, 215) if state == DONE else rl.Color(150, 20, 20, 225))

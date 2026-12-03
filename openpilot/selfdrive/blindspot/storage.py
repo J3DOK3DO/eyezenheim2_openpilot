@@ -150,6 +150,15 @@ def dir_size(p: Path) -> int:
     return 0
 
 
+def is_full(out_dir: Path, on_card: bool, fill: float = CARD_FILL, min_free: int = INTERNAL_MIN_FREE) -> bool:
+  """At the limit trim() keeps to: from here on, each new recording deletes the oldest ones."""
+  try:
+    du = shutil.disk_usage(out_dir)
+  except OSError:
+    return False
+  return du.used >= fill * du.total if on_card else du.free <= min_free
+
+
 def trim(out_dir: Path, on_card: bool, keep: Path | None = None, cap: int | None = None, fill: float = CARD_FILL,
          min_free: int = INTERNAL_MIN_FREE) -> list[Path]:
   """Delete the oldest recordings until the card is below `fill` (card), or /data has `min_free` bytes free

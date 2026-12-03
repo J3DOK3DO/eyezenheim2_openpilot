@@ -122,3 +122,13 @@ def test_one_stuck_camera_restarts_the_recorder():
   slots['right'].fail_streak = b.CAM_RESTART_STREAK
   assert b.camera_stuck(slots)
   assert not b.all_cameras_stuck(slots)  # the left is fine: no hub reconnect, just the restart
+
+
+def test_drops_carry_over_only_a_restart(tmp_path):
+  path = str(tmp_path / 'drops.json')
+  assert b.load_drops(100.0, path) == 0  # nothing saved yet
+  b.save_drops(5, None, path)
+  assert b.load_drops(100.0, path) == 0  # the last recorder just stopped: a new drive
+  b.save_drops(5, 90.0, path)
+  assert b.load_drops(100.0, path) == 5  # it restarted itself 10 s ago: same drive
+  assert b.load_drops(90.0 + b.DROPS_CARRY_S + 1, path) == 0

@@ -12,6 +12,7 @@
 
 It only reads from the camera and never feeds anything that drives the car.
 """
+import json
 import os
 import signal
 import struct
@@ -97,6 +98,9 @@ RESTART_OFF_S = 4.0
 # One camera that drops and comes back on USB gets a new device number, which this process can't see either: it stays
 # orange until the recorder restarts. So any camera failing this many times in a row (~30 s) restarts it too.
 CAM_RESTART_STREAK = 6
+DROPS_PATH = '/dev/shm/blindspot_drops.json'  # this drive's camera dropouts, kept across the recorder's own restarts
+DROPS_CARRY_S = 60.0  # a recorder starting this soon after one asked for a restart carries its count on
+FULL_CHECK_EVERY = 30.0
 REPO_DIR = Path(__file__).resolve().parents[3]  # /data/openpilot
 # The kernel caps the memory all USB programs together may have queued (usbfs_memory_mb, 16 MB). The cameras ran into
 # it: "usb_submit_urb returned -12" (out of memory) in dmesg, then LIBUSB_ERROR_IO on every camera at once.
@@ -174,6 +178,29 @@ def raise_usbfs_memory(path: str = USBFS_MEMORY_PATH, mb: int = USBFS_MEMORY_MB)
     return int(Path(path).read_text())
   except (OSError, ValueError, subprocess.TimeoutExpired):
     return current
+
+
+def load_drops(now: float, path: str = DROPS_PATH) -> int:
+  """The dropouts so far this drive: kept if the last recorder restarted itself just now, else a new drive (0)."""
+  try:
+    with open(path) as f:
+      d = json.load(f)
+    restart_at = d.get('restart_at')
+    if restart_at is not None and 0 <= now - float(restart_at) <= DROPS_CARRY_S:
+      return int(d.get('drops', 0))
+  except (OSError, ValueError, TypeError, AttributeError):
+    pass
+  return 0
+
+
+def save_drops(drops: int, restart_at: float | None = None, path: str = DROPS_PATH) -> None:
+  tmp = f"{path}.tmp"
+  try:
+    with open(tmp, 'w') as f:
+      json.dump({'drops': drops, 'restart_at': restart_at}, f)
+    os.replace(tmp, path)
+  except OSError:
+    pass
 
 
 def restart_via_manager(params) -> bool:
@@ -435,6 +462,8 @@ def main():
   rec_started = 0.0
   park_since: float | None = None
   last_hub_reset = -HUB_RESET_EVERY
+  drops_before = load_drops(time.monotonic())  # earlier recorders' dropouts this drive
+  full, next_full = False, 0.0
   restart = False  # stopping so the manager starts a new recorder
   moved = False  # the car has driven since the last save: Park right after starting it isn't the end of a drive
   paused = False  # in park and this drive's video saved: wait for the next drive
@@ -522,6 +551,7 @@ def main():
           if ok and restart_via_manager(params):
             cloudlog.warning("blindspotd: restarting the recorder after the hub reconnect")
             restart = True
+            save_drops(drops_before + totals()[2] + 1, time.monotonic())
             break
       elif camera_stuck(slots) and now - last_hub_reset >= HUB_RESET_EVERY:
         last_hub_reset = now
@@ -529,6 +559,7 @@ def main():
         if restart_via_manager(params):
           cloudlog.warning(f"blindspotd: restarting the recorder, {stuck} stuck")
           restart = True
+          save_drops(drops_before + totals()[2] + 1, time.monotonic())
           break
           next_cams = 0.0
           now = time.monotonic()
@@ -596,12 +627,16 @@ def main():
       if now >= next_speed and rec_dir is not None and car_on and sm.seen['carState']:
         next_speed = now + 1.0
         timestamps.log_speed(rec_dir, time.time(), sm['carState'].vEgo)  # noqa: TID251  (wall clock, by design)
+      if now >= next_full:
+        next_full = now + FULL_CHECK_EVERY
+        full = record and storage.is_full(out_dir, on_card)
       if now >= next_status:
         frames, age, reconnects = totals()
+        save_drops(drops_before + reconnects)
         streaming = any(sl.cam is not None for sl in slots.values())
         write_status('parked' if paused else 'recording' if streaming else 'reconnecting', frames, age, reconnects,
                      storage='card' if on_card else 'internal', sentry=sentry and not car_on,
-                     cams=cam_ages())
+                     cams=cam_ages(), drops=drops_before + reconnects, full=full)
         next_status = now + STATUS_EVERY
 
       if usb_error.is_set():
