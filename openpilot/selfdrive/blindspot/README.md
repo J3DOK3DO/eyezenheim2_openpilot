@@ -12,7 +12,7 @@ running offroad), an hour per folder, each finished hour joined in the backgroun
 60 s (the comma itself shuts down at 11.8 V) or after 12 h (BlindspotSentryStopped, cleared on the next drive). Needs the comma and the hub powered with the car off.
 They go to a USB card or flash drive on the hub when one is plugged in (FAT32 or ext4; the AGNOS kernel
 has no exFAT), mounted at /data/media/0/blindspot_card, kept until the card is 90% full. Without one they go to
-/data/media/0/blindspot (2 GB cap). The card is unmounted when going offroad: pull it only when parked.
+/data/media/0/blindspot (down to 15 GB free; the oldest drives go first). The card is unmounted when going offroad: pull it only when parked.
 
 Several cameras (the 3-camera dashcam, next): each camera's 1-minute files carry its name (left_0000_152948.avi,
 rear_..., right_...) and are joined into one file per camera (drive_152948_left.avi, _rear, _right) plus

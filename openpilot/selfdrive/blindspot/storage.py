@@ -2,7 +2,7 @@
 
 AGNOS has USB mass storage, FAT32 (vfat) and ext4 in its kernel, but no exFAT, so cards must be FAT32 or ext4.
 The first partition of the first removable USB disk is mounted at MOUNT_POINT (sudo -n, like the USB speaker fix).
-On the card, recordings may use the card up to CARD_FILL; on /data they're capped at INTERNAL_CAP bytes.
+On the card, recordings may use the card up to CARD_FILL; on /data they may fill it down to INTERNAL_MIN_FREE free.
 Unmounted (after a sync) when blindspotd stops, i.e. when going offroad: pull the card only when parked.
 """
 import os
@@ -15,7 +15,10 @@ from pathlib import Path
 INTERNAL_DIR = Path('/data/media/0/blindspot')
 MOUNT_POINT = Path('/data/media/0/blindspot_card')
 CARD_SUBDIR = 'blindspot'
-INTERNAL_CAP = 2 * 1024 ** 3
+# the comma's own storage: the dashcam may use it down to this much free space (the oldest drives go first). It was a
+# 2 GB cap, which deleted a whole 45-minute three-camera drive (~15 GB) as soon as the next recording started.
+# Above openpilot's own deleter (which frees its drive logs below ~10% / 5 GB), so the two don't fight.
+INTERNAL_MIN_FREE = 15 * 1024 ** 3
 CARD_FILL = 0.90  # keep 10% of the card free
 SYS_BLOCK = Path('/sys/block')
 
@@ -147,12 +150,23 @@ def dir_size(p: Path) -> int:
     return 0
 
 
-def trim(out_dir: Path, on_card: bool, keep: Path | None = None, cap: int = INTERNAL_CAP, fill: float = CARD_FILL) -> list[Path]:
-  """Delete the oldest recordings until under the cap (internal) or the card is below `fill` (card).
-  Never deletes `keep`, the recording in progress."""
+def trim(out_dir: Path, on_card: bool, keep: Path | None = None, cap: int | None = None, fill: float = CARD_FILL,
+         min_free: int = INTERNAL_MIN_FREE) -> list[Path]:
+  """Delete the oldest recordings until the card is below `fill` (card), or /data has `min_free` bytes free
+  (internal; `cap`: under that many bytes of recordings instead). Never deletes `keep`, the recording in progress."""
   removed = []
   recs = recording_dirs(out_dir)
-  if on_card:
+  if not on_card and cap is None:
+    for p in recs:
+      try:
+        if shutil.disk_usage(out_dir).free >= min_free:
+          break
+      except OSError:
+        break
+      if p != keep:
+        shutil.rmtree(p, ignore_errors=True)
+        removed.append(p)
+  elif on_card:
     for p in recs:
       try:
         du = shutil.disk_usage(out_dir)

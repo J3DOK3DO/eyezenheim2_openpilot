@@ -103,3 +103,23 @@ def test_unsynced_folder_gets_its_time(tmp_path):
   f.close()
   assert (new / "0000_000000.avi").read_bytes() == b"more"
   assert storage.dated_recording(new, 1796137625.0) == new  # already dated: left as it is
+
+
+def test_trim_internal_keeps_15_gb_free_not_a_2_gb_cap(tmp_path, monkeypatch):
+  for i in range(4):
+    _rec(tmp_path, f"rec_0000000{i + 1}--20261203_0{i}0000", 1000)
+  free = [12]  # GB free on /data; each recording deleted frees 2
+  real_rmtree = storage.shutil.rmtree
+
+  def fake_rmtree(p, **kw):
+    free[0] += 2
+    real_rmtree(p, **kw)
+
+  gb = 1024 ** 3
+  monkeypatch.setattr(storage.shutil, "disk_usage", lambda _: storage.shutil._ntuple_diskusage(89 * gb, (89 - free[0]) * gb, free[0] * gb))
+  monkeypatch.setattr(storage.shutil, "rmtree", fake_rmtree)
+  current = tmp_path / "rec_00000004--20261203_030000"
+  assert [p.name for p in storage.trim(tmp_path, on_card=False, keep=current)] == [
+    "rec_00000001--20261203_000000", "rec_00000002--20261203_010000"]
+  free[0] = 34  # plenty of room: a big earlier drive stays, however big
+  assert storage.trim(tmp_path, on_card=False, keep=current) == []
