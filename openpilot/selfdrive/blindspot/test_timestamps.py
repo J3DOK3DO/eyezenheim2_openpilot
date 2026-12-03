@@ -27,6 +27,18 @@ def test_one_subtitle_a_second_with_day_date_time_and_big_speed(tmp_path):
   assert "00:00:00,000 --> 00:00:01,000\nThu Dec 3, 2026  11:42:07 PM" in srt and "<b>45 mph</b>" in srt
   assert srt.rstrip().endswith("11:42:11 PM")  # no reading within 3 s of the last second: no speed
   ass = ass_p.read_text()
-  assert "Thursday, Dec 3, 2026" in ass and "{\\fs52\\c&HFFFFFF&}11:42:08 PM" in ass
+  assert "Thursday, Dec 3, 2026" in ass and "{\\fs42\\c&HFFFFFF&}11:42:08 PM" in ass
   assert "Dialogue: 0,0:00:00.00,0:00:01.00,Speed,,0,0,0,,45{\\fs50} mph" in ass
   assert ass.count(",Speed,") == 4
+
+
+def test_green_screen_overlay_one_frame_a_second(tmp_path):
+  import pytest
+  if ts._font_path() is None:
+    pytest.skip("no font")
+  from openpilot.selfdrive.blindspot.stitch import read_avi
+  start = time.mktime(time.strptime('20261203234207', '%Y%m%d%H%M%S'))
+  out = ts.write_overlay(tmp_path / 'drive_234207_overlay.avi', start, 3.2, [(start, 20.0)])
+  (w, h, fps), frames = read_avi(out)
+  assert (w, h, fps) == (1920, 1080, 1) and len(list(frames)) == 4
+  assert not list(tmp_path.glob('*.partial'))

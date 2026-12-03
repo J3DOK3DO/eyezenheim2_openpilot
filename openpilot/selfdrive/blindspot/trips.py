@@ -139,7 +139,7 @@ def join_trip(dirs: list[Path]) -> Path:
   for d in dirs:
     for j in d.glob('drive_*.json'):
       j.unlink()
-    for sub in [*d.glob('drive_*.srt'), *d.glob('drive_*.ass')]:
+    for sub in [*d.glob('drive_*.srt'), *d.glob('drive_*.ass'), *d.glob('drive_*_overlay.avi')]:
       sub.unlink()  # stitch_dir writes the trip's own
   speeds = first / timestamps.SPEED_FILE
   for d in dirs[1:]:  # each recording's speed readings, into the trip's (by clock time, so order doesn't matter)

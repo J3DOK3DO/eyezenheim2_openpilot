@@ -125,7 +125,7 @@ def _rclone_opts(config: Path) -> list[str]:
 def drive_folder(rec_name: str, names: list[str]) -> str | None:
   """With several cameras, a drive's videos go in their own folder, named like them without the camera
   (2026-12-02_09-30-06/), so one drive is one download; a single camera's video goes straight into FOLDER."""
-  if not any(VIDEO.match(n) and VIDEO.match(n).group(1) for n in names):
+  if not any((m := VIDEO.match(n)) and m.group(1) in ('_left', '_rear', '_right') for n in names):
     return None
   m = _STARTED.search(rec_name)
   if not m:

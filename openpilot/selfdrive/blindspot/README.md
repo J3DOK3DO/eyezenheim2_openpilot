@@ -45,8 +45,10 @@ forgets them all.
 Each joined drive also gets two small subtitle files next to its videos (selfdrive/blindspot/timestamps.py): the day,
 date and time ticking each second in the lower left, and the speed (mph, from the car, logged once a second while the
 car is on) big in the lower right. drive_<time>.ass is the styled one (drag it onto the video in VLC or mpv);
-drive_<time>.srt is plain, for video editors to import as captions. Nothing is re-encoded, so it costs no battery.
-They're uploaded with the videos.
+drive_<time>.srt is plain, for video editors to import as captions. drive_<time>_overlay.avi is the same on a green
+screen for editors like Filmora: put it on the track above the cameras and turn on Chroma Key. It's one frame a second
+(a few minutes of CPU per hour of driving, about 1 MB a minute), not a re-encode of the cameras. All of them are
+uploaded with the videos.
 
 ## Upload to Google Drive
 

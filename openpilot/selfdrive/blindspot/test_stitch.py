@@ -35,7 +35,7 @@ def test_joins_into_one_file(tmp_path):
   _segment(rec / "0002_153148.avi", all_frames[20:], close=False)  # the last minute was cut off
   out = stitch.stitch_dir(rec)
   assert [p.name for p in out] == ["drive_152948.avi"]
-  assert sorted(p.name for p in rec.iterdir() if p.suffix not in ('.srt', '.ass')) == ["drive_152948.avi"]
+  assert sorted(p.name for p in rec.iterdir() if p.suffix not in ('.srt', '.ass') and not p.name.endswith('_overlay.avi')) == ["drive_152948.avi"]
   assert _frames(out[0]) == all_frames
   assert stitch.stitch_dir(rec) == []  # nothing left to do
 
@@ -59,8 +59,8 @@ def test_skips_drive_in_progress_and_redoes_half_done(tmp_path):
     _segment(d / "0000_100000.avi", [_jpeg(1), _jpeg(2)])
   (old / "drive_100000.avi.partial").write_bytes(b"half")  # power lost mid-join last time
   stitch.stitch_all(tmp_path, before="rec_20261130_115959")
-  assert sorted(p.name for p in old.iterdir() if p.suffix not in ('.srt', '.ass')) == ["drive_100000.avi"]
-  assert sorted(p.name for p in new.iterdir() if p.suffix not in ('.srt', '.ass')) == ["0000_100000.avi"]  # still recording: left alone
+  assert sorted(p.name for p in old.iterdir() if p.suffix not in ('.srt', '.ass') and not p.name.endswith('_overlay.avi')) == ["drive_100000.avi"]
+  assert sorted(p.name for p in new.iterdir() if p.suffix not in ('.srt', '.ass') and not p.name.endswith('_overlay.avi')) == ["0000_100000.avi"]  # still recording: left alone
 
 
 def test_status_progress(tmp_path):
@@ -96,8 +96,8 @@ def test_clock_off_after_reboot_still_joins_the_drive(tmp_path):
     os.utime(p, (old, old))
   _segment(after_reboot / "0000_003632.avi", [_jpeg(4)])
   assert stitch.stitch_all(tmp_path, finished=[after_reboot.name], active_s=10) is True
-  assert sorted(p.name for p in drive.iterdir() if p.suffix not in ('.srt', '.ass')) == ["drive_070705.avi"]
-  assert sorted(p.name for p in after_reboot.iterdir() if p.suffix not in ('.srt', '.ass')) == ["drive_003632.avi"]
+  assert sorted(p.name for p in drive.iterdir() if p.suffix not in ('.srt', '.ass') and not p.name.endswith('_overlay.avi')) == ["drive_070705.avi"]
+  assert sorted(p.name for p in after_reboot.iterdir() if p.suffix not in ('.srt', '.ass') and not p.name.endswith('_overlay.avi')) == ["drive_003632.avi"]
   assert len(_frames(drive / "drive_070705.avi")) == 3
 
 
@@ -112,7 +112,7 @@ def test_skips_only_the_folder_still_recording(tmp_path):
   old = time.time() - 600
   os.utime(done / "0000_000000.avi", (old, old))
   assert stitch.stitch_all(tmp_path, active_s=10) is True
-  assert [p.name for p in done.iterdir() if p.suffix not in ('.srt', '.ass')] == ["drive_000000.avi"]
+  assert [p.name for p in done.iterdir() if p.suffix not in ('.srt', '.ass') and not p.name.endswith('_overlay.avi')] == ["drive_000000.avi"]
   assert [p.name for p in live.iterdir()] == ["0000_000000.avi"]  # still recording: left alone
   assert stitch.being_recorded(live, 10) and not stitch.being_recorded(done, 10)
 
@@ -148,7 +148,7 @@ def test_three_cameras_each_get_their_own_file(tmp_path):
   meta = json.loads((rec / "drive_152948.json").read_text())
   assert meta["left"]["start_wall"] == 1796212188.25 and meta["rear"]["start_wall"] is None
   assert meta["right"]["start_hms"] == "152949" and meta["rear"]["frames"] == 12
-  assert sorted(p.name for p in rec.iterdir() if p.suffix not in ('.srt', '.ass')) == ["drive_152948.json", "drive_152948_left.avi",
+  assert sorted(p.name for p in rec.iterdir() if p.suffix not in ('.srt', '.ass') and not p.name.endswith('_overlay.avi')) == ["drive_152948.json", "drive_152948_left.avi",
                                                    "drive_152948_rear.avi", "drive_152948_right.avi"]
 
 
@@ -177,7 +177,7 @@ def test_one_bad_camera_keeps_its_files_and_the_others_join(tmp_path, monkeypatc
   monkeypatch.setattr(stitch, "_stitch_camera", flaky)
   with pytest.raises(OSError, match="rear"):
     stitch.stitch_dir(rec)
-  names = sorted(p.name for p in rec.iterdir() if p.suffix not in ('.srt', '.ass'))
+  names = sorted(p.name for p in rec.iterdir() if p.suffix not in ('.srt', '.ass') and not p.name.endswith('_overlay.avi'))
   assert "drive_100000_left.avi" in names and "rear_0000_100000.avi" in names
 
 
