@@ -94,6 +94,9 @@ HUB_RESET_EVERY = 60.0  # s: at most this often, so a hub that won't come back i
 # setting off and on, as by hand, has the manager stop this one and start another. A small helper outside this
 # process does the off and on. (Starting the process over with exec left it not running at all.)
 RESTART_OFF_S = 4.0
+# One camera that drops and comes back on USB gets a new device number, which this process can't see either: it stays
+# orange until the recorder restarts. So any camera failing this many times in a row (~30 s) restarts it too.
+CAM_RESTART_STREAK = 6
 REPO_DIR = Path(__file__).resolve().parents[3]  # /data/openpilot
 # The kernel caps the memory all USB programs together may have queued (usbfs_memory_mb, 16 MB). The cameras ran into
 # it: "usb_submit_urb returned -12" (out of memory) in dmesg, then LIBUSB_ERROR_IO on every camera at once.
@@ -138,6 +141,11 @@ def common_hub(ports: list[str]) -> str | None:
 def all_cameras_stuck(slots) -> bool:
   """Two or more cameras, every one closed and failing HUB_RESET_STREAK times in a row: the hub, not a camera."""
   return len(slots) > 1 and all(sl.cam is None and sl.fail_streak >= HUB_RESET_STREAK for sl in slots.values())
+
+
+def camera_stuck(slots) -> bool:
+  """Some camera closed and failing CAM_RESTART_STREAK times in a row (its own resets, at 3 and 6, didn't help)."""
+  return any(sl.cam is None and sl.fail_streak >= CAM_RESTART_STREAK for sl in slots.values())
 
 
 def reset_hub(hub: str, sys_usb: Path = Path('/sys/bus/usb/devices')) -> bool:
@@ -515,6 +523,13 @@ def main():
             cloudlog.warning("blindspotd: restarting the recorder after the hub reconnect")
             restart = True
             break
+      elif camera_stuck(slots) and now - last_hub_reset >= HUB_RESET_EVERY:
+        last_hub_reset = now
+        stuck = ", ".join(str(sl.role or 'camera') for sl in slots.values() if sl.cam is None and sl.fail_streak >= CAM_RESTART_STREAK)
+        if restart_via_manager(params):
+          cloudlog.warning(f"blindspotd: restarting the recorder, {stuck} stuck")
+          restart = True
+          break
           next_cams = 0.0
           now = time.monotonic()
 

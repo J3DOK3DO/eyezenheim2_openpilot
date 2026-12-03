@@ -114,3 +114,11 @@ def test_raise_usbfs_memory_leaves_a_high_or_no_cap(tmp_path):
   cap.write_text('512\n')
   assert b.raise_usbfs_memory(str(cap)) == 512
   assert b.raise_usbfs_memory(str(tmp_path / 'missing')) is None
+
+
+def test_one_stuck_camera_restarts_the_recorder():
+  slots = {r: b.CamSlot(r, p) for r, p in (('left', '3-1.3'), ('right', '3-1.4.2'))}
+  assert not b.camera_stuck(slots)
+  slots['right'].fail_streak = b.CAM_RESTART_STREAK
+  assert b.camera_stuck(slots)
+  assert not b.all_cameras_stuck(slots)  # the left is fine: no hub reconnect, just the restart
