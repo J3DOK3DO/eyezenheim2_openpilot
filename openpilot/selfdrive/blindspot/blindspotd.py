@@ -458,6 +458,8 @@ def main():
   mic_on = params.get_bool(audio.PARAM)
   mic = audio.Mic()
   next_mic = next_ptz = 0.0
+  follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
+  follow = ptz.Follow()
   off_since: float | None = None  # car turned off with sentry mode on
   low_since: float | None = None
   volt_filter = VoltageFilter()
@@ -512,6 +514,7 @@ def main():
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
         sentry = params.get_bool("BlindspotCamSentry")
         mic_on = params.get_bool(audio.PARAM)
+        follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
         if new_fmt != fmt:
           fmt = new_fmt
@@ -634,6 +637,11 @@ def main():
         if cmd is not None:
           res = ptz.run(cmd, slots)
           cloudlog.info(f"blindspotd: camera move: {res['msg']}")
+        if follow_mode and sm.seen['carState']:
+          cs = sm['carState']
+          took = follow.update(follow_mode, cs.leftBlinker, cs.rightBlinker, cs.steeringAngleDeg, now, ptz.mover(slots))
+          if took is not None:
+            cloudlog.debug(f"blindspotd: camera follows: pan {took} deg")
       # the cabin's sound from a camera's mic, while recording (audio.py; BlindspotMic)
       if now >= next_mic:
         next_mic = now + 1.0

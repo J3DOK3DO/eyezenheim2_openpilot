@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.ssh_key import SshKeyFetcher
 
 ONROAD_STYLE_LABELS = ("normal", "gta", "top view")  # OnroadStyle param: 0, 1, 2
+CAM_FOLLOW_LABELS = ("off", "blinker", "steering")  # BlindspotCamFollow param: 0, 1, 2
 
 
 class AlphaLongConfirmPage(NavScroller):
@@ -161,6 +162,11 @@ class DeveloperLayoutMici(NavScroller):
     self._upload_toggle = BigParamControl("dashcam upload", "BlindspotUpload",
                                           description="Upload the camera's drives to Google Drive when parked on home " +
                                                       "Wi-Fi (not a phone hotspot). Needs rclone set up: see the blindspot README.")
+    self._cam_follow_toggle = BigMultiParamToggle("camera follows", "BlindspotCamFollow", list(CAM_FOLLOW_LABELS),
+                                                  description="The OBSBOT turns on its own.\n" +
+                                                              "blinker: 45 degrees toward the side you signal.\n" +
+                                                              "steering: with the steering wheel, like headlights " +
+                                                              "that follow the steering.")
     self._mic_toggle = BigParamControl("dashcam mic", "BlindspotMic",
                                        description="Record the cabin's sound from a camera's microphone, next to " +
                                                    "the dashcam videos. In California, tell passengers: recording " +
@@ -210,6 +216,7 @@ class DeveloperLayoutMici(NavScroller):
       self._share_potholes_toggle,
       self._upload_toggle,
       self._mic_toggle,
+      self._cam_follow_toggle,
       self._lane_centering_toggle,
       self._lane_centering_pause_toggle,
       self._lane_center_offset_toggle,
@@ -294,6 +301,9 @@ class DeveloperLayoutMici(NavScroller):
     style = int(ui_state.params.get("OnroadStyle", return_default=True) or 0)
     if 0 <= style < len(ONROAD_STYLE_LABELS):
       self._onroad_style_toggle.set_value(ONROAD_STYLE_LABELS[style])
+    follow = int(ui_state.params.get("BlindspotCamFollow", return_default=True) or 0)
+    if 0 <= follow < len(CAM_FOLLOW_LABELS):
+      self._cam_follow_toggle.set_value(CAM_FOLLOW_LABELS[follow])
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
 

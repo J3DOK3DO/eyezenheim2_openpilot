@@ -69,3 +69,43 @@ def test_command_round_trip_through_the_recorder(tmp_path):
   assert not cmd_p.exists()  # taken: it runs once
   assert ptz.send('sideways', command_path=cmd_p, result_path=res_p)['ok'] is False
   assert ptz.run({'id': 'x', 'action': 'up'}, {'left': slots['left']}, res_p)['ok'] is False
+
+
+class FakeCam:
+  can_move = True
+
+  def __init__(self):
+    self.pans = []
+
+  def point(self, deg):
+    self.pans.append(deg)
+    return deg
+
+
+def test_follow_the_blinker_and_back_ahead():
+  f, cam = ptz.Follow(), FakeCam()
+  assert f.update(1, True, False, 0, 0.0, cam) == -45   # left blinker: turn left
+  assert f.update(1, True, False, 0, 0.5, cam) is None  # still signalling: no new move
+  assert f.update(1, False, False, 0, 1.0, cam) is None  # blinker off: wait
+  assert f.update(1, False, False, 0, 2.9, cam) is None
+  assert f.update(1, False, False, 0, 3.1, cam) == 0     # 2 s later: ahead
+  assert f.update(1, False, True, 0, 4.0, cam) == 45
+  assert cam.pans == [-45, 0, 45]
+  assert f.update(0, True, False, 0, 5.0, cam) is None   # off: never moves
+
+
+def test_follow_the_steering_like_headlights():
+  f, cam = ptz.Follow(), FakeCam()
+  assert f.update(2, False, False, 30, 0.0, cam) == -10   # steering left 30 deg: camera 10 left
+  assert f.update(2, False, False, 34, 0.1, cam) is None  # under 3 deg more: the motor stays
+  assert f.update(2, False, False, 300, 0.2, cam) == -45  # a hard turn: at most 45
+  assert f.update(2, False, False, -60, 0.3, cam) == 20   # steering right: camera right
+  assert f.update(2, False, False, 2, 0.4, cam) == 0      # straight again: ahead (even a small step back to 0)
+
+
+def test_point_turns_and_keeps_the_tilt():
+  cam = _cam(1 << u.CT_PANTILT_BIT)
+  cam.handle.cur[u.CT_PANTILT_ABSOLUTE] = struct.pack('<ii', 0, 36000)
+  assert cam.point(45) == 45
+  assert cam.handle.writes[-1] == (u.CT_PANTILT_ABSOLUTE, struct.pack('<ii', 162000, 36000))
+  assert cam.point(-200) == -130  # the camera's limit

@@ -543,6 +543,21 @@ class Camera:
       h.controlWrite(REQ_OUT, SET_CUR, CT_ZOOM_ABSOLUTE << 8, index, struct.pack('<H', zoom), TIMEOUT_MS)
     return round(pan / 3600), round(tilt / 3600), zoom
 
+  def point(self, pan_deg: float) -> int:
+    """Turn a gimbal camera to `pan_deg` (+ right, - left; 0 ahead), keeping its tilt and zoom; returns the pan it
+    took (degrees, within the camera's range)."""
+    if not self.can_move:
+      raise OSError("this camera can't pan or tilt")
+    h, (tid, _controls) = self.handle, self.terminal
+    index = (tid << 8) | self.vc_if
+
+    def read(req):
+      return struct.unpack('<ii', bytes(h.controlRead(REQ_IN, req, CT_PANTILT_ABSOLUTE << 8, index, 8, TIMEOUT_MS)))
+    (_, tilt), lo, hi = read(GET_CUR), read(GET_MIN), read(GET_MAX)
+    pan = min(max(round(pan_deg * 3600), lo[0]), hi[0])
+    h.controlWrite(REQ_OUT, SET_CUR, CT_PANTILT_ABSOLUTE << 8, index, struct.pack('<ii', pan, tilt), TIMEOUT_MS)
+    return round(pan / 3600)
+
   def _on_transfer(self, t):
     usb1 = self.usb1
     st = t.getStatus()
