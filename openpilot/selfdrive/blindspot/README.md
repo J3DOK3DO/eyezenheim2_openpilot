@@ -61,7 +61,7 @@ A gimbal camera (OBSBOT) can be turned while recording: `python -m openpilot.sel
 up, down, zoom_in, zoom_out, center). The recorder does it (it holds the camera), 15 degrees a step across, 10 up or
 down; it points the camera straight ahead again whenever it reopens it. selfdrive/blindspot/ptz.py.
 It can also turn on its own ("camera follows", BlindspotCamFollow): blinker, 60 degrees toward the side you signal and
-back ahead 2 s after; steering, with the steering wheel (4 degrees per 3 of the wheel, at most 120 degrees, straight
+back ahead 2 s after; steering, with the steering wheel (1 degree per 1.5 of the wheel, at most 90 degrees, straight
 ahead when nearly straight), like headlights that follow the steering; both, the blinker while it's on, the steering
 taking it further into a corner.
 

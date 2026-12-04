@@ -29,15 +29,16 @@ COMMAND_PATH = Path('/dev/shm/blindspot_ptz.json')
 RESULT_PATH = Path('/dev/shm/blindspot_ptz_result.json')
 PREFER = ('front', 'rear', None, 'left', 'right')
 FOLLOW_PARAM = "BlindspotCamFollow"  # 0 off, 1 the blinker, 2 the steering, 3 both (the blinker first)
-FOLLOW_DEG = 120  # steering: the most it turns (a turn at a corner looks well into it; 45, then 90, too little)
+FOLLOW_DEG = 90  # steering: the most it turns (45 barely moved at a corner; 120 panned too much)
 BLINKER_DEG = 60  # blinker: how far it turns toward the side signalled
 FOLLOW_BACK_S = 2.0  # blinker: straight ahead again this long after the blinker stops
-STEER_PER_DEG = 0.75  # steering: the camera turns 4 degrees per 3 of the steering wheel (90 wheel: 120, the most)
+STEER_PER_DEG = 1.5  # steering: the camera turns 1 degree per 1.5 of the steering wheel (135 wheel: 90, the most)
+STEER_DEADBAND = 20  # steering wheel degrees: less than this (lane keeping, gentle curves) keeps it straight ahead
 # steering, smooth like the blinker: the motor glides nicely through one big move but jerks through many small ones,
-# so the steering is smoothed and the camera moves in 15-degree steps (0, 15, ... 120 each way), at most every 0.3 s
+# so the steering is smoothed and the camera moves in 15-degree steps (0, 15, ... 90 each way), at most every 0.3 s
 STEER_SMOOTH_S = 0.4  # time constant of the steering's smoothing (0.8 lagged about a second)
 STEER_STEP = 15  # degrees between the camera's positions
-STEER_HYSTERESIS = 10  # move to the next position only once the smoothed angle is this far past the current one
+STEER_HYSTERESIS = 12  # move to the next position only once the smoothed angle is this far past the current one
 STEER_MIN_GAP_S = 0.3  # seconds between moves
 
 
@@ -122,7 +123,8 @@ class Follow:
     dt = 0.0 if self.last_t is None else max(0.0, now - self.last_t)
     a = 1.0 if self.steer is None else min(1.0, dt / STEER_SMOOTH_S)
     self.steer = steer_deg if self.steer is None else self.steer + a * (steer_deg - self.steer)
-    raw = max(-FOLLOW_DEG, min(FOLLOW_DEG, -self.steer / STEER_PER_DEG))  # steering + is to the left
+    wheel = 0.0 if abs(self.steer) < STEER_DEADBAND else self.steer
+    raw = max(-FOLLOW_DEG, min(FOLLOW_DEG, -wheel / STEER_PER_DEG))  # steering + is to the left
     if abs(raw - self.target) < STEER_HYSTERESIS or now - self.moved_t < STEER_MIN_GAP_S:
       return self.target
     return int(max(-FOLLOW_DEG, min(FOLLOW_DEG, STEER_STEP * round(raw / STEER_STEP))))
