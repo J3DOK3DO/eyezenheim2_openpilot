@@ -286,6 +286,19 @@ def make_last_small(rec_dir: Path) -> None:
     cloudlog.warning(f"blindspot stitch: small videos for {rec_dir.name} not made: {e}")
 
 
+def upload_waiting_small(out_dir: Path) -> None:
+  """Upload this place's small videos still waiting (the drive's last piece, just made), before the card is put away:
+  smalld only sees the card while it's mounted, so they'd otherwise wait for the next drive."""
+  try:
+    from openpilot.selfdrive.blindspot import small, upload
+    if small.enabled() and upload.configured() and small.internet():
+      n = small.upload_waiting(out_dir)
+      if n:
+        cloudlog.info(f"blindspot stitch: uploaded {n} small video(s)")
+  except Exception as e:
+    cloudlog.warning(f"blindspot stitch: small videos not uploaded: {e}")
+
+
 def stitch_all(out_dir: Path, before: str | None = None, card: bool = False, status_path: str = STATUS_PATH,
                finished: list[str] | None = None, active_s: float | None = None) -> bool | None:
   """Every recording folder with 1-minute files, except a drive in progress: one named `before` or later (by hand),
@@ -346,6 +359,7 @@ def main():
   try:
     card = args.unmount
     result = stitch_all(args.out_dir, args.before, card=card, finished=args.finished, active_s=args.skip_active)
+    upload_waiting_small(args.out_dir)
     removable = False
     if args.unmount:
       storage.unmount_card()

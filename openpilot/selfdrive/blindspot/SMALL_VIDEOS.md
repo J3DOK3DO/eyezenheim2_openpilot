@@ -16,7 +16,8 @@ internet, including the phone hotspot. The full HD videos stay on the card and a
    to Google Drive with rclone. Each file is marked `.up` once it's there, so it's only sent once. With no internet it
    just tries again later.
 4. **When you park:** before the 1-minute pieces are joined into the full drive video (which deletes them), the
-   drive's remaining pieces are made into small videos too, if the comma is online then. Parked offline, those
+   drive's remaining pieces are made into small videos too, if the comma is online then, and uploaded before the
+   card is put away. Parked offline, those
    minutes get no small videos (the HD video on the card still has them).
 
 ## Where they end up in Google Drive

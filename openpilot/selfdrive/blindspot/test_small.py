@@ -146,3 +146,17 @@ def test_setup_needed_says_what_is_missing(tmp_path, monkeypatch):
   (tmp_path / 'av').mkdir()
   assert small.setup_needed(False) == "needs camera on"
   assert small.setup_needed(True) == ""
+
+
+def test_parking_online_uploads_the_last_small_videos_before_the_card_goes(tmp_path, monkeypatch):
+  from openpilot.selfdrive.blindspot import stitch
+  sent = []
+  monkeypatch.setattr(small, 'enabled', lambda: True)
+  monkeypatch.setattr(small.upload, 'configured', lambda: True)
+  monkeypatch.setattr(small, 'upload_waiting', lambda d: sent.append(d) or 1)
+  monkeypatch.setattr(small, 'internet', lambda: False)
+  stitch.upload_waiting_small(tmp_path)
+  assert sent == []
+  monkeypatch.setattr(small, 'internet', lambda: True)
+  stitch.upload_waiting_small(tmp_path)
+  assert sent == [tmp_path]
