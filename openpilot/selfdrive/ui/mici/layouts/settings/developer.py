@@ -156,7 +156,7 @@ class DeveloperLayoutMici(NavScroller):
                                                         "(potholes, bad patches, bumps) with where it happened. " +
                                                         "Kept on the comma; spots felt on several drives are the real ones.")
     self._share_potholes_toggle = BigParamControl("share potholes", "SharePotholes",
-                                                  description="Swap rough spots felt on 2+ drives with other commas " +
+                                                  description="Swap rough spots felt on 3+ drives with other commas " +
                                                               "through the shared pothole-map Google Drive folder. " +
                                                               "Never within half a mile of where you park. Needs rclone.")
     self._cam_follow_toggle = BigMultiParamToggle("camera follows", "BlindspotCamFollow", list(CAM_FOLLOW_LABELS),

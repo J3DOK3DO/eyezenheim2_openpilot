@@ -9,7 +9,7 @@ JOLTS_PATH (one JSON line each, kept on the comma).
 One jolt can be anything (a dropped phone, a bump); a spot that jolts on several drives going the same way is a real
 rough spot. `spots()` groups jolts within SPOT_RADIUS m and SPOT_HEADING degrees of each other and counts the drives.
 
-  python -m openpilot.selfdrive.potholes.jolts list              # spots felt on 2+ drives, worst first
+  python -m openpilot.selfdrive.potholes.jolts list              # spots felt on 3+ drives, worst first
   python -m openpilot.selfdrive.potholes.jolts list --min-drives 1
   python -m openpilot.selfdrive.potholes.jolts export spots.kml  # for Google My Maps / Google Earth
   python -m openpilot.selfdrive.potholes.jolts clear             # start over
@@ -51,7 +51,7 @@ OFF_CENTER_M = 0.5  # m off the lane's center coming up to it: swung around it
 CLEARED_DAYS = 60  # an ignored shared spot stays ignored this long (by then its own sharing has run out)
 MAX_FILE_BYTES = 20_000_000  # ~100k jolts: past this the oldest half goes
 HIGHPASS_TAU = 0.25  # s: slower than this (braking, turns, hills, gravity) isn't a jolt
-JOLT_MIN = 3.0  # m/s^2 of shake to count (normal road texture stays under ~1.5)
+JOLT_MIN = 4.5  # m/s^2 of shake to count (normal road texture stays under ~1.5; 3.0 caught joints and small bumps)
 MIN_SPEED = 4.0  # m/s (~9 mph): no warnings slower than this
 RECORD_MIN_SPEED = 2.5  # m/s (~6 mph): jolts slower than this (parking, a door, getting in) aren't counted; speed bumps
                         # are often crossed at 5-10 mph
@@ -65,7 +65,7 @@ SPOT_RADIUS = 12.0  # m: jolts this close are the same spot
 SPOT_HEADING = 45.0  # degrees: and going the same way (the other side of the road is another lane)
 EARTH_R = 6_371_000.0
 WARN_PATH = '/dev/shm/pothole_ahead.json'
-WARN_MIN_DRIVES = 2  # a spot is warned about once it's been felt on this many drives
+WARN_MIN_DRIVES = 3  # a spot is warned about once it's been felt on this many drives (2 warned about too many)
 WARN_AHEAD_S = 5.0  # s before reaching it at freeway speed (~150 m at 65 mph)
 WARN_AHEAD_STREET_S = 7.0  # s before it on surface streets (under STREET_SPEED): a bit earlier (~95 m at 30 mph)
 STREET_SPEED = 20.0  # m/s (~45 mph)
@@ -307,6 +307,8 @@ def spots(jolts: list[dict], radius: float = SPOT_RADIUS, heading: float = SPOT_
     return int(math.floor(lat / cell)), int(math.floor(lon / cell))
 
   for j in sorted(jolts, key=lambda j: j.get('t', 0)):
+    if float(j.get('peak', JOLT_MIN)) < JOLT_MIN:
+      continue  # felt under an older, lower threshold: too small to count now
     best = None
     ci, cj = key(j['lat'], j['lon'])
     near = [s for di in (-1, 0, 1) for dj in (-1, 0, 1) for s in grid.get((ci + di, cj + dj), [])]
@@ -586,7 +588,7 @@ def reported_spots(path: Path = REPORTED_PATH) -> list[Spot]:
   out = []
   for d in read_reports(path):
     s = Spot(float(d['lat']), float(d['lon']), d.get('bearing'))
-    s.drives = {'reported', 'reported:you'}  # counts as confirmed (WARN_MIN_DRIVES)
+    s.drives = {f'reported:{i}' for i in range(WARN_MIN_DRIVES)}  # counts as confirmed (WARN_MIN_DRIVES)
     s.fixed_kind = d.get('kind', 'pothole')
     s.source = 'report'
     out.append(s)
@@ -597,10 +599,10 @@ def main(argv: list[str] | None = None) -> None:
   ap = argparse.ArgumentParser(description="Rough spots (potholes, bumps) the comma felt on your drives.")
   sub = ap.add_subparsers(dest='cmd', required=True)
   ls = sub.add_parser('list', help='spots felt on several drives, worst first')
-  ls.add_argument('--min-drives', type=int, default=2)
+  ls.add_argument('--min-drives', type=int, default=WARN_MIN_DRIVES)
   ex = sub.add_parser('export', help='write the spots as KML (Google My Maps, Google Earth)')
   ex.add_argument('out', type=Path)
-  ex.add_argument('--min-drives', type=int, default=2)
+  ex.add_argument('--min-drives', type=int, default=WARN_MIN_DRIVES)
   sub.add_parser('clear', help='delete every recorded jolt')
   rp = sub.add_parser('report', help='report a pothole or speed bump yourself: warned about from the next drive')
   rp.add_argument('lat', type=float)
@@ -613,7 +615,7 @@ def main(argv: list[str] | None = None) -> None:
   ur.add_argument('n', type=int)
   fx = sub.add_parser('fixed', help='a spot was fixed: forget it (its number in `list`, with the same --min-drives)')
   fx.add_argument('n', type=int)
-  fx.add_argument('--min-drives', type=int, default=2)
+  fx.add_argument('--min-drives', type=int, default=WARN_MIN_DRIVES)
   fn = sub.add_parser('fixed-near', help='forget every spot around a place (all fixed, a repaved street)')
   fn.add_argument('lat', type=float)
   fn.add_argument('lon', type=float)

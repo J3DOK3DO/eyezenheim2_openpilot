@@ -176,7 +176,7 @@ of where you park, and everyone else gets it on their next drive after that.
 ```
 cd /data/openpilot
 python -m openpilot.selfdrive.potholes.jolts list --min-drives 1   # everything your comma has felt
-python -m openpilot.selfdrive.potholes.jolts list                  # spots felt on 2+ drives (these warn)
+python -m openpilot.selfdrive.potholes.jolts list                  # spots felt on 3+ drives (these warn)
 python -m openpilot.selfdrive.potholes.jolts export /data/media/0/potholes/spots.kml   # open in Google My Maps
 python -m openpilot.selfdrive.potholes.jolts report LAT LON        # report a pothole yourself (--bump: a speed bump;
                                                                    #   --heading 90: only going east)
@@ -199,7 +199,7 @@ hotspot is fine.
   rclone.conf from your PC again (step 4).
 - **"sync failed"**: there's no internet, the sign-in expired (the app was left in Testing, see step 2), or the
   folder ID in `root_folder_id` is wrong. On the PC, run `rclone lsf potholes:` to test.
-- **No warnings yet**: a spot only warns after it's been felt on 2 drives (yours or someone else's). Warnings play on
+- **No warnings yet**: a spot only warns after it's been felt on 3 drives (yours or someone else's). Warnings play on
   the narration voice, so check that the voice isn't muted (tap the speaker icon by the speedometer).
 - **Speed bumps**: the comma tells them apart from potholes (you slow down for them, cross them slowly, and the car
   is pushed up first rather than dropping), and says "Speed bump ahead." with a hump on the sign instead. The ones

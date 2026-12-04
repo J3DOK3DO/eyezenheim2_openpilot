@@ -17,20 +17,21 @@ def _ends(*drives, home=(44.9, -93.0), work=(45.1, -93.0)):
 
 
 def test_confirmed_recent_spots_on_any_road_are_shared():
-  js = [_j(45.0, 'a', 11.0), _j(45.0 + 3 * M, 'b', 12.0),  # a city street at 25 mph, 2 drives: shared now
+  js = [_j(45.0, 'a', 11.0), _j(45.0 + 3 * M, 'b', 12.0), _j(45.0, 'c', 11.0),  # a city street, 3 drives: shared now
         _j(45.02, 'a', 30.0),  # felt once: not yet
-        _j(45.03, 'a', 30.0, t=NOW - 90 * DAY), _j(45.03, 'b', 30.0, t=NOW - 80 * DAY)]  # not hit for 80 days: faded
-  out = share.shareable_spots(js, _ends('a', 'b'), now=NOW)
+        _j(45.03, 'a', 30.0, t=NOW - 90 * DAY), _j(45.03, 'b', 30.0, t=NOW - 80 * DAY),
+        _j(45.03, 'c', 30.0, t=NOW - 80 * DAY)]  # not hit for 80 days: faded
+  out = share.shareable_spots(js, _ends('a', 'b', 'c'), now=NOW)
   assert len(out) == 1
   s = out[0]
-  assert abs(s['lat'] - 45.0) < 1e-4 and s['drives'] == 2 and set(s) == {'lat', 'lon', 'bearing', 'drives', 'worst', 'day', 'kind'}
+  assert abs(s['lat'] - 45.0) < 1e-4 and s['drives'] == 3 and set(s) == {'lat', 'lon', 'bearing', 'drives', 'worst', 'day', 'kind'}
 
 
 def test_nothing_near_where_drives_start_or_end():
   home = (45.0, -93.0)
-  js = [_j(45.0 + 300 * M, 'a', 10.0), _j(45.0 + 300 * M, 'b', 10.0),  # the bump down the street from home
-        _j(45.0 + 2000 * M, 'a', 25.0), _j(45.0 + 2000 * M, 'b', 25.0)]  # 2 km away: fine
-  ends = {'a': {'start': home, 'end': (45.1, -93.0)}, 'b': {'start': (45.1, -93.0), 'end': home}}
+  js = [_j(45.0 + 300 * M, d, 10.0) for d in 'abx'] + [_j(45.0 + 2000 * M, d, 25.0) for d in 'abx']  # by home; 2 km on
+  ends = {'a': {'start': home, 'end': (45.1, -93.0)}, 'b': {'start': (45.1, -93.0), 'end': home},
+          'x': {'start': (45.1, -93.0), 'end': home}}
   out = share.shareable_spots(js, ends, now=NOW)
   assert len(out) == 1 and abs(out[0]['lat'] - (45.0 + 2000 * M)) < 1e-4
   # a drive that ended somewhere else hides that place too, for every drive's jolts
@@ -61,12 +62,12 @@ def test_other_commas_spots_warn_but_not_our_own_file_twice(tmp_path):
 
 def test_sync_uploads_ours_then_downloads_everyones(tmp_path):
   jp = tmp_path / 'jolts.jsonl'
-  for d in ('a', 'b'):
+  for d in ('a', 'b', 'c'):
     jolts.write_jolt(jolts.Jolt(45.0, -93.0, 0.0, 29.0, 6.0, d, time=NOW), jp)
   conf = tmp_path / 'rclone.conf'
   conf.write_text('[gdrive]\ntype = drive\n\n[potholes]\ntype = drive\nscope = drive\n')
   calls = []
-  for d in ('a', 'b'):
+  for d in ('a', 'b', 'c'):
     jolts.write_end(d, 'start', 44.9, -93.0, tmp_path / 'ends.jsonl')
     jolts.write_end(d, 'end', 45.1, -93.0, tmp_path / 'ends.jsonl')
   ok, n = share.sync(run=lambda cmd: calls.append(cmd) or 0, jolts_path=jp, share_dir=tmp_path / 'shared',
@@ -118,3 +119,10 @@ def test_shared_spots_we_drove_over_smoothly_are_ignored(tmp_path):
   cleared.write_text(json.dumps({'t': 4e9, 'lat': 45.0, 'lon': -93.0, 'bearing': 0}) + '\n')
   out = share.load_shared(tmp_path, own_id='mine', cleared_path=cleared)
   assert [round(s.lat, 1) for s in out] == [45.1]
+
+
+def test_someones_report_warns_even_from_an_older_version(tmp_path):
+  share.write_own([{'lat': 45.0, 'lon': -93.0, 'bearing': None, 'drives': 2, 'worst': 0.0, 'day': '2027-01-01',
+                    'kind': 'pothole', 'reported': True}], tmp_path / 'spots_friend.json')
+  others = share.load_shared(tmp_path, own_id='mine')
+  assert len(others[0].drives) >= jolts.WARN_MIN_DRIVES

@@ -1,7 +1,7 @@
 """Share potholes with other commas through a shared Google Drive folder.
 
 Each comma keeps one small file in the shared folder, spots_<id>.json: its confirmed rough spots, on any road, but
-never near where you park. A spot goes in when it was felt on 2+ drives, the last hit within SHARE_MAX_AGE_DAYS
+never near where you park. A spot goes in when it was felt on 3+ drives (jolts.WARN_MIN_DRIVES), the last hit within SHARE_MAX_AGE_DAYS
 (fixed potholes fade out), and it's at least PRIVATE_RADIUS from where any drive started or ended (home, work, a
 friend's: jolts.ENDS_PATH, kept on the comma). Only jolts from drives whose start and end are both known count, so
 drives from before this was added, or cut off by a power loss, never go in. Only where, which way, how many drives and
@@ -55,7 +55,7 @@ def private_places(ends: dict[str, dict[str, tuple[float, float]]]) -> list[tupl
 
 def shareable_spots(all_jolts: list[dict], ends: dict[str, dict[str, tuple[float, float]]],
                     now: float | None = None, reports: list[dict] | None = None) -> list[dict]:
-  """Our spots to share: from drives with a known start and end, felt on 2+ drives, the last within
+  """Our spots to share: from drives with a known start and end, felt on 3+ drives, the last within
   SHARE_MAX_AGE_DAYS, and PRIVATE_RADIUS or more from every place any drive started or ended. And your own reports,
   under the same rules (made in the last SHARE_MAX_AGE_DAYS, not near where you park), once at least one drive's start
   and end are known (before that, where you park isn't)."""
@@ -104,7 +104,10 @@ def load_shared(share_dir: Path = SHARE_DIR, own_id: str | None = None,
     try:
       for d in json.loads(f.read_text()).get('spots', []):
         s = jolts.Spot(float(d['lat']), float(d['lon']), d.get('bearing'))
-        s.drives = {f"{f.stem}:{i}" for i in range(int(d.get('drives', 0)))}
+        n = int(d.get('drives', 0))
+        if d.get('reported'):
+          n = max(n, jolts.WARN_MIN_DRIVES)  # someone's own report: confirmed, whatever count their version used
+        s.drives = {f"{f.stem}:{i}" for i in range(n)}
         s.hits, s.worst = len(s.drives), float(d.get('worst', 0.0))
         s.fixed_kind = 'bump' if d.get('kind') == 'bump' else 'pothole'
         s.source = 'shared'

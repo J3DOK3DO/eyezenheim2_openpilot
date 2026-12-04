@@ -3,7 +3,7 @@
 
 Every accelerometer sample (104 a second, none skipped) goes through jolts.JoltDetector; a jolt while moving faster
 than jolts.RECORD_MIN_SPEED is written with the GPS position at the moment it hit (jolts.Track). With each GPS fix,
-jolts.Warner looks for a known spot (felt on 2+ drives) 5-7 s ahead and leaves a note for the narrator to say
+jolts.Warner looks for a known spot (felt on 3+ drives) 5-7 s ahead and leaves a note for the narrator to say
 "Pothole ahead." With SharePotholes on, other commas' spots (share.py, synced in the background at the start of the
 drive) warn too. Where each drive starts and ends is noted locally (jolts.ENDS_PATH) to keep those areas out of
 sharing. Runs onroad while the RecordPotholes setting is on. It only writes files; nothing here affects

@@ -125,7 +125,7 @@ def test_no_warning_for_one_off_bumps_other_lanes_or_the_other_way():
 
 def test_warns_again_on_the_next_approach():
   m = 180 / math.pi / jolts.EARTH_R
-  w = jolts.Warner([_spot(45.0 + 200 * m, -93.0, 0, drives=2)])
+  w = jolts.Warner([_spot(45.0 + 200 * m, -93.0, 0, drives=3)])
   assert len(_drive_north(w, 45.0)) == 1
   w.update(45.0 + 2000 * m, -93.0, 0.0, 27.0, 100.0)  # far past it
   assert len(_drive_north(w, 45.0, t0=200.0)) == 1  # next time round
@@ -142,7 +142,7 @@ def test_warning_note_round_trip(tmp_path):
 
 def test_a_rough_stretch_is_one_warning_until_past_it():
   m = 180 / math.pi / jolts.EARTH_R
-  holes = [_spot(45.0 + (300 + 40 * k) * m, -93.0, 0, drives=2) for k in range(5)]  # 5 potholes, 40 m apart
+  holes = [_spot(45.0 + (300 + 40 * k) * m, -93.0, 0, drives=3) for k in range(5)]  # 5 potholes, 40 m apart
   hits = _drive_north(jolts.Warner(holes), 45.0, speed=13.0, seconds=40.0, full=True)  # 30 mph through all of them
   assert len(hits) == 1
   t, w = hits[0]
@@ -152,15 +152,15 @@ def test_a_rough_stretch_is_one_warning_until_past_it():
 
 def test_two_close_together_say_pothole_once_and_a_lone_one_later_still_warns():
   m = 180 / math.pi / jolts.EARTH_R
-  holes = [_spot(45.0 + 300 * m, -93.0, 0, drives=2), _spot(45.0 + 340 * m, -93.0, 0, drives=2),  # a pair
-           _spot(45.0 + 1000 * m, -93.0, 0, drives=2)]  # a lone one, well after
+  holes = [_spot(45.0 + 300 * m, -93.0, 0, drives=3), _spot(45.0 + 340 * m, -93.0, 0, drives=3),  # a pair
+           _spot(45.0 + 1000 * m, -93.0, 0, drives=3)]  # a lone one, well after
   hits = _drive_north(jolts.Warner(holes), 45.0, speed=27.0, seconds=40.0, full=True)
   assert [(w.kind, w.count) for _, w in hits] == [('pothole', 2), ('pothole', 1)]
 
 
 def test_at_most_one_warning_every_10_seconds():
   m = 180 / math.pi / jolts.EARTH_R
-  holes = [_spot(45.0 + 300 * m, -93.0, 0, drives=2), _spot(45.0 + 420 * m, -93.0, 0, drives=2)]  # 120 m apart: two
+  holes = [_spot(45.0 + 300 * m, -93.0, 0, drives=3), _spot(45.0 + 420 * m, -93.0, 0, drives=3)]  # 120 m apart: two
   hits = _drive_north(jolts.Warner(holes), 45.0, speed=27.0, seconds=30.0, full=True)
   assert len(hits) == 1  # the second came up 4.4 s after the first: within the 10 s, and passed before it was over
 
@@ -171,9 +171,9 @@ def _shake(t0, kind):
   def f(t):
     u = t - t0
     if kind == 'bump' and 0 <= u < 0.35:
-      return (0.0, 0.0, 5.0 * math.sin(2 * math.pi * u / 0.35))
+      return (0.0, 0.0, 7.0 * math.sin(2 * math.pi * u / 0.35))
     if kind == 'hole' and 0 <= u < 0.08:
-      return (0.0, 0.0, -7.0 * math.sin(2 * math.pi * u / 0.08))
+      return (0.0, 0.0, -9.0 * math.sin(2 * math.pi * u / 0.08))
     return (0.0, 0.0, 0.0)
   return f
 
@@ -197,9 +197,9 @@ def test_speed_bump_or_pothole():
 
 def test_speed_bumps_and_potholes_are_warned_about_separately():
   m = 180 / math.pi / jolts.EARTH_R
-  bump = _spot(45.0 + 300 * m, -93.0, 0, drives=2)
+  bump = _spot(45.0 + 300 * m, -93.0, 0, drives=3)
   bump.speeds, bump.slowed, bump.ups = [5.0, 6.0], [3.0, 3.0], [1, 1]
-  hole = _spot(45.0 + 340 * m, -93.0, 0, drives=2)  # 40 m on: close, but a different kind
+  hole = _spot(45.0 + 340 * m, -93.0, 0, drives=3)  # 40 m on: close, but a different kind
   hole.speeds, hole.ups = [12.0, 12.0], [0, 0]
   hits = _drive_north(jolts.Warner([bump, hole]), 45.0, speed=13.0, seconds=40.0, full=True)
   assert [(w.kind, w.count) for _, w in hits] == [('bump', 1), ('pothole', 1)]  # a different kind: both, 3 s apart
@@ -229,9 +229,9 @@ def test_your_own_reports_warn_right_away_either_way(tmp_path):
 
 def test_a_bit_earlier_on_surface_streets():
   m = 180 / math.pi / jolts.EARTH_R
-  street = _drive_north(jolts.Warner([_spot(45.0 + 400 * m, -93.0, 0, drives=2)]), 45.0, speed=13.4, seconds=40.0)  # 30 mph
-  freeway = _drive_north(jolts.Warner([_spot(45.0 + 400 * m, -93.0, 0, drives=2)]), 45.0, speed=29.0)  # 65 mph
-  slow = _drive_north(jolts.Warner([_spot(45.0 + 400 * m, -93.0, 0, drives=2)]), 45.0, speed=5.0, seconds=90.0)  # 11 mph
+  street = _drive_north(jolts.Warner([_spot(45.0 + 400 * m, -93.0, 0, drives=3)]), 45.0, speed=13.4, seconds=40.0)  # 30 mph
+  freeway = _drive_north(jolts.Warner([_spot(45.0 + 400 * m, -93.0, 0, drives=3)]), 45.0, speed=29.0)  # 65 mph
+  slow = _drive_north(jolts.Warner([_spot(45.0 + 400 * m, -93.0, 0, drives=3)]), 45.0, speed=5.0, seconds=90.0)  # 11 mph
   assert 92 < street[0][1] <= 94  # 7 s at 30 mph
   assert 143 < freeway[0][1] <= 145.1  # still 5 s at 65 mph
   assert 44 < slow[0][1] <= 45.1  # never closer than 45 m
@@ -240,7 +240,7 @@ def test_a_bit_earlier_on_surface_streets():
 def test_forget_fixed_spots(tmp_path, capsys, monkeypatch):
   m = 180 / math.pi / jolts.EARTH_R
   jp, rp = tmp_path / 'jolts.jsonl', tmp_path / 'reported.jsonl'
-  for d in ('a', 'b'):
+  for d in ('a', 'b', 'c'):
     jolts.write_jolt(jolts.Jolt(45.0, -93.0, 0.0, 12.0, 6.0, d), jp)  # spot 1, northbound
     jolts.write_jolt(jolts.Jolt(45.0 + 3 * m, -93.0, 180.0, 12.0, 6.0, d), jp)  # the other lane, southbound
     jolts.write_jolt(jolts.Jolt(45.0 + 500 * m, -93.0, 0.0, 12.0, 6.0, d), jp)  # 500 m on
@@ -248,14 +248,14 @@ def test_forget_fixed_spots(tmp_path, capsys, monkeypatch):
   # one spot, by itself: only its own direction
   monkeypatch.setattr(jolts, 'JOLTS_PATH', jp)
   monkeypatch.setattr(jolts, 'REPORTED_PATH', rp)
-  first = [s for s in jolts.spots(jolts.read_jolts(jp)) if len(s.drives) >= 2]
+  first = [s for s in jolts.spots(jolts.read_jolts(jp)) if len(s.drives) >= jolts.WARN_MIN_DRIVES]
   n = next(i for i, s in enumerate(first, 1) if s.bearing == 0 and abs(s.lat - 45.0) < 1e-5)
   jolts.main(['fixed', str(n)])
   left = jolts.spots(jolts.read_jolts(jp))
   assert len(left) == 2 and {s.bearing for s in left} == {0, 180}  # the southbound one and the one 500 m on stay
   assert len(jolts.read_reports(rp)) == 1  # reports are only removed with unreport or fixed-near
   # everything around a place: both lanes and the report
-  assert jolts.forget_near(45.0, -93.0, 50.0, path=jp, reports_path=rp) == (2, 1)
+  assert jolts.forget_near(45.0, -93.0, 50.0, path=jp, reports_path=rp) == (3, 1)  # the southbound lane's 3 jolts, and the report
   assert len(jolts.spots(jolts.read_jolts(jp))) == 1 and jolts.read_reports(rp) == []
   assert 'forgot spot' in capsys.readouterr().out
 
@@ -277,11 +277,11 @@ def _pass_over(watcher, lat0, lane_m=0.0, speed=12.0, steer_at=None, blinker_at=
 
 
 def test_driving_right_over_a_pothole_counts_as_a_pass():
-  hole = _spot(45.0, -93.0, 0, drives=2)
+  hole = _spot(45.0, -93.0, 0, drives=3)
   w = jolts.PassWatcher([hole])
   assert [v for _, _, v in _pass_over(w, 45.0)] == ['clean']
   assert _pass_over(jolts.PassWatcher([hole]), 45.0, lane_m=8.0) == []  # the next lane over: not a pass
-  bump = _spot(45.0, -93.0, 0, drives=2)
+  bump = _spot(45.0, -93.0, 0, drives=3)
   bump.fixed_kind = 'bump'
   assert _pass_over(jolts.PassWatcher([bump]), 45.0) == []  # speed bumps aren't cleared this way
 
@@ -289,7 +289,7 @@ def test_driving_right_over_a_pothole_counts_as_a_pass():
 def test_three_smooth_passes_in_a_row_clear_it(tmp_path):
   kw = {'passes_path': tmp_path / 'passes.json', 'jolts_path': tmp_path / 'jolts.jsonl',
         'reports_path': tmp_path / 'reported.jsonl', 'cleared_path': tmp_path / 'cleared.jsonl'}
-  for d in ('a', 'b'):
+  for d in ('a', 'b', 'c'):
     jolts.write_jolt(jolts.Jolt(45.0, -93.0, 0.0, 12.0, 6.0, d), kw['jolts_path'])
   hole = jolts.spots(jolts.read_jolts(kw['jolts_path']))[0]
   assert not jolts.passed(hole, 'smooth', **kw) and not jolts.passed(hole, 'smooth', **kw)
@@ -319,10 +319,16 @@ def test_a_smoothly_passed_report_or_shared_spot_is_cleared(tmp_path):
 
 
 def test_steering_around_it_is_a_dodge_and_a_lane_change_cant_tell():
-  hole = _spot(45.0, -93.0, 0, drives=2)
+  hole = _spot(45.0, -93.0, 0, drives=3)
   verdict = lambda **kw: [v for _, _, v in _pass_over(jolts.PassWatcher([hole]), 45.0, **kw)]  # noqa: E731
   assert verdict(steer_at=20) == ['dodged']  # the driver turned the wheel just before it
   assert verdict(swerve_at=15) == ['dodged']  # swung off the lane's center
   assert verdict(steer_at=20, blinker_at=25) == ['unclear']  # changing lanes there
   assert verdict(lanes=False) == ['unclear']  # no lane lines: can't tell
   assert verdict(steer_at=55) == ['clean']  # steering well before (over 4 s at 27 mph): not about this pothole
+
+
+def test_jolts_felt_under_the_old_lower_threshold_no_longer_count():
+  weak = [{'lat': 45.0, 'lon': -93.0, 'bearing': 0.0, 'drive': d, 'v': 12.0, 'peak': 3.5, 't': 1.0} for d in 'abc']
+  strong = [dict(j, peak=6.0) for j in weak]
+  assert jolts.spots(weak) == [] and len(jolts.spots(strong)[0].drives) == 3
