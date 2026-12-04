@@ -173,7 +173,7 @@ def _qseg(realdata, route, n, mtime, data=None):
   return q
 
 
-def test_qcamera_five_minutes_joined_uploaded_then_deleted(tmp_path):
+def test_qcamera_five_minutes_joined_uploaded_and_kept(tmp_path):
   realdata, root = tmp_path / 'realdata', tmp_path / 'card'
   (root / 'qcamera').mkdir(parents=True)
   (root / 'qcamera' / '.since').write_text(f"{T0 - 10}\n")
@@ -190,5 +190,6 @@ def test_qcamera_five_minutes_joined_uploaded_then_deleted(tmp_path):
   sent = []
   assert dashcam.upload_waiting(root, run=lambda cmd: sent.append(cmd[3]) or 0) == 2
   assert sent[0] == f"gdrive:Comma-Dashcam/qcamera/{dashcam.stamp(T0)}_qcamera_5minute.ts"
-  assert list((root / 'qcamera').glob('*.ts')) == []  # deleted once up
+  assert len(list((root / 'qcamera').glob('*.ts'))) == 2  # kept on the card
+  assert dashcam.upload_waiting(root, run=lambda cmd: 0) is None  # and each sent once
   assert (realdata / '0000008f--9a85--0' / 'qcamera.ts').exists()  # openpilot's own untouched

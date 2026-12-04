@@ -19,8 +19,8 @@ five joined, with openpilot's data drawn on like op-replay-clipper's ui-alt (qca
 speed, the speed, the Experimental mark and the alert; a panel beside it with steering target / applied / delta /
 actual and the wheel, hands on the wheel, the driver's gas and brake, openpilot's throttle and brake, and
 acceleration; the time and segment along the top. That re-encodes the small video (about a minute of one CPU core per
-5 minutes, low priority, waiting while the comma is above 80 °C). Each is deleted once it's in Google Drive (openpilot
-keeps its own). Only drives from when this was first turned on are sent.
+5 minutes, low priority, waiting while the comma is above 80 °C). Each stays on the card after it's uploaded (the oldest
+go first when the card fills up). Only drives from when this was first turned on are sent.
 
 Left, Right and Rear alike (a single camera counts as Front). Names are when each minute really started, even right
 after a reboot, when the comma's clock can be weeks off until GPS or the internet sets it: until then the minute

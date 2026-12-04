@@ -7,7 +7,7 @@
 
   qcamera/2026-12-04_08-39-39_qcamera_5minute.ts      five minutes of the comma's own road camera (its qcamera.ts,
                                                       openpilot's small video), joined, with openpilot's data drawn
-                                                      on (qcam_overlay.py); deleted once uploaded
+                                                      on (qcam_overlay.py); uploaded, and kept
 
 Google Drive gets only these: Comma-Dashcam/Front/2026-12-04_08-39-39_front_5minute.mp4 (Left, Right, Rear) and
 Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.ts.
@@ -414,7 +414,9 @@ def waiting_uploads(root: Path) -> list[Path]:
     done = _read_list(d / UPLOADED)
     out += [p for p in sorted(d.glob('*.mp4')) if UPLOAD_RE.match(p.name) and p.name not in done]
   q = root / QCAM
-  out += [p for p in sorted(q.glob('*.ts')) if QCAM_RE.match(p.name)] if q.is_dir() else []
+  if q.is_dir():
+    done = _read_list(q / UPLOADED)
+    out += [p for p in sorted(q.glob('*.ts')) if QCAM_RE.match(p.name) and p.name not in done]
   return sorted(out, key=lambda p: p.name)
 
 
@@ -441,10 +443,7 @@ def upload_waiting(root: Path, run=None) -> int | None:
     cmd = [str(upload.RCLONE), 'copyto', str(p), dest, '--contimeout', '15s', '--timeout', '60s'] + upload._rclone_opts(upload.CONFIG)
     if run(cmd):
       break
-    if p.parent.name == QCAM:
-      p.unlink(missing_ok=True)  # up: the qcamera videos aren't kept (openpilot keeps its own)
-    else:
-      _add_to_list(p.parent / UPLOADED, [p.name])
+    _add_to_list(p.parent / UPLOADED, [p.name])  # kept on the card too (deleted only when it fills up)
     done += 1
   return done
 
