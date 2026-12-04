@@ -1,7 +1,7 @@
 """The comma's temperature at the top right of the driving view: a small thermometer and the hottest reading
 (deviceState.maxTempC, the one the fan follows). White while it's fine, orange from WARM_C, red from HOT_C, so an
 add-on (the dashcam, the pedestrian check) heating it up shows before openpilot itself complains.
-Degrees F, or C with the metric setting."""
+In degrees C, like the comma's own thermal limits (75 and 85 here)."""
 import raylib_nb as rl
 
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -15,8 +15,8 @@ MARGIN = 18
 WHITE, ORANGE, RED = rl.Color(240, 240, 240, 230), rl.Color(255, 160, 40, 255), rl.Color(255, 70, 60, 255)
 
 
-def temp_text(temp_c: float, metric: bool) -> str:
-  return f"{temp_c:.0f}°C" if metric else f"{temp_c * 9 / 5 + 32:.0f}°F"
+def temp_text(temp_c: float) -> str:
+  return f"{temp_c:.0f}°C"
 
 
 def temp_color(temp_c: float) -> rl.Color:
@@ -31,7 +31,7 @@ class TempBadge(Widget):
     temp_c = float(sm['deviceState'].maxTempC)
     if temp_c <= 0:
       return
-    text, color = temp_text(temp_c, ui_state.is_metric), temp_color(temp_c)
+    text, color = temp_text(temp_c), temp_color(temp_c)
     font = gui_app.font(FontWeight.BOLD)
     size = measure_text_cached(font, text, TEXT_SIZE, 0)
     x = content.x + content.width - MARGIN - size.x
