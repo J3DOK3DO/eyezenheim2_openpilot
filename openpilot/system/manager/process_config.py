@@ -80,7 +80,8 @@ def blindspot_cam(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started or (params.get_bool("BlindspotCamSentry") and not params.get_bool("BlindspotSentryStopped"))
 
 def blindspot_small(started, params, CP) -> bool:
-  return params.get_bool("BlindspotCam") and params.get_bool("BlindspotSmall")
+  # not tied to BlindspotCam: the recorder restarts itself by switching that off for 4 s, which killed this mid-video
+  return params.get_bool("BlindspotSmall")
 
 def record_potholes(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("RecordPotholes")

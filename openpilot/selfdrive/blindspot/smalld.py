@@ -49,7 +49,10 @@ def run_once(sm, places=None) -> tuple[int, int | None]:
     for rec in recs:
       try:  # one bad folder (joined or deleted meanwhile, the card dropping out) mustn't stop the rest or the uploads
         if stitch.segments(rec):
-          made += len(small.make(rec, final=not stitch.being_recorded(rec, small.ACTIVE_S), hot=hot))
+          new = small.make(rec, final=not stitch.being_recorded(rec, small.ACTIVE_S), hot=hot)
+          made += len(new)
+          if new and upload.configured():
+            small.upload_waiting(place)  # up as soon as made, not after every folder's (a long wait with a backlog)
       except OSError as e:
         cloudlog.warning(f"blindspot smalld: {rec.name} skipped: {e}")
   sent = None

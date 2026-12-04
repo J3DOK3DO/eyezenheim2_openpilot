@@ -73,6 +73,8 @@ def test_drive_names(tmp_path):
   assert small.remote_folder("rec_00000002--20261205_233000") == '2026-12-05_23-30-00'
   assert small.remote_name("rec_00000002--20261205_233000", 'front_001_233500.mp4') == '2026-12-05_23-35-00_front.mp4'
   assert small.remote_name("rec_00000002--20261205_233000", 'left_007_000500.mp4') == '2026-12-06_00-05-00_left.mp4'
+  # the 1-minute files' own times from before the clock was set: ignored
+  assert small.remote_name("rec_0000001e--20261204_083939", 'front_000_003632.mp4') == '2026-12-04_08-39-39_front.mp4'
 
 
 def test_uploads_each_once_and_stops_when_offline(tmp_path):

@@ -210,17 +210,17 @@ def make(rec_dir: Path, final: bool = False, hot: bool = False, encode_fn=None) 
 
 
 def remote_name(rec_name: str, small: str) -> str:
-  """2026-12-02_09-35-06_front.mp4: the date from the folder (the next day if the piece is past midnight), the
-  piece's own start time and camera."""
+  """2026-12-02_09-35-06_front.mp4: the folder's start plus 5 minutes a piece, and the camera. Not the 1-minute files'
+  own times: recorded before the clock was right after a reboot, those can be hours or weeks off (00:36 at 8:44)."""
   m, s = _STARTED.search(rec_name), _NAME.match(small)
-  cam, hms = s.group(1), s.group(3)
+  cam, k, hms = s.group(1), int(s.group(2)), s.group(3)
   tail = f"_{cam}" if cam else ''
   if not m:
     return f"{rec_name}_{hms}{tail}.mp4"
   d, start = m.groups()
-  day = datetime.date(int(d[:4]), int(d[4:6]), int(d[6:])) + datetime.timedelta(days=1 if hms < start else 0)
-  date = day.isoformat()
-  return f"{date}_{hms[:2]}-{hms[2:4]}-{hms[4:]}{tail}.mp4"
+  t = datetime.datetime(int(d[:4]), int(d[4:6]), int(d[6:]), int(start[:2]), int(start[2:4]), int(start[4:])) + \
+      datetime.timedelta(minutes=CHUNK * k)
+  return f"{t:%Y-%m-%d_%H-%M-%S}{tail}.mp4"
 
 
 def remote_folder(rec_name: str) -> str:
