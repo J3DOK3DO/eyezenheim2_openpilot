@@ -5,7 +5,11 @@
   Upload/Front/2026-12-04_08-39-39_front_5minute.mp4   five LowRes minutes joined, for Google Drive
   (Left, Right, Rear alike; a single unnamed camera counts as Front)
 
-Google Drive gets only the Upload videos: Comma-Dashcam/Front/2026-12-04_08-39-39_front_5minute.mp4.
+  qcamera/2026-12-04_08-39-39_qcamera_5minute.ts      five minutes of the comma's own road camera (its qcamera.ts,
+                                                      openpilot's small video), joined; deleted once uploaded
+
+Google Drive gets only these: Comma-Dashcam/Front/2026-12-04_08-39-39_front_5minute.mp4 (Left, Right, Rear) and
+Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.ts.
 
 The recorder (blindspotd.py) writes each minute to a hidden working file in HD/<Camera>/
 (.rec_<camera>_<boot>_<monotonic ms>_<wall s>.avi). smalld.py, all the time it runs, turns finished ones into the HD
@@ -35,6 +39,10 @@ from openpilot.selfdrive.blindspot.avi import read_avi
 INTERNAL_ROOT = storage.INTERNAL_DIR  # /data/media/0/dashcam
 OLD_DIRS = (Path('/data/media/0/blindspot'),)  # the old rec_... layout, removed (and the card's blindspot/)
 HD, LOWRES, UPLOAD = 'HD', 'LowRes', 'Upload'
+QCAM = 'qcamera'
+REALDATA = Path('/data/media/0/realdata')  # openpilot's own drive segments: <route>--<n>/qcamera.ts, a minute each
+QCAM_DONE_S = 90.0  # a segment's qcamera.ts untouched this long is finished (the newest one is being written)
+QCAM_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_qcamera_5minute(?:_\d+)?\.ts$')
 CAM_DIRS = {'front': 'Front', 'left': 'Left', 'right': 'Right', 'rear': 'Rear'}
 REMOTE_FOLDER = 'Comma-Dashcam'
 CHUNK = 5  # minutes per Upload video
@@ -309,12 +317,89 @@ def join_ready(root: Path, final: bool = False, now: float | None = None) -> lis
   return made
 
 
+def qcam_segments(realdata: Path = REALDATA) -> dict[str, list[tuple[int, Path]]]:
+  """openpilot's segments with a qcamera.ts, by route, in order: {route: [(n, <route>--<n>/qcamera.ts), ...]}."""
+  out: dict[str, list[tuple[int, Path]]] = {}
+  for d in realdata.iterdir() if realdata.is_dir() else []:
+    route, _, n = d.name.rpartition('--')
+    q = d / 'qcamera.ts'
+    if route and n.isdigit() and q.is_file():
+      out.setdefault(route, []).append((int(n), q))
+  return {r: sorted(v) for r, v in out.items()}
+
+
+def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None) -> list[Path]:
+  """Every five minutes in a row of the comma's own qcamera.ts -> qcamera/<start>_qcamera_5minute.ts (MPEG-TS joins
+  end to end). The minute being written waits; when the route has ended (its newest minute untouched QCAM_DONE_S),
+  a shorter last one is made. openpilot's own files aren't touched."""
+  now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
+  out_dir = root / QCAM
+  out_dir.mkdir(parents=True, exist_ok=True)
+  since_file = out_dir / '.since'  # drives from before this was turned on aren't sent (a big upload on a hotspot)
+  if not since_file.exists():
+    since_file.write_text(f"{now:.0f}\n")
+  try:
+    since = float(since_file.read_text())
+  except (OSError, ValueError):
+    since = now
+  done = _read_list(out_dir / JOINED)
+  made = []
+  for route, segs in qcam_segments(realdata).items():
+    try:
+      ages = {n: now - q.stat().st_mtime for n, q in segs}
+    except OSError:
+      continue
+    segs = [(n, q) for n, q in segs if now - ages[n] >= since]
+    if not segs:
+      continue
+    newest = segs[-1][0]
+    finished = [(n, q) for n, q in segs if n != newest or ages[n] > QCAM_DONE_S]
+    route_over = ages[newest] > QCAM_DONE_S
+    groups_, cur = [], []
+    for n, q in finished:
+      key = f"{route}--{n}"
+      if key in done:
+        continue
+      if cur and n != int(cur[-1][0]) + 1:
+        groups_.append(cur)
+        cur = []
+      cur.append((n, q))
+      if len(cur) == CHUNK:
+        groups_.append(cur)
+        cur = []
+    if cur and route_over:
+      groups_.append(cur)
+    for g in groups_:
+      first = g[0][1]
+      try:
+        start = first.stat().st_mtime - 60  # the file is written to the end of its minute
+      except OSError:
+        continue
+      out = _unique(out_dir / f"{stamp(start)}_qcamera_5minute.ts")
+      tmp = out.with_name(out.name + '.part')
+      try:
+        with open(tmp, 'wb') as f:
+          for _, q in g:
+            with open(q, 'rb') as src:
+              shutil.copyfileobj(src, f, 1 << 20)
+        os.replace(tmp, out)
+      except OSError as e:  # openpilot deleted a segment meanwhile, or the card dropped out
+        cloudlog.warning(f"dashcam: {out.name} not made: {e}")
+        tmp.unlink(missing_ok=True)
+        continue
+      _add_to_list(out_dir / JOINED, [f"{route}--{n}" for n, _ in g])
+      made.append(out)
+  return made
+
+
 def waiting_uploads(root: Path) -> list[Path]:
   out = []
   up_root = root / UPLOAD
   for d in sorted(up_root.glob('*')) if up_root.is_dir() else []:
     done = _read_list(d / UPLOADED)
     out += [p for p in sorted(d.glob('*.mp4')) if UPLOAD_RE.match(p.name) and p.name not in done]
+  q = root / QCAM
+  out += [p for p in sorted(q.glob('*.ts')) if QCAM_RE.match(p.name)] if q.is_dir() else []
   return sorted(out, key=lambda p: p.name)
 
 
@@ -341,7 +426,10 @@ def upload_waiting(root: Path, run=None) -> int | None:
     cmd = [str(upload.RCLONE), 'copyto', str(p), dest, '--contimeout', '15s', '--timeout', '60s'] + upload._rclone_opts(upload.CONFIG)
     if run(cmd):
       break
-    _add_to_list(p.parent / UPLOADED, [p.name])
+    if p.parent.name == QCAM:
+      p.unlink(missing_ok=True)  # up: the qcamera videos aren't kept (openpilot keeps its own)
+    else:
+      _add_to_list(p.parent / UPLOADED, [p.name])
     done += 1
   return done
 
@@ -353,6 +441,8 @@ def trim(root: Path, on_card: bool, is_full=None) -> list[Path]:
   for top in (HD, LOWRES, UPLOAD):
     for d in (root / top).glob('*') if (root / top).is_dir() else []:
       files += [p for p in d.iterdir() if MINUTE_RE.match(p.name) or UPLOAD_RE.match(p.name)]
+  if (root / QCAM).is_dir():
+    files += [p for p in (root / QCAM).iterdir() if QCAM_RE.match(p.name)]
   files.sort(key=lambda p: p.name)
   gone = []
   for p in files:
@@ -373,6 +463,8 @@ def process(root: Path, offset: float | None, final: bool = False, online: bool 
     fcntl.flock(lock, fcntl.LOCK_EX)
     made = 0 if (hot and not final) else len(convert(root, offset, final))
     join_ready(root, final)
+    if root == roots()[0]:  # the comma's own qcamera: into one place only (the card if there is one)
+      qcam_join(root)
     sent = upload_waiting(root) if (online and configured) else None
     return made, sent
 

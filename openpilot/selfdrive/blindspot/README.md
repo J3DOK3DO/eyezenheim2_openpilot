@@ -13,6 +13,7 @@ to 15 GB free). The oldest minutes go first. The folders (dashcam.py; more in DA
 HD/Front/2026-12-04_08-39-39_front.mp4              each minute in HD (the camera's own JPEGs, in an .mp4)
 LowRes/Front/2026-12-04_08-39-39_front.mp4          the same minute small: 480x270, 15 fps, H.264
 Upload/Front/2026-12-04_08-39-39_front_5minute.mp4  five LowRes minutes joined: what goes to Google Drive
+qcamera/2026-12-04_08-39-39_qcamera_5minute.ts      five minutes of the comma's own qcamera.ts: uploaded, then deleted
 ```
 
 (Left, Right and Rear alike.) The minutes are named for when they really started, even right after a reboot, when the

@@ -161,3 +161,34 @@ def test_smalld_does_each_place_and_one_failing_doesnt_stop_the_other(tmp_path, 
     return 2, 1
   assert smalld.run_once(_SM(85.0), [card, internal], offset=0.0, process=process) == (2, 1)
   assert calls == [('card', True, True), ('internal', True, True)]
+
+
+def _qseg(realdata, route, n, mtime, data=None):
+  d = realdata / f"{route}--{n}"
+  d.mkdir(parents=True, exist_ok=True)
+  q = d / 'qcamera.ts'
+  q.write_bytes(data or f"[{route}{n}]".encode())
+  import os
+  os.utime(q, (mtime, mtime))
+  return q
+
+
+def test_qcamera_five_minutes_joined_uploaded_then_deleted(tmp_path):
+  realdata, root = tmp_path / 'realdata', tmp_path / 'card'
+  (root / 'qcamera').mkdir(parents=True)
+  (root / 'qcamera' / '.since').write_text(f"{T0 - 10}\n")
+  _qseg(realdata, '00000001--aaaa', 9, T0 - 3600)  # a drive from before it was turned on: not sent
+  for n in range(7):
+    _qseg(realdata, '0000008f--9a85', n, T0 + 60 * (n + 1))  # minute n written to its end
+  now = T0 + 60 * 7 + 5  # minute 6 still being written
+  made = dashcam.qcam_join(root, realdata, now=now)
+  assert [p.name for p in made] == [f"{dashcam.stamp(T0)}_qcamera_5minute.ts"]
+  assert made[0].read_bytes() == b''.join(f"[0000008f--9a85{n}]".encode() for n in range(5))  # MPEG-TS joins end to end
+  assert dashcam.qcam_join(root, realdata, now=now) == []  # each minute once; 5 waits for its group
+  later = dashcam.qcam_join(root, realdata, now=now + 600)  # the drive ended: the shorter last one
+  assert [p.read_bytes() for p in later] == [b"[0000008f--9a855][0000008f--9a856]"]
+  sent = []
+  assert dashcam.upload_waiting(root, run=lambda cmd: sent.append(cmd[3]) or 0) == 2
+  assert sent[0] == f"gdrive:Comma-Dashcam/qcamera/{dashcam.stamp(T0)}_qcamera_5minute.ts"
+  assert list((root / 'qcamera').glob('*.ts')) == []  # deleted once up
+  assert (realdata / '0000008f--9a85--0' / 'qcamera.ts').exists()  # openpilot's own untouched

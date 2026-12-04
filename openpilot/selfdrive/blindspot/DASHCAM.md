@@ -11,7 +11,12 @@ On the USB card's top level (without a card: /data/media/0/dashcam on the comma)
 HD/Front/2026-12-04_08-39-39_front.mp4              each minute in HD (the camera's own JPEGs, in an .mp4)
 LowRes/Front/2026-12-04_08-39-39_front.mp4          the same minute small: 480x270, 15 fps, H.264
 Upload/Front/2026-12-04_08-39-39_front_5minute.mp4  five LowRes minutes joined
+qcamera/2026-12-04_08-39-39_qcamera_5minute.ts      five minutes of the comma's own road camera, joined
 ```
+
+The qcamera videos are openpilot's own small road-camera files (qcamera.ts, one per minute in /data/media/0/realdata),
+five joined end to end; each is deleted once it's in Google Drive (openpilot keeps its own). Only drives from when
+this was first turned on are sent.
 
 Left, Right and Rear alike (a single camera counts as Front). Names are when each minute really started, even right
 after a reboot, when the comma's clock can be weeks off until GPS or the internet sets it: until then the minute
@@ -22,12 +27,13 @@ card is 90% full (the comma: 15 GB free), the oldest minutes are deleted first.
 
 ## In Google Drive
 
-Only the Upload videos, nothing else:
+Only the Upload and qcamera videos, nothing else:
 
 ```
 Comma-Dashcam/Front/2026-12-04_08-39-39_front_5minute.mp4
 Comma-Dashcam/Left/2026-12-04_08-39-39_left_5minute.mp4
 Comma-Dashcam/Right/2026-12-04_08-39-39_right_5minute.mp4
+Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.ts
 ```
 
 Each goes up as soon as it's made while the comma is online; made offline, it goes up once the internet is back.
