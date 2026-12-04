@@ -13,6 +13,7 @@ from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.pothole_sign import PotholeSign
+from openpilot.selfdrive.ui.mici.onroad.temp_badge import TempBadge
 from openpilot.selfdrive.ui.mici.onroad.drive_narrator import DriveNarrator
 from openpilot.selfdrive.ui.mici.onroad.status import StatusFade
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
@@ -221,6 +222,7 @@ class AugmentedRoadView(CameraView):
     self._alert_renderer = AlertRenderer()
     self._drive_narrator = DriveNarrator()
     self._pothole_sign = PotholeSign()
+    self._temp_badge = TempBadge()  # the comma's temperature, top right
     self._driver_state_renderer = DriverStateRenderer(background=False)
     self._status = StatusFade(0.1)
     self._confidence_ball = ConfidenceBall()
@@ -470,6 +472,7 @@ class AugmentedRoadView(CameraView):
     # a known pothole coming up: yellow road-sign diamond (out of the way of openpilot's own alerts)
     self._pothole_sign.hidden = alert_to_render is not None
     self._pothole_sign.render(self._content_rect)
+    self._temp_badge.render(self._content_rect)
     # Keep alert popups above the HUD text and background.
     self._alert_renderer.render(self._content_rect)
     self._draw_camera_and_steer_controls()
