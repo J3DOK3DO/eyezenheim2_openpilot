@@ -1,10 +1,15 @@
 import io
 
+import pytest
 from PIL import Image
 
 from openpilot.selfdrive.blindspot import stitch
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 
+
+@pytest.fixture(autouse=True)
+def _no_small_videos(monkeypatch):
+  monkeypatch.setattr(stitch, 'make_last_small', lambda rec_dir: None)  # test_small.py
 
 def _jpeg(i):
   buf = io.BytesIO()

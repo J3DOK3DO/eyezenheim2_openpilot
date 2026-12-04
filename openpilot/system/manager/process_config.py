@@ -76,6 +76,10 @@ def blindspot_cam(started: bool, params: Params, CP: car.CarParams) -> bool:
     return False
   return started or (params.get_bool("BlindspotCamSentry") and not params.get_bool("BlindspotSentryStopped"))
 
+def blindspot_small(started, params, CP) -> bool:
+  return params.get_bool("BlindspotCam") and params.get_bool("BlindspotSmall")
+
+
 def blindspot_upload(started: bool, params: Params, CP: car.CarParams) -> bool:
   # the dashcam's drives up to Google Drive once parked on home Wi-Fi (selfdrive/blindspot/uploaderd.py)
   return not started and params.get_bool("BlindspotCam") and params.get_bool("BlindspotUpload")
@@ -172,6 +176,7 @@ procs = [
   PythonProcess("radard", "openpilot.selfdrive.controls.radard", only_onroad),
   PythonProcess("honda_objectd", "openpilot.selfdrive.car.honda_objectd", honda_objects),
   PythonProcess("blindspotd", "openpilot.selfdrive.blindspot.blindspotd", blindspot_cam),
+  PythonProcess("blindspot_smalld", "openpilot.selfdrive.blindspot.smalld", blindspot_small),
   PythonProcess("blindspot_uploaderd", "openpilot.selfdrive.blindspot.uploaderd", blindspot_upload),
   PythonProcess("potholed", "openpilot.selfdrive.potholes.potholed", record_potholes),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),

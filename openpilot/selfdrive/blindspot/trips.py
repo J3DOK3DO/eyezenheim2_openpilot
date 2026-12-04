@@ -154,6 +154,13 @@ def join_trip(dirs: list[Path]) -> Path:
       with open(speeds, 'a') as f:
         f.write(other.read_text())
       other.unlink()
+  for d in dirs[1:]:  # the small videos (small.py): named by camera, piece and time, so they just move
+    sub = d / 'small'
+    if sub.is_dir():
+      (first / 'small').mkdir(exist_ok=True)
+      for f in sub.iterdir():
+        f.rename(first / 'small' / f.name)
+      sub.rmdir()
   for d in dirs[1:]:
     try:
       d.rmdir()

@@ -168,6 +168,10 @@ class DeveloperLayoutMici(NavScroller):
                                                               "steering: with the steering wheel, like headlights " +
                                                               "that follow the steering.\n" +
                                                               "both: the blinker while it's on, else the steering.")
+    self._small_toggle = BigParamControl("dashcam quick upload", "BlindspotSmall",
+                                         description="Every 5 minutes, small 480p copies of the dashcam video go up " +
+                                                     "to Google Drive whenever the comma is online, a phone hotspot " +
+                                                     "too (up to ~2 MB a minute per camera). Needs rclone set up.")
     self._mic_toggle = BigParamControl("dashcam mic", "BlindspotMic",
                                        description="Record the cabin's sound from a separate USB microphone, next to " +
                                                    "the dashcam videos. In California, tell passengers: recording " +
@@ -216,6 +220,7 @@ class DeveloperLayoutMici(NavScroller):
       self._potholes_toggle,
       self._share_potholes_toggle,
       self._upload_toggle,
+      self._small_toggle,
       self._mic_toggle,
       self._cam_follow_toggle,
       self._lane_centering_toggle,
@@ -245,6 +250,7 @@ class DeveloperLayoutMici(NavScroller):
       ("RecordPotholes", self._potholes_toggle),
       ("SharePotholes", self._share_potholes_toggle),
       ("BlindspotUpload", self._upload_toggle),
+      ("BlindspotSmall", self._small_toggle),
       ("BlindspotMic", self._mic_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)

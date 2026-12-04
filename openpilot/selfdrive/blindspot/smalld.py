@@ -1,0 +1,75 @@
+"""Make the dashcam's small videos every 5 minutes and upload them whenever there's internet (small.py).
+
+Runs onroad and off (manager: BlindspotCam and BlindspotSmall on). Every CHECK_EVERY_S it looks in the comma's own
+storage and on the card (only if the recorder already has it mounted: this never mounts it), makes the small videos
+that are ready, and if the comma is online (any Wi-Fi, a phone hotspot too) and Google Drive upload is set up, sends
+them up. It never touches the full videos.
+"""
+import os
+import time
+
+from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.blindspot import small, stitch, storage, upload
+
+CHECK_EVERY_S = 30.0
+
+
+def online(sm) -> bool:
+  from openpilot.cereal import log
+  ds = sm['deviceState']
+  return bool(sm.seen['deviceState'] and ds.networkType != log.DeviceState.NetworkType.none)
+
+
+def too_hot(sm) -> bool:
+  try:
+    return bool(sm.seen['deviceState'] and sm['deviceState'].maxTempC >= small.HOT_C)
+  except (AttributeError, KeyError):
+    return False
+
+
+def run_once(sm, places=None) -> tuple[int, int | None]:
+  """One pass: (small videos made, uploaded (None: nothing waiting / not online))."""
+  if not small.enabled():
+    return 0, None
+  places = upload.places(None) if places is None else places
+  hot = too_hot(sm)
+  made = 0
+  # joining (stitch.py) makes a drive's last small video itself, and joining trips briefly renames whole drives to look
+  # like 1-minute files: leave the folders alone while it runs
+  for place in ([] if stitch.stitch_running() else places):
+    for rec in storage.recording_dirs(place):
+      if stitch.segments(rec):
+        made += len(small.make(rec, final=not stitch.being_recorded(rec, small.ACTIVE_S), hot=hot))
+  sent = None
+  if online(sm) and upload.enabled() and upload.configured():
+    for place in places:
+      n = small.upload_waiting(place)
+      if n is not None:
+        sent = (sent or 0) + n
+  return made, sent
+
+
+def main() -> None:
+  from openpilot.cereal import messaging
+  try:
+    os.nice(15)  # well behind driving
+  except OSError:
+    pass
+  if not small.have_encoder():
+    cloudlog.warning("blindspot smalld: no H.264 encoder (PyAV with libx264): no small videos")
+  sm = messaging.SubMaster(['deviceState'])
+  next_check = time.monotonic() + CHECK_EVERY_S
+  while True:
+    sm.update(1000)
+    if time.monotonic() >= next_check:
+      try:
+        made, sent = run_once(sm)
+        if made or sent:
+          cloudlog.info(f"blindspot smalld: made {made}, uploaded {sent or 0}")
+      except Exception as e:  # never crash: try again next time
+        cloudlog.exception(f"blindspot smalld: {e}")
+      next_check = time.monotonic() + CHECK_EVERY_S
+
+
+if __name__ == '__main__':
+  main()

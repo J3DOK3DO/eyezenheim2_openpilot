@@ -84,9 +84,10 @@ def _start_wall(rec_dir: Path, cam: str) -> float | None:
     return None
 
 
-def read_avi(path: Path) -> tuple[tuple[int, int, float], Iterator[bytes]]:
+def read_avi(path: Path, keep=None) -> tuple[tuple[int, int, float], Iterator[bytes | None]]:
   """((width, height, fps), the JPEG frames) of one of our MJPEG AVIs, read in order from the movi list.
-  fps from the stream header's rate/scale (exact, can be 9.3), else the main header's microseconds per frame."""
+  fps from the stream header's rate/scale (exact, can be 9.3), else the main header's microseconds per frame.
+  `keep(n)` False: frame n is skipped over without reading it (None in its place)."""
   f = open(path, 'rb')
   try:
     head = f.read(4096)
@@ -105,6 +106,7 @@ def read_avi(path: Path) -> tuple[tuple[int, int, float], Iterator[bytes]]:
     raise
 
   def frames() -> Iterator[bytes]:
+    n = -1
     with f:
       f.seek(movi + 4)
       while True:
@@ -114,6 +116,11 @@ def read_avi(path: Path) -> tuple[tuple[int, int, float], Iterator[bytes]]:
         fourcc, size = hdr[:4], struct.unpack('<I', hdr[4:])[0]
         if fourcc != b'00dc':
           return  # idx1 (the end) or junk after a cut
+        n += 1
+        if keep is not None and not keep(n):
+          f.seek(size + (size & 1), os.SEEK_CUR)
+          yield None
+          continue
         data = f.read(size)
         if len(data) < size:
           return  # cut off mid-frame
@@ -270,6 +277,16 @@ def being_recorded(rec_dir: Path, active_s: float, now: float | None = None) -> 
   return now - newest < active_s
 
 
+def make_last_small(rec_dir: Path) -> None:
+  """The drive's small videos not made yet (its last, shorter piece): joining deletes the 1-minute files (small.py)."""
+  try:
+    from openpilot.selfdrive.blindspot import small
+    if small.enabled() and small.have_encoder():
+      small.make(rec_dir, final=True)
+  except Exception as e:
+    cloudlog.warning(f"blindspot stitch: small videos for {rec_dir.name} not made: {e}")
+
+
 def stitch_all(out_dir: Path, before: str | None = None, card: bool = False, status_path: str = STATUS_PATH,
                finished: list[str] | None = None, active_s: float | None = None) -> bool | None:
   """Every recording folder with 1-minute files, except a drive in progress: one named `before` or later (by hand),
@@ -302,6 +319,7 @@ def stitch_all(out_dir: Path, before: str | None = None, card: bool = False, sta
 
   ok = True
   for rec_dir in dirs:
+    make_last_small(rec_dir)
     try:
       stitch_dir(rec_dir, on_segment=progress)
     except OSError as e:
