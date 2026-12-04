@@ -76,6 +76,19 @@ def internet(timeout: float = 3.0) -> bool:
   return False
 
 
+def setup_needed(camera_on: bool) -> str:
+  """What's still missing for the small videos to go up, for the settings toggle ('' when ready). Cheap: no imports
+  of PyAV, just whether it's there."""
+  import importlib.util
+  if not upload.configured():
+    return "needs rclone"
+  if importlib.util.find_spec('av') is None and not (PYLIB / 'av').is_dir():
+    return "needs encoder"
+  if not camera_on:
+    return "needs camera on"
+  return ""
+
+
 def have_encoder() -> bool:
   try:
     return 'libx264' in _av().codecs_available

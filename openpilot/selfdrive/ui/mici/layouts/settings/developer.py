@@ -308,6 +308,10 @@ class DeveloperLayoutMici(NavScroller):
       self._cam_follow_toggle.set_value(CAM_FOLLOW_LABELS[follow])
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
+    # like sunnypilot's notes beside a toggle: what the Google Drive upload still needs, else "ready"
+    from openpilot.selfdrive.blindspot import small
+    needed = small.setup_needed(ui_state.params.get_bool("BlindspotCam"))
+    self._small_toggle.set_value(needed or "ready")
 
     # SPLC and Blendful both steer toward lane center; Blendful wins and SPLC is forced off while it is on
     blendful_on = ui_state.params.get_bool("Blendful")

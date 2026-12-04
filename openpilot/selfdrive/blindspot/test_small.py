@@ -133,3 +133,16 @@ def test_parking_offline_makes_no_small_videos(tmp_path, monkeypatch):
   monkeypatch.setattr(small, 'internet', lambda: True)
   stitch.make_last_small(tmp_path)
   assert made == [tmp_path]
+
+
+def test_setup_needed_says_what_is_missing(tmp_path, monkeypatch):
+  import importlib.util
+  monkeypatch.setattr(small.upload, 'configured', lambda: False)
+  assert small.setup_needed(True) == "needs rclone"
+  monkeypatch.setattr(small.upload, 'configured', lambda: True)
+  monkeypatch.setattr(importlib.util, 'find_spec', lambda name: None)
+  monkeypatch.setattr(small, 'PYLIB', tmp_path)
+  assert small.setup_needed(True) == "needs encoder"
+  (tmp_path / 'av').mkdir()
+  assert small.setup_needed(False) == "needs camera on"
+  assert small.setup_needed(True) == ""
