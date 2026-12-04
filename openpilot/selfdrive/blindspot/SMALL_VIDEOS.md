@@ -68,14 +68,34 @@ The small videos have their own setting, so they still upload with the HD upload
 | `system/manager/process_config.py` | starts `blindspot_smalld` when BlindspotCam and BlindspotSmall are on |
 | `selfdrive/blindspot/restart.py` | stops the camera setting staying off after a power cut mid-restart |
 
-## One-time setup on the comma
+## Setting it up (someone new to this fork)
 
-1. rclone and your Google sign-in in `/data/rclone/` (`rclone` and `rclone.conf`, remote named `gdrive`).
-2. The video encoder (PyAV), which openpilot's Python doesn't have:
+Everything below is per comma: nothing of anyone else's (Google sign-in, Drive) is in the fork, so your videos go to
+**your own** Google Drive.
+
+1. **Cameras on.** Turn on the USB camera setting (`BlindspotCam`, off by default; developer settings or sunnylink)
+   and tell the cameras apart once, as in README.md, "Two or three cameras":
+   ```
+   cd /data/openpilot
+   python -m openpilot.selfdrive.blindspot.cameras list
+   python -m openpilot.selfdrive.blindspot.cameras identify left        # cover the LEFT camera first
+   python -m openpilot.selfdrive.blindspot.cameras set front <port>     # a front camera, if you have one
+   ```
+2. **rclone and your Google sign-in** in `/data/rclone/` (`rclone` and `rclone.conf`, remote named `gdrive`):
+   follow README.md, "Upload to Google Drive" (your own Google client ID, sign in on your PC, copy both over).
+3. **The video encoder (PyAV)**, which openpilot's Python doesn't have:
    ```
    python -m pip install --target /data/blindspot/pylib av
    ```
    It's in `/data`, so it survives comma updates but not a factory reset.
+4. **Small videos only?** "dashcam upload" (`BlindspotUpload`, the full HD videos) is **on** by default, so the HD
+   drives also go up when you park on home Wi-Fi. To keep HD on the card only (a free 15 GB Drive holds about one
+   full drive), turn it off:
+   ```
+   python -c "from openpilot.common.params import Params; Params().put_bool('BlindspotUpload', False)"
+   ```
+5. **Reboot.** "dashcam quick upload" (`BlindspotSmall`) is on by default: the small videos start on your next drive
+   with internet. Check with the commands below.
 
 ## Checking it (on the comma, ssh)
 
