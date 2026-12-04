@@ -29,15 +29,16 @@ COMMAND_PATH = Path('/dev/shm/blindspot_ptz.json')
 RESULT_PATH = Path('/dev/shm/blindspot_ptz_result.json')
 PREFER = ('front', 'rear', None, 'left', 'right')
 FOLLOW_PARAM = "BlindspotCamFollow"  # 0 off, 1 the blinker, 2 the steering, 3 both (the blinker first)
-FOLLOW_DEG = 45  # blinker: how far it turns toward the side signalled; steering: the most it turns
+FOLLOW_DEG = 90  # steering: the most it turns (a turn at a corner looks well into it; 45 barely moved)
+BLINKER_DEG = 60  # blinker: how far it turns toward the side signalled
 FOLLOW_BACK_S = 2.0  # blinker: straight ahead again this long after the blinker stops
-STEER_PER_DEG = 3.0  # steering: the camera turns 1 degree per 3 of the steering wheel (135 wheel: 45, the most)
+STEER_PER_DEG = 1.5  # steering: the camera turns 1 degree per 1.5 of the steering wheel (135 wheel: 90, the most)
 # steering, smooth like the blinker: the motor glides nicely through one big move but jerks through many small ones,
-# so the steering is smoothed and the camera moves in 15-degree steps (0, 15, 30, 45 each way), at most once a second
+# so the steering is smoothed and the camera moves in 15-degree steps (0, 15, ... 90 each way), at most every 0.6 s
 STEER_SMOOTH_S = 0.8  # time constant of the steering's smoothing
 STEER_STEP = 15  # degrees between the camera's positions
 STEER_HYSTERESIS = 10  # move to the next position only once the smoothed angle is this far past the current one
-STEER_MIN_GAP_S = 1.0  # seconds between moves
+STEER_MIN_GAP_S = 0.6  # seconds between moves
 
 
 def _write(path: Path, data: dict) -> None:
@@ -103,11 +104,12 @@ def mover(slots: dict):
 
 
 class Follow:
-  """BlindspotCamFollow. Blinker (1): the gimbal camera turns FOLLOW_DEG toward the side being signalled, and back
+  """BlindspotCamFollow. Blinker (1): the gimbal camera turns BLINKER_DEG toward the side being signalled, and back
   ahead FOLLOW_BACK_S after the blinker stops. Steering (2), like headlights that follow the steering: it turns with
-  the (smoothed) steering wheel, a third as far, at most FOLLOW_DEG, in STEER_STEP steps at most once a
-  STEER_MIN_GAP_S. Both (3): the blinker while it's on (and FOLLOW_BACK_S after), the steering otherwise. It moves
-  only when what it wants changes, so a command in between stays put until then."""
+  the (smoothed) steering wheel, 1 degree per STEER_PER_DEG, at most FOLLOW_DEG, in STEER_STEP steps at most once a
+  STEER_MIN_GAP_S. Both (3): the blinker while it's on (and FOLLOW_BACK_S after), the steering otherwise; turning a
+  corner with the blinker on, the steering takes it further that way once it asks for more. It moves only when
+  what it wants changes, so a command in between stays put until then."""
 
   def __init__(self):
     self.target = 0  # degrees the camera was last sent to
@@ -132,7 +134,10 @@ class Follow:
       return steering
     if left != right:
       self.off_since = None
-      return -FOLLOW_DEG if left else FOLLOW_DEG
+      side = -BLINKER_DEG if left else BLINKER_DEG
+      if mode == 3 and steering * side > 0 and abs(steering) > abs(side):
+        return steering  # turning a corner that way: further than the blinker alone
+      return side
     if self.off_since is None:
       self.off_since = now
     if now - self.off_since < FOLLOW_BACK_S:

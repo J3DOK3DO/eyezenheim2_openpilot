@@ -161,7 +161,7 @@ class DeveloperLayoutMici(NavScroller):
                                                               "Never within half a mile of where you park. Needs rclone.")
     self._cam_follow_toggle = BigMultiParamToggle("camera follows", "BlindspotCamFollow", list(CAM_FOLLOW_LABELS),
                                                   description="The OBSBOT turns on its own.\n" +
-                                                              "blinker: 45 degrees toward the side you signal.\n" +
+                                                              "blinker: 60 degrees toward the side you signal.\n" +
                                                               "steering: with the steering wheel, like headlights " +
                                                               "that follow the steering.\n" +
                                                               "both: the blinker while it's on, else the steering.")

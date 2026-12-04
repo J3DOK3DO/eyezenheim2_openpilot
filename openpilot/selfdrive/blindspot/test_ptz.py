@@ -84,13 +84,13 @@ class FakeCam:
 
 def test_follow_the_blinker_and_back_ahead():
   f, cam = ptz.Follow(), FakeCam()
-  assert f.update(1, True, False, 0, 0.0, cam) == -45   # left blinker: turn left
+  assert f.update(1, True, False, 0, 0.0, cam) == -60   # left blinker: turn left
   assert f.update(1, True, False, 0, 0.5, cam) is None  # still signalling: no new move
   assert f.update(1, False, False, 0, 1.0, cam) is None  # blinker off: wait
   assert f.update(1, False, False, 0, 2.9, cam) is None
   assert f.update(1, False, False, 0, 3.1, cam) == 0     # 2 s later: ahead
-  assert f.update(1, False, True, 0, 4.0, cam) == 45
-  assert cam.pans == [-45, 0, 45]
+  assert f.update(1, False, True, 0, 4.0, cam) == 60
+  assert cam.pans == [-60, 0, 60]
   assert f.update(0, True, False, 0, 5.0, cam) is None   # off: never moves
 
 
@@ -104,25 +104,27 @@ def _drive(f, cam, mode, wheel, t0, t1, left=False, right=False):
 def test_follow_the_steering_smoothly_in_few_big_moves():
   f, cam = ptz.Follow(), FakeCam()
   _drive(f, cam, 2, lambda t: 0.0, 0.0, 1.0)  # straight: nothing
-  _drive(f, cam, 2, lambda t: 90.0, 1.0, 6.0)  # wheel turned 90 deg left: camera 30 left, in one or two glides
-  assert cam.pans[-1] == -30 and len(cam.pans) <= 2
+  _drive(f, cam, 2, lambda t: 90.0, 1.0, 6.0)  # wheel turned 90 deg left: camera 60 left, in a few glides
+  assert cam.pans[-1] == -60 and len(cam.pans) <= 3
   n = len(cam.pans)
   _drive(f, cam, 2, lambda t: 90.0 + (3 if int(t * 10) % 2 else -3), 6.0, 8.0)  # wobbling: stays put
   assert len(cam.pans) == n
   _drive(f, cam, 2, lambda t: 1.0, 8.0, 14.0)  # straight again: back ahead
-  assert cam.pans[-1] == 0 and len(cam.pans) <= n + 2
-  _drive(f, cam, 2, lambda t: -400.0, 14.0, 20.0)  # a hard right: at most 45
-  assert cam.pans[-1] == 45
+  assert cam.pans[-1] == 0 and len(cam.pans) <= n + 3
+  _drive(f, cam, 2, lambda t: -400.0, 14.0, 20.0)  # a hard right: at most 90
+  assert cam.pans[-1] == 90
 
 
 def test_both_the_blinker_wins_while_on():
   f, cam = ptz.Follow(), FakeCam()
-  _drive(f, cam, 3, lambda t: 60.0, 0.0, 4.0)  # steering left: camera 15 or 20 left (in steps: 15)
+  _drive(f, cam, 3, lambda t: 30.0, 0.0, 4.0)  # steering a little left: camera 20 left (in steps: 15)
   assert cam.pans[-1] == -15
-  _drive(f, cam, 3, lambda t: 60.0, 4.0, 5.0, right=True)  # right blinker: 45 right at once
-  assert cam.pans[-1] == 45
-  _drive(f, cam, 3, lambda t: 60.0, 5.0, 9.0)  # blinker off: 2 s, then the steering again
+  _drive(f, cam, 3, lambda t: 30.0, 4.0, 5.0, right=True)  # right blinker: 60 right at once
+  assert cam.pans[-1] == 60
+  _drive(f, cam, 3, lambda t: 30.0, 5.0, 9.0)  # blinker off: 2 s, then the steering again
   assert cam.pans[-1] == -15
+  _drive(f, cam, 3, lambda t: -400.0, 9.0, 14.0, right=True)  # turning a right corner, blinker on: all the way
+  assert cam.pans[-1] == 90
 
 
 def test_point_turns_and_keeps_the_tilt():
