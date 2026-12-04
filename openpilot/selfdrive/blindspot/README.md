@@ -52,6 +52,12 @@ screen for editors like Filmora: put it on the track above the cameras and turn 
 (a few minutes of CPU per hour of driving, about 1 MB a minute), not a re-encode of the cameras. All of them are
 uploaded with the videos.
 
+## Moving the OBSBOT
+
+A gimbal camera (OBSBOT) can be turned while recording: `python -m openpilot.selfdrive.blindspot.ptz left` (or right,
+up, down, zoom_in, zoom_out, center). The recorder does it (it holds the camera), 15 degrees a step across, 10 up or
+down; it points the camera straight ahead again whenever it reopens it. selfdrive/blindspot/ptz.py.
+
 ## Microphone
 
 With "dashcam mic" on (BlindspotMic, off by default), the cabin's sound is recorded from a camera's microphone (the

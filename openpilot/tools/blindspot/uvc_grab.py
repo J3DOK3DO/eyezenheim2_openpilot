@@ -22,7 +22,7 @@ import time
 
 DEFAULT_VID_PID = (0x0c45, 0x636b)  # Sonix USB 2.0 Camera
 CC_VIDEO, SC_VIDEOCONTROL, SC_VIDEOSTREAMING = 0x0e, 0x01, 0x02
-SET_CUR, GET_CUR, GET_MIN = 0x01, 0x81, 0x82
+SET_CUR, GET_CUR, GET_MIN, GET_MAX = 0x01, 0x81, 0x82, 0x83
 VS_PROBE, VS_COMMIT = 0x01, 0x02
 REQ_OUT, REQ_IN = 0x21, 0xA1  # class request to an interface
 VS_FORMAT_MJPEG, VS_FRAME_MJPEG = 0x06, 0x07
@@ -102,6 +102,30 @@ def recenter_requests(terminal: int, controls: int, vc_if: int) -> list[tuple[in
   if not controls >> CT_PANTILT_BIT & 1:
     return []
   return [(CT_PANTILT_ABSOLUTE << 8, (terminal << 8) | vc_if, struct.pack('<ii', 0, 0))]
+
+
+PTZ_ACTIONS = ('left', 'right', 'up', 'down', 'zoom_in', 'zoom_out', 'center')
+PAN_STEP, TILT_STEP = 15 * 3600, 10 * 3600  # arc seconds a step: 15 degrees across, 10 up or down
+ZOOM_STEPS = 5  # zoom in or out a fifth of the camera's range a step
+
+
+def ptz_target(action: str, cur: tuple[int, int, int], lo: tuple[int, int, int],
+               hi: tuple[int, int, int]) -> tuple[int, int, int]:
+  """(pan, tilt, zoom) after one step of `action` from `cur`, within the camera's range. UVC: pan + turns right
+  (clockwise from above), tilt + looks up."""
+  pan, tilt, zoom = cur
+  if action == 'center':
+    pan, tilt, zoom = 0, 0, lo[2]
+  elif action in ('left', 'right'):
+    pan += PAN_STEP if action == 'right' else -PAN_STEP
+  elif action in ('up', 'down'):
+    tilt += TILT_STEP if action == 'up' else -TILT_STEP
+  elif action in ('zoom_in', 'zoom_out'):
+    step = max(1, (hi[2] - lo[2]) // ZOOM_STEPS)
+    zoom += step if action == 'zoom_in' else -step
+  else:
+    raise ValueError(f"unknown action {action!r}: one of {', '.join(PTZ_ACTIONS)}")
+  return tuple(min(max(v, a), b) for v, a, b in zip((pan, tilt, zoom), lo, hi, strict=True))
 
 
 def pick_size(wanted: list[tuple[int, int]], offered) -> tuple[int, int] | None:
@@ -415,6 +439,7 @@ class Camera:
           h.detachKernelDriver(intf)
         h.claimInterface(intf)
         self.claimed.append(intf)
+    self.vc_if, self.terminal = vc_if, terminal  # for ptz()
     if self.recenter and vc_if is not None and terminal is not None:
       self._recenter(vc_if, terminal, verbose)
     if self.steady_fps is not None and vc_if is not None and terminal is not None:
@@ -489,6 +514,34 @@ class Camera:
       except Exception as e:
         if verbose:
           print(f"camera control {value >> 8:#04x} refused: {e}")
+
+  @property
+  def can_move(self) -> bool:
+    """A gimbal camera (OBSBOT): it offers pan/tilt."""
+    t = getattr(self, 'terminal', None)
+    return t is not None and bool(t[1] >> CT_PANTILT_BIT & 1)
+
+  def ptz(self, action: str) -> tuple[int, int, int]:
+    """One step of pan, tilt or zoom (PTZ_ACTIONS); returns the new (pan, tilt, zoom), pan and tilt in degrees."""
+    if not self.can_move:
+      raise OSError("this camera can't pan or tilt")
+    h, (tid, controls) = self.handle, self.terminal
+    index = (tid << 8) | self.vc_if
+    has_zoom = bool(controls >> CT_ZOOM_BIT & 1)
+
+    def read(req):
+      pt = struct.unpack('<ii', bytes(h.controlRead(REQ_IN, req, CT_PANTILT_ABSOLUTE << 8, index, 8, TIMEOUT_MS)))
+      z = struct.unpack('<H', bytes(h.controlRead(REQ_IN, req, CT_ZOOM_ABSOLUTE << 8, index, 2, TIMEOUT_MS)))[0] if has_zoom else 0
+      return (*pt, z)
+    cur, lo, hi = read(GET_CUR), read(GET_MIN), read(GET_MAX)
+    if action.startswith('zoom') and not has_zoom:
+      raise OSError("this camera can't zoom")
+    pan, tilt, zoom = ptz_target(action, cur, lo, hi)
+    if (pan, tilt) != cur[:2]:
+      h.controlWrite(REQ_OUT, SET_CUR, CT_PANTILT_ABSOLUTE << 8, index, struct.pack('<ii', pan, tilt), TIMEOUT_MS)
+    if has_zoom and zoom != cur[2]:
+      h.controlWrite(REQ_OUT, SET_CUR, CT_ZOOM_ABSOLUTE << 8, index, struct.pack('<H', zoom), TIMEOUT_MS)
+    return round(pan / 3600), round(tilt / 3600), zoom
 
   def _on_transfer(self, t):
     usb1 = self.usb1

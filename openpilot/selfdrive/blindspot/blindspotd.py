@@ -34,7 +34,7 @@ from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 from openpilot.selfdrive.blindspot import stitch
 from openpilot.selfdrive.blindspot import upload
 from openpilot.selfdrive.blindspot import cameras
-from openpilot.selfdrive.blindspot import audio, timestamps
+from openpilot.selfdrive.blindspot import audio, ptz, timestamps
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
                                                 write_status)
 
@@ -457,7 +457,7 @@ def main():
   sentry = params.get_bool("BlindspotCamSentry")
   mic_on = params.get_bool(audio.PARAM)
   mic = audio.Mic()
-  next_mic = 0.0
+  next_mic = next_ptz = 0.0
   off_since: float | None = None  # car turned off with sentry mode on
   low_since: float | None = None
   volt_filter = VoltageFilter()
@@ -627,6 +627,13 @@ def main():
         elif storage.usb_disks():
           next_card_check = now + 60.0  # a card is there but won't mount (exFAT/NTFS?): don't hammer it
           cloudlog.warning("blindspotd: USB card found but it won't mount, format it FAT32 or ext4")
+      # pan, tilt or zoom the gimbal camera on request (ptz.py: the terminal now, the voice assistant later)
+      if now >= next_ptz:
+        next_ptz = now + 0.1
+        cmd = ptz.take()
+        if cmd is not None:
+          res = ptz.run(cmd, slots)
+          cloudlog.info(f"blindspotd: camera move: {res['msg']}")
       # the cabin's sound from a camera's mic, while recording (audio.py; BlindspotMic)
       if now >= next_mic:
         next_mic = now + 1.0
