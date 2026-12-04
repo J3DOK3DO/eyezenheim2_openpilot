@@ -2190,7 +2190,7 @@
               "key": "BlindspotMic",
               "widget": "toggle",
               "title": "Dashcam Microphone",
-              "description": "Record the cabin's sound from a camera's microphone (the rear camera's, else a side's) as drive_<time>.wav next to the dashcam videos, lined up with them. In California, recording a conversation generally needs everyone's consent, so tell passengers or turn it off."
+              "description": "Record the cabin's sound from a separate USB microphone (not a camera's own, which stops its video) as drive_<time>.wav next to the dashcam videos, lined up with them. In California, recording a conversation generally needs everyone's consent, so tell passengers or turn it off."
             },
             {
               "key": "BlindspotCamView",

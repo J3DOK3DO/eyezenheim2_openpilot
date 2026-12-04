@@ -66,8 +66,8 @@ nearly straight), like headlights that follow the steering.
 
 ## Microphone
 
-With "dashcam mic" on (BlindspotMic, off by default), the cabin's sound is recorded from a camera's microphone (the
-rear camera's, else a side's) while the dashcam records, and saved as drive_<time>.wav next to the videos, lined up
+With "dashcam mic" on (BlindspotMic, off by default), the cabin's sound is recorded from a separate USB microphone (not a
+camera's own: taking a webcam's sound stopped its video) while the dashcam records, and saved as drive_<time>.wav next to the videos, lined up
 with them (selfdrive/blindspot/audio.py; `arecord`, 16 kHz mono, ~2 MB a minute). It's uploaded with them. In
 California, recording a conversation generally needs everyone's consent: tell passengers, or turn it off.
 

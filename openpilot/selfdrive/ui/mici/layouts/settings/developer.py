@@ -169,7 +169,7 @@ class DeveloperLayoutMici(NavScroller):
                                                               "that follow the steering.\n" +
                                                               "both: the blinker while it's on, else the steering.")
     self._mic_toggle = BigParamControl("dashcam mic", "BlindspotMic",
-                                       description="Record the cabin's sound from a camera's microphone, next to " +
+                                       description="Record the cabin's sound from a separate USB microphone, next to " +
                                                    "the dashcam videos. In California, tell passengers: recording " +
                                                    "a conversation needs everyone's consent.")
     self._lane_centering_toggle = BigParamControl("SPLC (StarPilot Lane Centering)", "LaneCentering",

@@ -33,7 +33,7 @@ def test_join_cuts_at_the_videos_end_and_none_without_sound(tmp_path):
     assert w.getnframes() == 2 * audio.RATE
 
 
-def test_the_rear_cameras_mic_first(tmp_path):
+def test_a_separate_mic_not_a_cameras(tmp_path):
   usb = tmp_path / "devices/usb3/3-1"
   for port, card in (("3-1.2", 2), ("3-1.1", 1)):
     snd = usb / port / f"{port}:1.2" / "sound" / f"card{card}"
@@ -42,6 +42,6 @@ def test_the_rear_cameras_mic_first(tmp_path):
   os.symlink(usb / "3-1.1", tmp_path / "pcmC1D0p")  # playback: not a mic
   found = audio.mics(tmp_path)
   assert found == {"3-1.2": 2, "3-1.1": 1}
-  assert audio.pick(found, {"left": "3-1.2", "rear": "3-1.1"}) == 1
-  assert audio.pick(found, {"left": "3-1.2", "right": "3-1.9"}) == 2
+  assert audio.pick(found, {"left": "3-1.2", "rear": "3-1.1"}) is None  # only the cameras' own mics: none
+  assert audio.pick(found, {"left": "3-1.2"}) == 1  # 3-1.1 isn't a recording camera: a separate mic
   assert audio.pick({}, {"rear": "3-1.1"}) is None

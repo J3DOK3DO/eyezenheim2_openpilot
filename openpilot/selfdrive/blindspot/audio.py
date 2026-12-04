@@ -6,7 +6,8 @@ as raw 16 kHz mono 16-bit samples to audio_<start ms>.raw in the recording's fol
 restarted; the name says when it started). After the drive, stitch.py puts them on one timeline starting with the
 first camera's first frame, as drive_<time>.wav: drop it under the videos in an editor and it lines up.
 
-Which camera's mic: the rear camera's, else the left, the right, the only one (BlindspotCamPorts roles).
+Which mic: a separate USB microphone. Not a recording camera's own mic: taking a webcam's sound starved its video
+(the cameras kept dropping), so the cameras' mics are left alone.
 In California, recording a conversation generally needs everyone's consent: tell passengers, or turn it off.
 """
 import os
@@ -19,7 +20,6 @@ PARAM = "BlindspotMic"
 RATE = 16000  # Hz, mono, 16-bit: speech and road noise, ~1.9 MB a minute
 SAMPLE_BYTES = 2
 SYS_SOUND = Path('/sys/class/sound')
-PREFER = ('front', 'rear', 'left', 'right', None)
 
 
 def mics(sys_sound: Path = SYS_SOUND) -> dict[str, int]:
@@ -45,12 +45,11 @@ def mics(sys_sound: Path = SYS_SOUND) -> dict[str, int]:
 
 
 def pick(found: dict[str, int], ports: dict) -> int | None:
-  """The card to record from: the rear camera's mic first, then left, right, the only camera, then any."""
-  for role in PREFER:
-    port = ports.get(role)
-    if port in found:
-      return found[port]
-  return next(iter(found.values()), None)
+  """The card to record from: a USB mic that isn't one of the recording cameras. A camera's own mic is skipped: with
+  its sound taken by the kernel's driver, an OBSBOT and a Sonix webcam stopped sending video every few seconds
+  (frames 0, 136 drops in 13 minutes), so the cabin sound needs a separate USB mic."""
+  cams = {p for p in ports.values() if p}
+  return next((card for port, card in sorted(found.items()) if port not in cams), None)
 
 
 def start(rec_dir: Path, card: int, wall: float, sudo: bool = False) -> subprocess.Popen | None:
