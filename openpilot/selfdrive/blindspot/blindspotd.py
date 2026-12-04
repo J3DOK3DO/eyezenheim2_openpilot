@@ -32,7 +32,7 @@ from openpilot.selfdrive.blindspot import storage
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 from openpilot.selfdrive.blindspot import stitch
 from openpilot.selfdrive.blindspot import cameras
-from openpilot.selfdrive.blindspot import audio, ptz, restart, timestamps
+from openpilot.selfdrive.blindspot import audio, ptz, resets, restart, timestamps
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
                                                 write_status)
 
@@ -525,6 +525,7 @@ def main():
         else:
           for sl in slots.values():
             sl.close_cam()
+          resets.note_reset('hub')  # the screen says "Cameras resetting…", the narrator too
           ok = reset_hub(hub)
           cloudlog.warning(f"blindspotd: every camera stuck, reconnected the hub {hub}" if ok else
                            f"blindspotd: every camera stuck, couldn't reconnect the hub {hub}")
@@ -537,6 +538,7 @@ def main():
         last_hub_reset = now
         stuck = ", ".join(str(sl.role or 'camera') for sl in slots.values() if sl.cam is None and sl.fail_streak >= CAM_RESTART_STREAK)
         if restart_via_manager(params):
+          resets.note_reset('restart')
           cloudlog.warning(f"blindspotd: restarting the recorder, {stuck} stuck")
           restart = True
           save_drops(drops_before + totals()[2] + 1, time.monotonic())

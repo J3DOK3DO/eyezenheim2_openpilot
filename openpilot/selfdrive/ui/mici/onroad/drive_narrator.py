@@ -16,6 +16,7 @@ import math
 import random
 import re
 import threading
+import json
 import time
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
@@ -30,8 +31,9 @@ from openpilot.selfdrive.ui.ui_state import ChestnutState, ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
+from openpilot.selfdrive.blindspot.resets import ResetWatch
 from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, PLEASE_REENGAGE, SWITCHING_TO,
-                                                               CHILL_MODE, EXPERIMENTAL_ON, EXPERIMENTAL_OFF,
+                                                               CHILL_MODE, EXPERIMENTAL_ON, EXPERIMENTAL_OFF, CAMERAS_BACK, CAMERAS_RESETTING,
                                                                Msg, TEXT, VOICES, SpeechTrigger, LaneNudgePrompt,
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
                                                                ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD, BUMP_CAPTION, BUMPS_CAPTION_TITLE,
@@ -469,6 +471,8 @@ class DriveNarrator(Widget):
     self._time_said: tuple[int, int, int] | None = None  # (day, hour, minute) last spoken, greeting included
     self._chestnut_said: set[str] = set()  # chestnut lines already said this onroad session
     self._was_experimental: bool | None = None  # Experimental mode last seen on the road (None: not yet)
+    self._cam_resets = ResetWatch()  # the dashcam's camera resets, said aloud
+    self._cams_checked = 0.0
     self._chestnut_ran = False  # the chestnut was loading or driving this onroad session
     self._lane_nudge = LaneNudgePrompt()
     self._pothole_said: str | None = None  # id of the last pothole warning handled (potholed writes a new one per approach)
@@ -742,6 +746,31 @@ class DriveNarrator(Widget):
       self._say([EXPERIMENTAL_ON if exp else EXPERIMENTAL_OFF])
       self._time_caption, self._time_caption_until = ("Experimental", "On" if exp else "Off"), now + CHESTNUT_CAPTION_S
 
+  def _update_cameras(self, now: float) -> None:
+    """The dashcam's cameras being reset (stuck, the recorder reconnects them): "Cameras resetting.", then "Cameras
+    back." once every camera has a picture again (selfdrive/blindspot/resets.py)."""
+    if now - self._cams_checked < 1.0:
+      return
+    self._cams_checked = now
+    from openpilot.selfdrive.blindspot import resets
+    from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import RECORDING, camera_letters, classify
+    t = time.monotonic()  # the recorder's notes are on CLOCK_MONOTONIC
+    status = self._cam_status()
+    state, _ = classify(status, t)
+    all_working = state == RECORDING and all(w for _, w in camera_letters(status))
+    event = self._cam_resets.update(resets.read_reset(), all_working, t)
+    if event and ui_state.started and self._voice and (self._greeted or not self._greeting):
+      self._say([CAMERAS_RESETTING if event == 'resetting' else CAMERAS_BACK])
+
+  @staticmethod
+  def _cam_status() -> dict | None:
+    from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import STATUS_PATH
+    try:
+      with open(STATUS_PATH) as f:
+        return json.load(f)
+    except (OSError, ValueError):
+      return None
+
   def _update_chestnut(self, now: float) -> None:
     """After the greeting: "Chestnut connecting." while the big model loads on the chestnut, then "Chestnut connected."
     once it's driving. Each once per onroad session, each waiting for the line before it to finish, so nothing overlaps.
@@ -888,6 +917,7 @@ class DriveNarrator(Widget):
     self._update_greeting(now)
     self._update_chestnut(now)
     self._update_mode(now)
+    self._update_cameras(now)
     self._update_park(now)
     self._update_pothole(now)
 

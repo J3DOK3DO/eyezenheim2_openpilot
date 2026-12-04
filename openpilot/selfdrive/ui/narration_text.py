@@ -212,6 +212,9 @@ CHESTNUT_CONNECTED = "Chestnut connected."
 EXPERIMENTAL_ON = "Experimental mode on."
 CHILL_MODE = "Chill mode."
 EXPERIMENTAL_OFF = "Experimental mode off."
+# the dashcam's cameras being reset by the recorder (selfdrive/blindspot/resets.py), then all back
+CAMERAS_RESETTING = "Cameras resetting."
+CAMERAS_BACK = "Cameras back."
 # the chestnut drops out mid-drive and modeld falls back to the small model: say which one it's driving on now
 CHESTNUT_DISCONNECTED = "Chestnut disconnected."
 SWITCHING_TO = "Switching to"
@@ -387,6 +390,7 @@ def all_clip_texts() -> list[str]:
   phrases |= live_clip_texts()
   phrases |= {LANE_READY, LANE_NUDGE, POTHOLE_AHEAD, ROUGH_ROAD_AHEAD, SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD}
   phrases |= {EXPERIMENTAL_ON, CHILL_MODE, EXPERIMENTAL_OFF}
+  phrases |= {CAMERAS_RESETTING, CAMERAS_BACK}
   phrases |= {CHESTNUT_CONNECTING, CHESTNUT_CONNECTED, CHESTNUT_DISCONNECTED, SWITCHING_TO, PLEASE_REENGAGE, SMALL_MODEL_GENERIC, ZERO}
   phrases |= set(SMALL_MODEL_NAMES.values()) | set(LETTERS.values())
   return sorted(phrases) + [str(n) for n in NUMBERS]

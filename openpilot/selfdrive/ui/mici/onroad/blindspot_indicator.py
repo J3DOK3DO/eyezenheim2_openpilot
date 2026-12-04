@@ -22,6 +22,7 @@ import time
 import numpy as np
 import raylib_nb as rl
 
+from openpilot.selfdrive.blindspot.resets import ResetWatch, read_reset, BACK_TEXT
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.polygon import draw_polygon
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -151,6 +152,9 @@ class BlindspotIndicator:
     self._preview_counter = -1
     self._preview_new_at = -1e9
     self._preview_checked = 0.0
+    self._resets = ResetWatch()
+    self._reset_checked = 0.0
+    self._reset_t: float | None = None
 
   def view_mode(self, params) -> int:
     now = time.monotonic()
@@ -234,6 +238,12 @@ class BlindspotIndicator:
     now = time.monotonic()  # CLOCK_MONOTONIC is shared by all processes
     state, message = classify(self._status, now)
     save, _ = classify_save(self._save_status, now)  # drawn by render_save, above the gear popup
+    letters = camera_letters(self._status)
+    all_working = state == RECORDING and all(w for _, w in letters)
+    if now - self._reset_checked >= CHECK_EVERY:
+      self._reset_checked, self._reset_t = now, read_reset()
+    self._resets.update(self._reset_t, all_working, now)
+    reset_message = self._resets.message(now)  # "Cameras resetting…" / "Cameras back": a reset, not a failure
     if state in (OFF, PARKED):
       return
     screen = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
@@ -272,7 +282,9 @@ class BlindspotIndicator:
       rl.draw_text_ex(tag_font, drops, rl.Vector2(tx + 1, y + 1), 18, 0, rl.Color(0, 0, 0, 150))
       rl.draw_text_ex(tag_font, drops, rl.Vector2(tx, y), 18, 0, rl.Color(255, 255, 255, 200))
 
-    if message and save == SAVE_HIDDEN:
+    if reset_message and save == SAVE_HIDDEN and state != DONE:
+      self._draw_pill(content, reset_message, rl.Color(0, 90, 30, 215) if reset_message == BACK_TEXT else rl.Color(150, 90, 0, 225))
+    elif message and save == SAVE_HIDDEN:
       self._draw_pill(content, message, rl.Color(0, 90, 30, 215) if state == DONE else rl.Color(150, 20, 20, 225))
 
   def render_save(self, content: rl.Rectangle) -> None:
