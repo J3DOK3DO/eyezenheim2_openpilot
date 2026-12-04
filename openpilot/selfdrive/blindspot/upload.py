@@ -2,7 +2,7 @@
 
 Only the small videos go up (small.py, smalld.py): the full HD videos stay on the card and are never uploaded.
 Set up once (README, "Upload to Google Drive"): rclone at RCLONE and its config, with a remote named REMOTE, at
-CONFIG. Uploads go into <REMOTE>:<FOLDER>/<drive start>/small/. To stop uploading, turn off "dashcam quick upload"
+CONFIG. Uploads go into <REMOTE>:<FOLDER>/<drive start>/small/. To stop uploading, turn off "google drive"
 (BlindspotSmall), delete CONFIG, or put a file named `off` next to it.
 """
 import os
