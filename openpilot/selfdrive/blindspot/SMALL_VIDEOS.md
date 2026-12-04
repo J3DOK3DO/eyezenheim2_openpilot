@@ -36,7 +36,7 @@ Google Drive plays these right in the browser. It can't play the full MJPEG vide
 
 | Setting | What it does | Default |
 |---|---|---|
-| **dashcam quick upload** (`BlindspotSmall`) | makes and uploads the small videos | on |
+| **google drive** (`BlindspotSmall`) | makes and uploads the small videos | on |
 | **BlindspotCam** | the camera feature itself; nothing runs without it | off |
 
 There's no HD upload: the full videos only ever stay on the card.
@@ -85,7 +85,7 @@ Everything below is per comma: nothing of anyone else's (Google sign-in, Drive) 
    python -m pip install --target /data/blindspot/pylib av
    ```
    It's in `/data`, so it survives comma updates but not a factory reset.
-4. **Reboot.** "dashcam quick upload" (`BlindspotSmall`) is on by default: the small videos start on your next drive
+4. **Reboot.** "google drive" (`BlindspotSmall`) is on by default: the small videos start on your next drive
    with internet. Check with the commands below.
 
 ## Checking it (on the comma, ssh)

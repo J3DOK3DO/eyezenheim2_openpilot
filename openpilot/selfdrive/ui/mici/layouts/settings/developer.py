@@ -165,11 +165,10 @@ class DeveloperLayoutMici(NavScroller):
                                                               "steering: with the steering wheel, like headlights " +
                                                               "that follow the steering.\n" +
                                                               "both: the blinker while it's on, else the steering.")
-    self._small_toggle = BigParamControl("dashcam quick upload", "BlindspotSmall",
-                                         description="Every 5 minutes, small 480p copies of the dashcam video go up " +
-                                                     "to Google Drive whenever the comma is online, a phone hotspot " +
-                                                     "too (up to ~2 MB a minute per camera). The HD videos stay " +
-                                                     "on the card. Needs rclone set up.")
+    self._small_toggle = BigParamControl("google drive", "BlindspotSmall",
+                                         description="Uploads small 480p dashcam videos to Google Drive every 5 " +
+                                                     "minutes while the comma has internet (phone hotspot too, " +
+                                                     "~2 MB a minute per camera). HD stays on the card. Needs rclone.")
     self._mic_toggle = BigParamControl("dashcam mic", "BlindspotMic",
                                        description="Record the cabin's sound from a separate USB microphone, next to " +
                                                    "the dashcam videos. In California, tell passengers: recording " +

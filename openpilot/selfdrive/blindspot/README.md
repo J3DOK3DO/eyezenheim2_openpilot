@@ -77,7 +77,7 @@ Only small copies go up; the full HD videos stay on the card and are never uploa
 has internet (a phone hotspot too), each camera's last five 1-minute files become one small 480x270, 15 fps H.264
 .mp4 (like the comma's own qcamera, up to ~2 MB a minute per camera), uploaded right away: comma-dashcam/<drive>/small/
 2026-12-02_09-35-06_front.mp4. Google Drive plays these in the browser; a free 15 GB Drive holds ~40 hours of them.
-Made at low priority, not while the comma is above 80 °C. On by default ("dashcam quick upload", BlindspotSmall);
+Made at low priority, not while the comma is above 80 °C. On by default ("google drive", BlindspotSmall);
 it does nothing until rclone is set up. Needs PyAV with libx264, installed once on the comma:
 `python -m pip install --target /data/blindspot/pylib av`. More, with checks and troubleshooting: SMALL_VIDEOS.md.
 
