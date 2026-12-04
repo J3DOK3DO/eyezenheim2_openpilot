@@ -31,7 +31,7 @@ from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, PLEASE_REENGAGE, SWITCHING_TO,
-                                                               CHILL_MODE, EXPERIMENTAL_MODE, EXPERIMENTAL_OFF,
+                                                               CHILL_MODE, EXPERIMENTAL_ON, EXPERIMENTAL_OFF,
                                                                Msg, TEXT, VOICES, SpeechTrigger, LaneNudgePrompt,
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
                                                                ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD, BUMP_CAPTION, BUMPS_CAPTION_TITLE,
@@ -664,7 +664,7 @@ class DriveNarrator(Widget):
         self._time_announced = (t.toordinal(), t.hour, t.minute // 15)
         self._time_said = (t.toordinal(), t.hour, t.minute)
         self._time_pending_since = None  # the greeting has the time: drop any separate chime that was waiting
-      parts.append(EXPERIMENTAL_MODE if self._experimental() else CHILL_MODE)  # which mode it's driving in
+      parts.append(EXPERIMENTAL_ON if self._experimental() else CHILL_MODE)  # which mode it's driving in
       if parts:
         self._say(parts)  # muted (red speaker): nothing is said, the greeting caption still shows
 
@@ -725,15 +725,16 @@ class DriveNarrator(Widget):
     return sm['selfdriveState'].experimentalMode if sm.alive['selfdriveState'] else ui_state.experimental_mode
 
   def _update_mode(self, now: float) -> None:
-    """Switching Experimental mode off on the road (distance button hold, or settings): "Experimental mode off."."""
+    """Switching Experimental mode on or off on the road (distance button hold, or settings): "Experimental mode on."
+    or "Experimental mode off."."""
     if not (ui_state.started and ui_state.sm.alive['selfdriveState']):
       self._was_experimental = None
       return
     exp = self._experimental()
     was, self._was_experimental = self._was_experimental, exp
-    if was and not exp and self._voice and (self._greeted or not self._greeting):
-      self._say([EXPERIMENTAL_OFF])
-      self._time_caption, self._time_caption_until = ("Experimental", "Off"), now + CHESTNUT_CAPTION_S
+    if was is not None and was != exp and self._voice and (self._greeted or not self._greeting):
+      self._say([EXPERIMENTAL_ON if exp else EXPERIMENTAL_OFF])
+      self._time_caption, self._time_caption_until = ("Experimental", "On" if exp else "Off"), now + CHESTNUT_CAPTION_S
 
   def _update_chestnut(self, now: float) -> None:
     """After the greeting: "Chestnut connecting." while the big model loads on the chestnut, then "Chestnut connected."

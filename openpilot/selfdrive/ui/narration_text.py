@@ -208,8 +208,8 @@ CHIME_FILE = "chime.wav"
 # chestnut (big model GPU) status, said once per drive: when it starts loading, then when the big model is running
 CHESTNUT_CONNECTING = "Chestnut connecting."
 CHESTNUT_CONNECTED = "Chestnut connected."
-# the driving mode: at the end of the greeting, and when Experimental mode is switched off on the road
-EXPERIMENTAL_MODE = "Experimental mode."
+# the driving mode: at the end of the greeting, and when Experimental mode is switched on or off on the road
+EXPERIMENTAL_ON = "Experimental mode on."
 CHILL_MODE = "Chill mode."
 EXPERIMENTAL_OFF = "Experimental mode off."
 # the chestnut drops out mid-drive and modeld falls back to the small model: say which one it's driving on now
@@ -386,7 +386,7 @@ def all_clip_texts() -> list[str]:
   phrases |= {c for _, conds in WEATHER_CONDITIONS for c in conds}
   phrases |= live_clip_texts()
   phrases |= {LANE_READY, LANE_NUDGE, POTHOLE_AHEAD, ROUGH_ROAD_AHEAD, SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD}
-  phrases |= {EXPERIMENTAL_MODE, CHILL_MODE, EXPERIMENTAL_OFF}
+  phrases |= {EXPERIMENTAL_ON, CHILL_MODE, EXPERIMENTAL_OFF}
   phrases |= {CHESTNUT_CONNECTING, CHESTNUT_CONNECTED, CHESTNUT_DISCONNECTED, SWITCHING_TO, PLEASE_REENGAGE, SMALL_MODEL_GENERIC, ZERO}
   phrases |= set(SMALL_MODEL_NAMES.values()) | set(LETTERS.values())
   return sorted(phrases) + [str(n) for n in NUMBERS]
