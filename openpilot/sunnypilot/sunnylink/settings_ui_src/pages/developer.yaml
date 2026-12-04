@@ -221,16 +221,6 @@ sections:
     - type: param
       key: BlindspotCamRecord
       equals: true
-  - key: BlindspotUpload
-    widget: toggle
-    title: Upload to Google Drive
-    description: Upload every joined drive to Google Drive when parked on home Wi-Fi (not a phone hotspot). Stops when
-      you drive off and carries on next time. Each drive goes up once and stays on the card. Needs rclone set up on the
-      comma (see the blindspot README); without it this does nothing.
-    enablement:
-    - type: param
-      key: BlindspotCamRecord
-      equals: true
   - key: BlindspotCamFollow
     widget: multiple_button
     title: Camera Follows
@@ -247,7 +237,7 @@ sections:
   - key: BlindspotSmall
     widget: toggle
     title: Quick Upload (Small Videos)
-    description: "Every 5 minutes, each dashcam camera's video is also saved as a small 480p, 15 fps copy (like the comma's own qcamera) and uploaded to Google Drive whenever the comma is online, a phone hotspot too, into the drive's folder under small/. Up to about 2 MB a minute per camera (three cameras: up to ~350 MB an hour). The full videos go up later, parked on home Wi-Fi, only if Upload to Google Drive is on: turn that off to keep them on the card and upload just these. Needs rclone set up."
+    description: "Every 5 minutes, each dashcam camera's video is also saved as a small 480p, 15 fps copy (like the comma's own qcamera) and uploaded to Google Drive whenever the comma is online, a phone hotspot too, into the drive's folder under small/. Up to about 2 MB a minute per camera (three cameras: up to ~350 MB an hour). The full HD videos stay on the card and are never uploaded. Needs rclone set up."
   - key: BlindspotMic
     widget: toggle
     title: Dashcam Microphone

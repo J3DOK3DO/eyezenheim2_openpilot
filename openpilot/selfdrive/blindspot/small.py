@@ -1,7 +1,7 @@
 """Small copies of the dashcam video, like the comma's own qcamera, uploaded while you drive.
 
-The full videos are big (1080p MJPEG, ~16 GB for 30 minutes with three cameras), so they only go up later, parked on
-home Wi-Fi (upload.py, uploaderd.py). These are tiny: every 5 minutes, each camera's last five 1-minute files become
+The full videos are big (1080p MJPEG, ~16 GB for 30 minutes with three cameras), so they stay on the card and are
+never uploaded. These are tiny: every 5 minutes, each camera's last five 1-minute files become
 one 480x270 (4:3 cameras: 360x270), 15 fps H.264 .mp4, about 2 MB a minute per camera at most, and go straight up to
 Google Drive whenever the comma has internet (a phone hotspot too), into the drive's folder:
 comma-dashcam/2026-12-02_09-30-06/small/2026-12-02_09-35-06_front.mp4. Google Drive plays these in the browser (it

@@ -73,21 +73,13 @@ California, recording a conversation generally needs everyone's consent: tell pa
 
 ## Upload to Google Drive
 
-Once set up, every drive's joined video (drive_*.avi, plus drive_*.json with several cameras; nothing else) is
-copied to Google Drive (folder comma-dashcam/, one video per drive named for when it started, e.g. 2026-12-02_09-30-06.avi;
-several cameras: each drive in its own folder, 2026-12-02_09-30-06/, with ..._left.avi, ..._rear.avi and ..._right.avi in it,
-so one drive is one download). Recordings minutes apart (a stop in Park, a reboot: under 10 min
-between them) are first joined into one video, so a trip with stops is one file after you park on Wi-Fi that isn't metered (a phone hotspot is metered: no uploading there). It stops when you drive off and
-carries on next time; each drive is uploaded once (marked .uploaded). The files stay on the card. Progress:
-/dev/shm/blindspot_upload.json. Off: the "dashcam upload" toggle (developer settings, or Upload to Google Drive in
-sunnylink), on by default but it does nothing until rclone is set up.
-
-Quick upload (small videos, small.py, on by default; "dashcam quick upload" toggle): every 5 minutes each camera's
-last five 1-minute files also become one small 480x270, 15 fps H.264 .mp4 (like the comma's own qcamera, up to ~2 MB
-a minute per camera), uploaded whenever the comma is online, a phone hotspot too, while you drive: comma-dashcam/
-<drive>/small/2026-12-02_09-35-06_front.mp4. Google Drive plays these in the browser. They don't depend on the "dashcam upload" toggle: turn that off to keep
-the full videos on the card (a free 15 GB Drive holds about one full drive, or ~40 hours of these). Made at low priority, not while
-the comma is above 80 °C. Needs PyAV with libx264, installed once on the comma: `python -m pip install --target /data/blindspot/pylib av`. More, with checks and troubleshooting: SMALL_VIDEOS.md.
+Only small copies go up; the full HD videos stay on the card and are never uploaded. Every 5 minutes, while the comma
+has internet (a phone hotspot too), each camera's last five 1-minute files become one small 480x270, 15 fps H.264
+.mp4 (like the comma's own qcamera, up to ~2 MB a minute per camera), uploaded right away: comma-dashcam/<drive>/small/
+2026-12-02_09-35-06_front.mp4. Google Drive plays these in the browser; a free 15 GB Drive holds ~40 hours of them.
+Made at low priority, not while the comma is above 80 °C. On by default ("dashcam quick upload", BlindspotSmall);
+it does nothing until rclone is set up. Needs PyAV with libx264, installed once on the comma:
+`python -m pip install --target /data/blindspot/pylib av`. More, with checks and troubleshooting: SMALL_VIDEOS.md.
 
 Set up once:
 1. Make your own Google client ID (rclone's shared one is being retired in 2026; about 10 minutes), following
@@ -111,9 +103,7 @@ Set up once:
    `scp -i "%USERPROFILE%\.ssh\comma_ed25519" "%APPDATA%\rclone\rclone.conf" comma@<comma ip>:/data/rclone/rclone.conf`
    (put the IP itself, no < >), then `chmod 600 /data/rclone/rclone.conf` on the comma. It holds your Google sign-in:
    never put it in the openpilot folder or a commit.
-4. Check it: `python -m openpilot.selfdrive.blindspot.upload --list`, then without `--list` to upload what's there now.
-   Folders uploaded before the videos were named by date (rec_.../drive_....avi): `--flatten` once moves each video
-   up into comma-dashcam/ under its date-and-time name and deletes the emptied folders.
+4. Check it: `/data/rclone/rclone about gdrive: --config /data/rclone/rclone.conf` shows your Drive's storage.
 
 ## The one rule
 

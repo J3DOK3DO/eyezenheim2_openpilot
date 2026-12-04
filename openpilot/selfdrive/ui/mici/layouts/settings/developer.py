@@ -159,9 +159,6 @@ class DeveloperLayoutMici(NavScroller):
                                                   description="Swap rough spots felt on 2+ drives with other commas " +
                                                               "through the shared pothole-map Google Drive folder. " +
                                                               "Never within half a mile of where you park. Needs rclone.")
-    self._upload_toggle = BigParamControl("dashcam upload", "BlindspotUpload",
-                                          description="Upload the camera's drives to Google Drive when parked on home " +
-                                                      "Wi-Fi (not a phone hotspot). Needs rclone set up: see the blindspot README.")
     self._cam_follow_toggle = BigMultiParamToggle("camera follows", "BlindspotCamFollow", list(CAM_FOLLOW_LABELS),
                                                   description="The OBSBOT turns on its own.\n" +
                                                               "blinker: 45 degrees toward the side you signal.\n" +
@@ -171,8 +168,8 @@ class DeveloperLayoutMici(NavScroller):
     self._small_toggle = BigParamControl("dashcam quick upload", "BlindspotSmall",
                                          description="Every 5 minutes, small 480p copies of the dashcam video go up " +
                                                      "to Google Drive whenever the comma is online, a phone hotspot " +
-                                                     "too (up to ~2 MB a minute per camera), even with dashcam " +
-                                                     "upload off. Needs rclone set up.")
+                                                     "too (up to ~2 MB a minute per camera). The HD videos stay " +
+                                                     "on the card. Needs rclone set up.")
     self._mic_toggle = BigParamControl("dashcam mic", "BlindspotMic",
                                        description="Record the cabin's sound from a separate USB microphone, next to " +
                                                    "the dashcam videos. In California, tell passengers: recording " +
@@ -220,7 +217,6 @@ class DeveloperLayoutMici(NavScroller):
       self._stop_sign_toggle,
       self._potholes_toggle,
       self._share_potholes_toggle,
-      self._upload_toggle,
       self._small_toggle,
       self._mic_toggle,
       self._cam_follow_toggle,
@@ -250,7 +246,6 @@ class DeveloperLayoutMici(NavScroller):
       ("CaliforniaStop", self._stop_sign_toggle),
       ("RecordPotholes", self._potholes_toggle),
       ("SharePotholes", self._share_potholes_toggle),
-      ("BlindspotUpload", self._upload_toggle),
       ("BlindspotSmall", self._small_toggle),
       ("BlindspotMic", self._mic_toggle),
     )

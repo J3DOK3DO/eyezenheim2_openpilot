@@ -1,8 +1,7 @@
 # Dashcam small videos: uploaded while you drive
 
 Small, low-res copies of the dashcam video go up to Google Drive **while you drive**, whenever the comma has
-internet, including the phone hotspot. The full HD videos stay on the card (and go up later, parked on home Wi-Fi, only if
-"dashcam upload" is on).
+internet, including the phone hotspot. The full HD videos stay on the card and are never uploaded.
 
 ## What happens
 
@@ -38,10 +37,9 @@ Google Drive plays these right in the browser. It can't play the full MJPEG vide
 | Setting | What it does | Default |
 |---|---|---|
 | **dashcam quick upload** (`BlindspotSmall`) | makes and uploads the small videos | on |
-| **dashcam upload** (`BlindspotUpload`) | uploads the full HD videos when parked on home Wi-Fi | on (turn off to keep HD on the card only) |
 | **BlindspotCam** | the camera feature itself; nothing runs without it | off |
 
-The small videos have their own setting, so they still upload with the HD upload off.
+There's no HD upload: the full videos only ever stay on the card.
 
 ## Data and storage
 
@@ -64,7 +62,6 @@ The small videos have their own setting, so they still upload with the HD upload
 | `selfdrive/blindspot/small.py` | finds ready 5-minute pieces, encodes them, uploads them |
 | `selfdrive/blindspot/smalld.py` | the background service (every 30 s): make, then upload if online |
 | `selfdrive/blindspot/stitch.py` | makes a drive's last small piece before joining |
-| `selfdrive/blindspot/trips.py` | moves small videos along when recordings minutes apart are joined into one trip |
 | `system/manager/process_config.py` | starts `blindspot_smalld` when BlindspotCam and BlindspotSmall are on |
 | `selfdrive/blindspot/restart.py` | stops the camera setting staying off after a power cut mid-restart |
 
@@ -88,13 +85,7 @@ Everything below is per comma: nothing of anyone else's (Google sign-in, Drive) 
    python -m pip install --target /data/blindspot/pylib av
    ```
    It's in `/data`, so it survives comma updates but not a factory reset.
-4. **Small videos only?** "dashcam upload" (`BlindspotUpload`, the full HD videos) is **on** by default, so the HD
-   drives also go up when you park on home Wi-Fi. To keep HD on the card only (a free 15 GB Drive holds about one
-   full drive), turn it off:
-   ```
-   python -c "from openpilot.common.params import Params; Params().put_bool('BlindspotUpload', False)"
-   ```
-5. **Reboot.** "dashcam quick upload" (`BlindspotSmall`) is on by default: the small videos start on your next drive
+4. **Reboot.** "dashcam quick upload" (`BlindspotSmall`) is on by default: the small videos start on your next drive
    with internet. Check with the commands below.
 
 ## Checking it (on the comma, ssh)
