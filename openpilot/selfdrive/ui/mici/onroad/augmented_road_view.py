@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import raylib_nb as rl
+from openpilot.selfdrive.ui.gps_clock import gps_clock
 from openpilot.cereal import log
 from opendbc.car.structs import car
 from openpilot.cereal.visionipc import VisionStreamType
@@ -548,7 +549,7 @@ class AugmentedRoadView(CameraView):
       center_x = rect.x + rect.width - hand_reach - 110
     center_y = rect.y + rect.height - hand_reach
 
-    now = datetime.now(ZoneInfo("America/Los_Angeles"))
+    now = gps_clock.now_or_system(ZoneInfo("America/Los_Angeles"))  # GPS time: the clock can be off after a reboot
     seconds = now.second + now.microsecond / 1_000_000
     minutes = now.minute + seconds / 60
     hours = (now.hour % 12) + minutes / 60
@@ -565,7 +566,7 @@ class AugmentedRoadView(CameraView):
 
   def _draw_day_date(self) -> None:
     rect = self._content_rect
-    now = datetime.now(ZoneInfo("America/Los_Angeles"))
+    now = gps_clock.now_or_system(ZoneInfo("America/Los_Angeles"))  # GPS time: the clock can be off after a reboot
     weekday = now.strftime("%a").upper()
     day = now.strftime("%d").lstrip("0") or "0"
 
@@ -586,7 +587,7 @@ class AugmentedRoadView(CameraView):
 
   def _draw_ai_label(self) -> None:
     rect = self._content_rect
-    now = datetime.now(ZoneInfo("America/Los_Angeles"))
+    now = gps_clock.now_or_system(ZoneInfo("America/Los_Angeles"))  # GPS time: the clock can be off after a reboot
     font = gui_app.font(FontWeight.DISPLAY)
     text = "AI"
     font_size = 36

@@ -18,7 +18,6 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -26,6 +25,7 @@ import raylib_nb as rl
 
 from opendbc.car.structs import car
 from openpilot.cereal import custom, log
+from openpilot.selfdrive.ui.gps_clock import gps_clock
 from openpilot.selfdrive.ui.ui_state import ChestnutState, ui_state
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -36,7 +36,7 @@ from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
                                                                ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD, BUMP_CAPTION, BUMPS_CAPTION_TITLE,
                                                                SPEED_BUMP_AHEAD, SPEED_BUMPS_AHEAD,
-                                                               greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
+                                                               GREETINGS, greeting_caption, greeting_choices, name_clip, resolve_name, small_model_parts,
                                                                spoken_parts, time_caption, time_parts, weather_parts, StopAndGo)
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
@@ -50,6 +50,7 @@ from openpilot.selfdrive.potholes.jolts import read_warning
 
 NARRATION_PARAM = "DriveNarration"
 GREETING_DELAY = 1.5  # s after openpilot has loaded (controls and model running) before the onroad greeting
+GPS_TIME_WAIT = 20.0  # s past GREETING_DELAY the greeting waits for the time from GPS before going without it
 WEATHER_WAIT = 4.0  # s past GREETING_DELAY the greeting waits for a fresh forecast before using the saved one
 GREETING_TZ = ZoneInfo("America/Los_Angeles")  # same zone as the HUD clock
 TIME_QUIET_S = 3.0  # and only once nothing has been said for this long
@@ -642,11 +643,13 @@ class DriveNarrator(Widget):
     elif now - self._loaded_at >= GREETING_DELAY:
       if self._weather_on and self._weather.busy and now - self._loaded_at < GREETING_DELAY + WEATHER_WAIT:
         return
+      t = gps_clock.now(GREETING_TZ)  # None until GPS has the time: the clock can be hours off after a reboot
+      if t is None and self._time_on and now - self._loaded_at < GREETING_DELAY + GPS_TIME_WAIT:
+        return  # wait a little for a fix, so the greeting can have the right time
       if now < self._speaking_until + TIME_AFTER_LINE_S:  # let a line still playing finish
         return
       self._greeted = True
-      t = datetime.now(GREETING_TZ)
-      greeting = random.choice(greeting_choices(t.hour))
+      greeting = random.choice(greeting_choices(t.hour) if t is not None else GREETINGS["any"])
       parts = [greeting]
       params = ui_state.params
       name = ""
@@ -659,7 +662,8 @@ class DriveNarrator(Widget):
         self._time_caption_until = now + GREETING_CAPTION_S
       if self._weather_on and (w := self._weather.result(ui_state.params.get_bool("IsMetric"))):
         parts += weather_parts(w.temp, w.code, w.is_day, w.rain_chance)
-      if self._time_on:  # "It's 7:42 A.M." (no chime) to close the greeting; counts as this quarter hour's time announcement
+      if self._time_on and t is not None:  # "It's 7:42 A.M." (no chime) to close the greeting; counts as this quarter hour's
+        # time announcement. No GPS time yet: left out, and the time is said on its own once GPS has it (_update_time)
         parts += time_parts(t.hour, t.minute, chime=False)
         self._time_announced = (t.toordinal(), t.hour, t.minute // 15)
         self._time_said = (t.toordinal(), t.hour, t.minute)
@@ -673,7 +677,9 @@ class DriveNarrator(Widget):
     (no recent line, no openpilot alert, after the greeting)."""
     if not (self._voice and self._time_on and (self._greeted or not self._greeting)):
       return
-    t = datetime.now(GREETING_TZ)
+    t = gps_clock.now(GREETING_TZ)
+    if t is None:
+      return  # no GPS time yet: never a wrong time
     key = (t.toordinal(), t.hour, t.minute // 15)
     if key == self._time_announced or now - self._last_said_at < TIME_QUIET_S:
       return
@@ -833,7 +839,9 @@ class DriveNarrator(Widget):
         self._time_pending_since = None
       return
     self._time_pending_since = None
-    t = datetime.now(GREETING_TZ)
+    t = gps_clock.now(GREETING_TZ)
+    if t is None:
+      return
     self._time_announced = (t.toordinal(), t.hour, t.minute // 15)
     if self._time_said == (t.toordinal(), t.hour, t.minute):
       return

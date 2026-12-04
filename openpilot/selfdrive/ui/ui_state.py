@@ -3,6 +3,7 @@ import time
 import threading
 from collections.abc import Callable
 from enum import Enum
+from openpilot.selfdrive.ui.gps_clock import gps_clock
 from openpilot.cereal import messaging, log
 from opendbc.car.structs import car
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -168,6 +169,7 @@ class UIState(UIStateSP):
       self._params_thread.start()
 
     self.sm.update(0)
+    gps_clock.update(self.sm)  # the time of day from GPS: the clock can be hours off after a reboot
     self._update_state()
     self._update_status()
     self._update_chestnut_state()
