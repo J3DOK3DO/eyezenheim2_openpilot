@@ -12,7 +12,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.ssh_key import SshKeyFetcher
 
 ONROAD_STYLE_LABELS = ("normal", "gta", "top view")  # OnroadStyle param: 0, 1, 2
-CAM_FOLLOW_LABELS = ("off", "blinker", "steering")  # BlindspotCamFollow param: 0, 1, 2
+CAM_FOLLOW_LABELS = ("off", "blinker", "steering", "both")  # BlindspotCamFollow param: 0, 1, 2, 3
 
 
 class AlphaLongConfirmPage(NavScroller):
@@ -166,7 +166,8 @@ class DeveloperLayoutMici(NavScroller):
                                                   description="The OBSBOT turns on its own.\n" +
                                                               "blinker: 45 degrees toward the side you signal.\n" +
                                                               "steering: with the steering wheel, like headlights " +
-                                                              "that follow the steering.")
+                                                              "that follow the steering.\n" +
+                                                              "both: the blinker while it's on, else the steering.")
     self._mic_toggle = BigParamControl("dashcam mic", "BlindspotMic",
                                        description="Record the cabin's sound from a camera's microphone, next to " +
                                                    "the dashcam videos. In California, tell passengers: recording " +

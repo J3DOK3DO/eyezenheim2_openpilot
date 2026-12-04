@@ -10,7 +10,8 @@ the zoom range. The recorder points it straight ahead again whenever it (re)open
 will use send() too.
 
 BlindspotCamFollow: 1, it turns 45 degrees toward the side you signal and back ahead 2 s after; 2, it turns with
-the steering wheel (a third as far, at most 45 degrees), like headlights that follow the steering.
+the steering wheel (a third as far, at most 45 degrees, in smooth 15-degree moves), like headlights that follow the
+steering; 3, both (the blinker while it's on).
 """
 import json
 import os
@@ -24,11 +25,16 @@ from openpilot.tools.blindspot.uvc_grab import PTZ_ACTIONS
 COMMAND_PATH = Path('/dev/shm/blindspot_ptz.json')
 RESULT_PATH = Path('/dev/shm/blindspot_ptz_result.json')
 PREFER = ('front', 'rear', None, 'left', 'right')
-FOLLOW_PARAM = "BlindspotCamFollow"  # 0 off, 1 the blinker, 2 the steering
+FOLLOW_PARAM = "BlindspotCamFollow"  # 0 off, 1 the blinker, 2 the steering, 3 both (the blinker first)
 FOLLOW_DEG = 45  # blinker: how far it turns toward the side signalled; steering: the most it turns
 FOLLOW_BACK_S = 2.0  # blinker: straight ahead again this long after the blinker stops
 STEER_PER_DEG = 3.0  # steering: the camera turns 1 degree per 3 of the steering wheel (135 wheel: 45, the most)
-STEER_MIN_MOVE = 3  # steering: don't move the motor for less than this (degrees)
+# steering, smooth like the blinker: the motor glides nicely through one big move but jerks through many small ones,
+# so the steering is smoothed and the camera moves in 15-degree steps (0, 15, 30, 45 each way), at most once a second
+STEER_SMOOTH_S = 0.8  # time constant of the steering's smoothing
+STEER_STEP = 15  # degrees between the camera's positions
+STEER_HYSTERESIS = 10  # move to the next position only once the smoothed angle is this far past the current one
+STEER_MIN_GAP_S = 1.0  # seconds between moves
 
 
 def _write(path: Path, data: dict) -> None:
@@ -96,33 +102,48 @@ def mover(slots: dict):
 class Follow:
   """BlindspotCamFollow. Blinker (1): the gimbal camera turns FOLLOW_DEG toward the side being signalled, and back
   ahead FOLLOW_BACK_S after the blinker stops. Steering (2), like headlights that follow the steering: it turns with
-  the steering wheel, a third as far, at most FOLLOW_DEG. It moves only when what it wants changes, so a command
-  in between stays put until then."""
+  the (smoothed) steering wheel, a third as far, at most FOLLOW_DEG, in STEER_STEP steps at most once a
+  STEER_MIN_GAP_S. Both (3): the blinker while it's on (and FOLLOW_BACK_S after), the steering otherwise. It moves
+  only when what it wants changes, so a command in between stays put until then."""
 
   def __init__(self):
     self.target = 0  # degrees the camera was last sent to
     self.off_since: float | None = None
+    self.steer: float | None = None  # smoothed steering angle
+    self.last_t: float | None = None
+    self.moved_t = -1e9
+
+  def _steering(self, steer_deg: float, now: float) -> int:
+    dt = 0.0 if self.last_t is None else max(0.0, now - self.last_t)
+    a = 1.0 if self.steer is None else min(1.0, dt / STEER_SMOOTH_S)
+    self.steer = steer_deg if self.steer is None else self.steer + a * (steer_deg - self.steer)
+    raw = max(-FOLLOW_DEG, min(FOLLOW_DEG, -self.steer / STEER_PER_DEG))  # steering + is to the left
+    if abs(raw - self.target) < STEER_HYSTERESIS or now - self.moved_t < STEER_MIN_GAP_S:
+      return self.target
+    return int(max(-FOLLOW_DEG, min(FOLLOW_DEG, STEER_STEP * round(raw / STEER_STEP))))
 
   def want(self, mode: int, left: bool, right: bool, steer_deg: float, now: float) -> int:
+    steering = self._steering(steer_deg, now) if mode in (2, 3) else 0
+    self.last_t = now
     if mode == 2:
-      pan = round(max(-FOLLOW_DEG, min(FOLLOW_DEG, -steer_deg / STEER_PER_DEG)))  # steering + is to the left
-      pan = 0 if abs(pan) < STEER_MIN_MOVE else pan  # near straight: straight ahead
-      return pan if abs(pan - self.target) >= STEER_MIN_MOVE or (pan == 0 and self.target != 0) else self.target
+      return steering
     if left != right:
       self.off_since = None
       return -FOLLOW_DEG if left else FOLLOW_DEG
     if self.off_since is None:
       self.off_since = now
-    return 0 if now - self.off_since >= FOLLOW_BACK_S else self.target
+    if now - self.off_since < FOLLOW_BACK_S:
+      return self.target
+    return steering if mode == 3 else 0
 
   def update(self, mode: int, left: bool, right: bool, steer_deg: float, now: float, cam) -> int | None:
     """Turn `cam` if mode asks for a new direction; the pan it took, else None."""
-    if mode not in (1, 2):
+    if mode not in (1, 2, 3):
       return None
     want = self.want(mode, left, right, steer_deg, now)
     if want == self.target or cam is None:
       return None
-    self.target = want
+    self.target, self.moved_t = want, now
     try:
       return cam.point(want)
     except Exception:

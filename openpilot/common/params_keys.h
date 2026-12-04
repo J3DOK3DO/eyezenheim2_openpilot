@@ -352,7 +352,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BlindspotCamSentry", {PERSISTENT | BACKUP, BOOL, "0"}},  // sentry mode: keep recording in park and after the car turns off
     {"BlindspotUpload", {PERSISTENT | BACKUP, BOOL, "1"}},  // upload joined drives to Google Drive when parked on home Wi-Fi (needs rclone set up)
     {"BlindspotMic", {PERSISTENT | BACKUP, BOOL, "0"}},  // record the cabin's sound from a camera's mic next to the dashcam videos
-    {"BlindspotCamFollow", {PERSISTENT | BACKUP, INT, "0"}},  // the gimbal camera (OBSBOT) turns: 0 never, 1 toward the blinker, 2 with the steering
+    {"BlindspotCamFollow", {PERSISTENT | BACKUP, INT, "0"}},  // the gimbal camera (OBSBOT) turns: 0 never, 1 toward the blinker, 2 with the steering, 3 both
     {"BlindspotSentryStopped", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL, "0"}},  // low car battery / time limit  // 0 video (.avi, 30 fps), 1 JPEG frames at 2/s for detector tests
     {"BlindspotCamView", {PERSISTENT | BACKUP, INT, "1"}},  // 0 off, 1 while the left blinker is on, 2 always
     {"LaneCenteringE2EAuthority", {PERSISTENT | BACKUP, FLOAT, "1.0"}},
