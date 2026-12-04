@@ -7,8 +7,8 @@ Google Drive whenever the comma has internet (a phone hotspot too), into the dri
 comma-dashcam/2026-12-02_09-30-06/small/2026-12-02_09-35-06_front.mp4. Google Drive plays these in the browser (it
 can't play the full MJPEG videos).
 
-- smalld.py makes and uploads them, onroad and off (manager: BlindspotCam and BlindspotSmall on)
-- stitch.py makes a drive's last, shorter piece before it joins the 1-minute files (they're gone after)
+- smalld.py makes and uploads them, onroad and off (manager: BlindspotCam and BlindspotSmall on), only while online
+- stitch.py makes a drive's last pieces before it joins the 1-minute files (they're gone after), if online then
 - made at low priority, one thread, and not while the comma is hot (HOT_C)
 - needs PyAV with libx264: openpilot's Python doesn't have it on the comma four, so once:
     python -m pip install --target /data/blindspot/pylib av
@@ -62,6 +62,18 @@ def _av():
       sys.path.append(str(PYLIB))
     import av
   return av
+
+
+def internet(timeout: float = 3.0) -> bool:
+  """Online right now (for stitch.py, which has no deviceState): a web server answers."""
+  import requests
+  for url in ('https://api.open-meteo.com/', 'https://www.google.com/'):
+    try:
+      requests.head(url, timeout=timeout, allow_redirects=False)
+      return True
+    except Exception:
+      continue
+  return False
 
 
 def have_encoder() -> bool:

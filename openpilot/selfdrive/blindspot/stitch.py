@@ -281,7 +281,7 @@ def make_last_small(rec_dir: Path) -> None:
   """The drive's small videos not made yet (its last, shorter piece): joining deletes the 1-minute files (small.py)."""
   try:
     from openpilot.selfdrive.blindspot import small
-    if small.enabled() and small.have_encoder():
+    if small.enabled() and small.have_encoder() and small.internet():  # only with internet, as in smalld.py
       small.make(rec_dir, final=True)
   except Exception as e:
     cloudlog.warning(f"blindspot stitch: small videos for {rec_dir.name} not made: {e}")

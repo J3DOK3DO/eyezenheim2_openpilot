@@ -7,7 +7,9 @@ internet, including the phone hotspot. The full HD videos stay on the card (and 
 ## What happens
 
 1. **Recording:** the cameras record full HD to the card in 1-minute pieces (front 1080p, sides 720p, MJPEG `.avi`).
-2. **Every 5 minutes**, for each camera, the last five 1-minute pieces become one small video:
+2. **Every 5 minutes, while the comma has internet**, for each camera, the last five 1-minute pieces become one
+   small video (no internet: nothing is made, so no CPU or heat goes into videos that couldn't go up anyway;
+   minutes recorded offline get theirs once the internet is back, until the drive is joined at park):
    - 480x270 (4:3 cameras: 360x270), 15 fps, H.264 `.mp4`, like the comma's own qcamera
    - about 2 MB a minute per camera at most
    - only every other frame is read off the card, and the JPEGs are shrunk while they're decoded, to keep the CPU work low
@@ -15,7 +17,8 @@ internet, including the phone hotspot. The full HD videos stay on the card (and 
    to Google Drive with rclone. Each file is marked `.up` once it's there, so it's only sent once. With no internet it
    just tries again later.
 4. **When you park:** before the 1-minute pieces are joined into the full drive video (which deletes them), the
-   drive's last, shorter piece is made into a small video too.
+   drive's remaining pieces are made into small videos too, if the comma is online then. Parked offline, those
+   minutes get no small videos (the HD video on the card still has them).
 
 ## Where they end up in Google Drive
 

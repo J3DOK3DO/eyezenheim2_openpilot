@@ -113,8 +113,24 @@ def test_smalld_uploads_on_any_internet_even_a_hotspot(tmp_path, monkeypatch):
   os.utime(rec / 'front_0002_100200.avi', None)  # being recorded
   assert smalld.run_once(_SM('wifi', 85.0), [tmp_path]) == (0, 2)
   assert calls == [(rec.name, False, True)]
-  assert smalld.run_once(_SM('none'), [tmp_path])[1] is None  # offline: nothing sent
+  calls.clear()
+  assert smalld.run_once(_SM('none'), [tmp_path]) == (0, None)  # offline: nothing made, nothing sent
+  assert calls == []
   monkeypatch.setattr(smalld.stitch, 'stitch_running', lambda: True)
   calls.clear()
   smalld.run_once(_SM('wifi'), [tmp_path])
   assert calls == []  # joining runs: its folders are left alone
+
+
+def test_parking_offline_makes_no_small_videos(tmp_path, monkeypatch):
+  from openpilot.selfdrive.blindspot import stitch
+  made = []
+  monkeypatch.setattr(small, 'enabled', lambda: True)
+  monkeypatch.setattr(small, 'have_encoder', lambda: True)
+  monkeypatch.setattr(small, 'make', lambda rec, final: made.append(rec))
+  monkeypatch.setattr(small, 'internet', lambda: False)
+  stitch.make_last_small(tmp_path)
+  assert made == []
+  monkeypatch.setattr(small, 'internet', lambda: True)
+  stitch.make_last_small(tmp_path)
+  assert made == [tmp_path]
