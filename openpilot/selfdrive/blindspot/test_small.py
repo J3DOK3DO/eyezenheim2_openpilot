@@ -160,3 +160,22 @@ def test_parking_online_uploads_the_last_small_videos_before_the_card_goes(tmp_p
   monkeypatch.setattr(small, 'internet', lambda: True)
   stitch.upload_waiting_small(tmp_path)
   assert sent == [tmp_path]
+
+
+def test_one_bad_folder_doesnt_stop_the_others_or_the_uploads(tmp_path, monkeypatch):
+  monkeypatch.setattr(small, 'enabled', lambda: True)
+  monkeypatch.setattr(smalld, 'online', lambda sm: True)
+  monkeypatch.setattr(smalld.upload, 'configured', lambda: True)
+  monkeypatch.setattr(smalld.stitch, 'stitch_running', lambda: False)
+  for n in ('rec_00000001--20261205_100000', 'rec_00000002--20261205_110000'):
+    _segs(tmp_path / n, 'front', 6)
+  made = []
+
+  def make(rec, final, hot):
+    if rec.name.startswith('rec_00000001'):
+      raise FileNotFoundError(rec)  # joined while we looked
+    made.append(rec.name)
+    return [rec]
+  monkeypatch.setattr(small, 'make', make)
+  monkeypatch.setattr(small, 'upload_waiting', lambda d: 1)
+  assert smalld.run_once(_SM('wifi'), [tmp_path]) == (1, 1) and made == ['rec_00000002--20261205_110000']

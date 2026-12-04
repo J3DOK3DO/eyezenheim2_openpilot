@@ -41,13 +41,25 @@ def run_once(sm, places=None) -> tuple[int, int | None]:
   # joining (stitch.py) makes a drive's last small video itself, and joining trips briefly renames whole drives to look
   # like 1-minute files: leave the folders alone while it runs
   for place in ([] if stitch.stitch_running() else places):
-    for rec in storage.recording_dirs(place):
-      if stitch.segments(rec):
-        made += len(small.make(rec, final=not stitch.being_recorded(rec, small.ACTIVE_S), hot=hot))
+    try:
+      recs = storage.recording_dirs(place)
+    except OSError as e:
+      cloudlog.warning(f"blindspot smalld: can't list {place}: {e}")
+      continue
+    for rec in recs:
+      try:  # one bad folder (joined or deleted meanwhile, the card dropping out) mustn't stop the rest or the uploads
+        if stitch.segments(rec):
+          made += len(small.make(rec, final=not stitch.being_recorded(rec, small.ACTIVE_S), hot=hot))
+      except OSError as e:
+        cloudlog.warning(f"blindspot smalld: {rec.name} skipped: {e}")
   sent = None
   if upload.configured():  # online: checked above
     for place in places:
-      n = small.upload_waiting(place)
+      try:
+        n = small.upload_waiting(place)
+      except OSError as e:
+        cloudlog.warning(f"blindspot smalld: uploads from {place} skipped: {e}")
+        continue
       if n is not None:
         sent = (sent or 0) + n
   return made, sent
