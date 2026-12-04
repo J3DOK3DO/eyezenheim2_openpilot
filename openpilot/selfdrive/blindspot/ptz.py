@@ -12,6 +12,9 @@ will use send() too.
 BlindspotCamFollow: 1, it turns 45 degrees toward the side you signal and back ahead 2 s after; 2, it turns with
 the steering wheel (a third as far, at most 45 degrees, in smooth 15-degree moves), like headlights that follow the
 steering; 3, both (the blinker while it's on).
+
+Each tap of the steering wheel's distance button (it still changes the following distance) tilts it to the next
+position: 15, 30, 45 up, back level, 15, 30 down, back level, and round. A hold (Experimental mode) doesn't.
 """
 import json
 import os
@@ -150,7 +153,7 @@ class Follow:
       return None
 
 
-SWEEP = (0, 15, 30, 45, 30, 15, 0, -15, -30, -45, -30, -15)  # a tap moves to the next: out to one side and back
+SWEEP = (0, 15, 30, 45, 30, 15, 0, -15, -30, -15)  # tilt (+ up): a tap moves to the next, up to 45 and down to -30
 TAP_MAX_S = 0.45  # a press of the distance button shorter than this is a tap (sunnypilot: a 0.5 s hold switches
                   # Experimental mode, and that release mustn't move the camera)
 
@@ -176,8 +179,8 @@ class DistanceTap:
 
 
 class Sweep:
-  """Each tap turns the gimbal camera to the next position in SWEEP: 15 degrees right at a time to 45, back
-  through ahead to 45 left, and round again."""
+  """Each tap tilts the gimbal camera to the next position in SWEEP: 15 degrees up at a time to 45, back down
+  through level to 30 down, and round again (the pan stays where it is)."""
 
   def __init__(self):
     self.i = 0
@@ -187,7 +190,7 @@ class Sweep:
       return None
     self.i = (self.i + 1) % len(SWEEP)
     try:
-      return cam.point(SWEEP[self.i])
+      return cam.point(tilt_deg=SWEEP[self.i])
     except Exception:
       return None
 

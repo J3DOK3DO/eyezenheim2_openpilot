@@ -77,9 +77,9 @@ class FakeCam:
   def __init__(self):
     self.pans = []
 
-  def point(self, deg):
-    self.pans.append(deg)
-    return deg
+  def point(self, pan_deg=None, tilt_deg=None):
+    self.pans.append(pan_deg if pan_deg is not None else ('tilt', tilt_deg))
+    return pan_deg if pan_deg is not None else tilt_deg
 
 
 def test_follow_the_blinker_and_back_ahead():
@@ -145,13 +145,20 @@ def _be(pressed, kind='gapAdjustCruise'):
 
 def test_distance_taps_step_the_camera_but_a_hold_doesnt():
   tap, sweep, cam = ptz.DistanceTap(), ptz.Sweep(), FakeCam()
-  for t in (0.0, 2.0, 4.0, 6.0):  # four taps: 15, 30, 45 right, then back to 30
+  for t in (0.0, 2.0, 4.0, 6.0):  # four taps: tilt 15, 30, 45 up, then back to 30
     assert tap.update([_be(True)], t) is False
     if tap.update([_be(False)], t + 0.2):
       sweep.tap(cam)
-  assert cam.pans == [15, 30, 45, 30]
+  assert cam.pans == [('tilt', 15), ('tilt', 30), ('tilt', 45), ('tilt', 30)]
   assert tap.update([_be(True)], 10.0) is False
   assert tap.update([_be(False)], 10.8) is False  # held: Experimental mode, not the camera
   assert tap.update([_be(True, 'accelCruise')], 11.0) is False
   assert tap.update([_be(False, 'accelCruise')], 11.1) is False  # another button
   assert ptz.Sweep().tap(None) is None
+
+
+def test_tilt_keeps_the_pan():
+  cam = _cam(1 << u.CT_PANTILT_BIT)
+  cam.handle.cur[u.CT_PANTILT_ABSOLUTE] = struct.pack('<ii', 54000, 0)
+  assert cam.point(tilt_deg=30) == 30
+  assert cam.handle.writes[-1] == (u.CT_PANTILT_ABSOLUTE, struct.pack('<ii', 54000, 108000))

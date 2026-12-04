@@ -643,11 +643,11 @@ def main():
           took = follow.update(follow_mode, cs.leftBlinker, cs.rightBlinker, cs.steeringAngleDeg, now, ptz.mover(slots))
           if took is not None:
             cloudlog.debug(f"blindspotd: camera follows: pan {took} deg")
-      # a tap of the distance button turns the gimbal camera to its next position (every carState: taps are brief)
+      # a tap of the distance button tilts the gimbal camera to its next position (every carState: taps are brief)
       if sm.updated['carState'] and sm['carState'].buttonEvents and distance_tap.update(sm['carState'].buttonEvents, now):
         took = sweep.tap(ptz.mover(slots))
         if took is not None:
-          cloudlog.info(f"blindspotd: distance button: camera to {took} deg")
+          cloudlog.info(f"blindspotd: distance button: camera tilted to {took} deg")
       # the cabin's sound from a camera's mic, while recording (audio.py; BlindspotMic)
       if now >= next_mic:
         next_mic = now + 1.0

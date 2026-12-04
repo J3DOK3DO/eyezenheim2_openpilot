@@ -546,9 +546,9 @@ class Camera:
       h.controlWrite(REQ_OUT, SET_CUR, CT_ZOOM_ABSOLUTE << 8, index, struct.pack('<H', zoom), TIMEOUT_MS)
     return round(pan * PAN_RIGHT / 3600), round(tilt / 3600), zoom
 
-  def point(self, pan_deg: float) -> int:
-    """Turn a gimbal camera to `pan_deg` (+ right, - left; 0 ahead), keeping its tilt and zoom; returns the pan it
-    took (degrees, within the camera's range)."""
+  def point(self, pan_deg: float | None = None, tilt_deg: float | None = None) -> int:
+    """Turn a gimbal camera to `pan_deg` (+ right, - left; 0 ahead) and/or tilt it to `tilt_deg` (+ up), keeping
+    whatever isn't given (and the zoom); returns the pan it took, or the tilt if only tilting (degrees, within range)."""
     if not self.can_move:
       raise OSError("this camera can't pan or tilt")
     h, (tid, _controls) = self.handle, self.terminal
@@ -556,10 +556,13 @@ class Camera:
 
     def read(req):
       return struct.unpack('<ii', bytes(h.controlRead(REQ_IN, req, CT_PANTILT_ABSOLUTE << 8, index, 8, TIMEOUT_MS)))
-    (_, tilt), lo, hi = read(GET_CUR), read(GET_MIN), read(GET_MAX)
-    pan = min(max(round(pan_deg * 3600 * PAN_RIGHT), lo[0]), hi[0])
+    (pan, tilt), lo, hi = read(GET_CUR), read(GET_MIN), read(GET_MAX)
+    if pan_deg is not None:
+      pan = min(max(round(pan_deg * 3600 * PAN_RIGHT), lo[0]), hi[0])
+    if tilt_deg is not None:
+      tilt = min(max(round(tilt_deg * 3600), lo[1]), hi[1])
     h.controlWrite(REQ_OUT, SET_CUR, CT_PANTILT_ABSOLUTE << 8, index, struct.pack('<ii', pan, tilt), TIMEOUT_MS)
-    return round(pan * PAN_RIGHT / 3600)
+    return round((pan * PAN_RIGHT if pan_deg is not None or tilt_deg is None else tilt) / 3600)
 
   def _on_transfer(self, t):
     usb1 = self.usb1
