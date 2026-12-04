@@ -50,7 +50,7 @@ def device_id(path: Path = ID_PATH) -> str:
 
 
 def private_places(ends: dict[str, dict[str, tuple[float, float]]]) -> list[tuple[float, float]]:
-  return [p for e in ends.values() for p in e.values()]
+  return jolts.ends_places(ends)
 
 
 def shareable_spots(all_jolts: list[dict], ends: dict[str, dict[str, tuple[float, float]]],

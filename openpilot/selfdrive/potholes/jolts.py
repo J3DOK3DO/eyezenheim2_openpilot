@@ -65,6 +65,9 @@ SPOT_RADIUS = 12.0  # m: jolts this close are the same spot
 SPOT_HEADING = 45.0  # degrees: and going the same way (the other side of the road is another lane)
 EARTH_R = 6_371_000.0
 WARN_PATH = '/dev/shm/pothole_ahead.json'
+HOME_QUIET_M = 400.0  # m (a quarter mile) around every place a drive started or ended (home, work...): no jolts
+                      # recorded and no warnings there. You know those streets, and the driveway, the garage and the
+                      # neighborhood's speed bumps kept getting "Pothole ahead." Your own reports there still warn.
 WARN_MIN_DRIVES = 3  # a spot is warned about once it's been felt on this many drives (2 warned about too many)
 WARN_AHEAD_S = 5.0  # s before reaching it at freeway speed (~150 m at 65 mph)
 WARN_AHEAD_STREET_S = 7.0  # s before it on surface streets (under STREET_SPEED): a bit earlier (~95 m at 30 mph)
@@ -294,6 +297,20 @@ def classify(speeds: list, slowed: list, ups: list) -> str:
   if slow is None and not known_ups:
     return 'bump' if v <= BUMP_ONLY_SPEED else 'pothole'
   return 'bump' if (slow is not None and slow >= BUMP_SLOWED) or up_most else 'pothole'
+
+
+def ends_places(ends: dict[str, dict[str, tuple[float, float]]]) -> list[tuple[float, float]]:
+  """Every place a drive started or ended (read_ends())."""
+  return [p for e in ends.values() for p in e.values()]
+
+
+def near_place(lat: float, lon: float, places: list[tuple[float, float]], radius: float = HOME_QUIET_M) -> bool:
+  return any(distance_m(lat, lon, p[0], p[1]) < radius for p in places)
+
+
+def away_from(found: list[Spot], places: list[tuple[float, float]], radius: float = HOME_QUIET_M) -> list[Spot]:
+  """The spots not within radius of any of the places (your own reports always kept)."""
+  return [s for s in found if s.source == 'report' or not near_place(s.lat, s.lon, places, radius)]
 
 
 def spots(jolts: list[dict], radius: float = SPOT_RADIUS, heading: float = SPOT_HEADING) -> list[Spot]:

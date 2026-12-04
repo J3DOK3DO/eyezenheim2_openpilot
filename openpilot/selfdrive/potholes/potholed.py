@@ -5,9 +5,9 @@ Every accelerometer sample (104 a second, none skipped) goes through jolts.JoltD
 than jolts.RECORD_MIN_SPEED is written with the GPS position at the moment it hit (jolts.Track). With each GPS fix,
 jolts.Warner looks for a known spot (felt on 3+ drives) 5-7 s ahead and leaves a note for the narrator to say
 "Pothole ahead." With SharePotholes on, other commas' spots (share.py, synced in the background at the start of the
-drive) warn too. Where each drive starts and ends is noted locally (jolts.ENDS_PATH) to keep those areas out of
-sharing. Runs onroad while the RecordPotholes setting is on. It only writes files; nothing here affects
-driving.
+drive) warn too. Where each drive starts and ends is noted locally (jolts.ENDS_PATH): within jolts.HOME_QUIET_M of those
+places nothing is recorded or warned about, and nothing within share.PRIVATE_RADIUS is shared. Runs onroad while
+the RecordPotholes setting is on. It only writes files; nothing here affects driving.
 See jolts.py for the list/export commands.
 """
 import threading
@@ -49,10 +49,12 @@ def main():
   sm = messaging.SubMaster(['gpsLocationExternal', 'carState', 'modelV2'])
   detector = jolts.JoltDetector()
   track = jolts.Track()
-  own_spots = jolts.spots(jolts.read_jolts()) + jolts.reported_spots()  # the map as this drive starts, and your reports
+  # nothing recorded or warned about within jolts.HOME_QUIET_M of where drives start or end (home, work...)
+  quiet = jolts.ends_places(jolts.read_ends())
+  own_spots = jolts.away_from(jolts.spots(jolts.read_jolts()) + jolts.reported_spots(), quiet)  # the map, your reports
   sharing = params.get_bool("SharePotholes")
   sid = share.device_id() if sharing else None
-  warner = jolts.Warner(own_spots + (share.load_shared(own_id=sid) if sharing else []))  # last drive's download
+  warner = jolts.Warner(own_spots + (jolts.away_from(share.load_shared(own_id=sid), quiet) if sharing else []))
   watcher = jolts.PassWatcher(warner.spots + [s for s in own_spots if s not in warner.spots])  # smooth passes clear
   recent_hits: deque[tuple[float, float, float]] = deque(maxlen=50)  # (t, lat, lon) of this drive's last jolts
   cloudlog.info(f"potholed: {len(warner.spots)} known spot(s) to warn about")
@@ -83,7 +85,7 @@ def main():
       next_param = now + 5.0
     if synced.is_set():  # everyone's spots just came in: watch for them too
       synced.clear()
-      warner = jolts.Warner(own_spots + share.load_shared(own_id=sid))
+      warner = jolts.Warner(own_spots + jolts.away_from(share.load_shared(own_id=sid), quiet))
       watcher = jolts.PassWatcher(warner.spots + [s for s in own_spots if s not in warner.spots])
       cloudlog.info(f"potholed: {len(warner.spots)} known spot(s) to warn about, with shared ones")
     if sm.updated['gpsLocationExternal']:
@@ -93,6 +95,7 @@ def main():
         if started_at is None:
           started_at = (gps.latitude, gps.longitude)
           jolts.write_end(drive, 'start', gps.latitude, gps.longitude)
+          quiet.append(started_at)  # somewhere new (a first drive from here): quiet around it from now on
         if now >= next_last_fix:  # becomes this drive's end, at the next start
           jolts.save_last_fix(drive, gps.latitude, gps.longitude)
           next_last_fix = now + 5.0
@@ -129,6 +132,8 @@ def main():
       if where is None:
         continue  # no good GPS fix then: can't say where
       lat, lon, bearing, speed = where
+      if jolts.near_place(lat, lon, quiet):
+        continue  # by home, work or wherever drives start and end: not recorded
       try:
         jolts.write_jolt(jolts.Jolt(lat, lon, bearing, max(v_ego, speed), peak, drive, up_first=hit.up_first,
                                     dur=hit.dur, slowed=slowed_before(speeds, t_hit)))

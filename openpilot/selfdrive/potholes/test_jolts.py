@@ -332,3 +332,15 @@ def test_jolts_felt_under_the_old_lower_threshold_no_longer_count():
   weak = [{'lat': 45.0, 'lon': -93.0, 'bearing': 0.0, 'drive': d, 'v': 12.0, 'peak': 3.5, 't': 1.0} for d in 'abc']
   strong = [dict(j, peak=6.0) for j in weak]
   assert jolts.spots(weak) == [] and len(jolts.spots(strong)[0].drives) == 3
+
+
+def test_quiet_around_home_and_other_places_drives_start_or_end():
+  m = 180 / math.pi / jolts.EARTH_R
+  home = (45.0, -93.0)
+  places = jolts.ends_places({'a': {'start': home, 'end': (45.1, -93.0)}})
+  by_home = _spot(45.0 + 300 * m, -93.0, 0, drives=3)  # the speed bump down the street
+  away = _spot(45.0 + 2000 * m, -93.0, 0, drives=3)
+  report = _spot(45.0 + 100 * m, -93.0, 0, drives=3)
+  report.source = 'report'
+  assert jolts.away_from([by_home, away, report], places) == [away, report]  # your own report by home still warns
+  assert jolts.near_place(45.0 + 399 * m, -93.0, places) and not jolts.near_place(45.0 + 401 * m, -93.0, places)

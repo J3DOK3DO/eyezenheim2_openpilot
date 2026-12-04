@@ -150,6 +150,12 @@ These don't count either way:
 If a pothole really was fixed, just drive straight over it three times and it clears. Speed bumps never clear this
 way, because crossed slowly they may not jolt hard enough. Clear those by hand (`fixed` / `fixed-near`, below).
 
+## Quiet around home
+
+Within a quarter mile of anywhere your drives start or end (home, work, wherever you park), the comma doesn't record
+jolts or warn about potholes: the driveway, the garage and your street's speed bumps kept getting "Pothole ahead.".
+Your own reports there still warn. Sharing stays further out still: nothing within half a mile is shared.
+
 ## Report one yourself
 
 Know a pothole or speed bump the comma hasn't felt yet? Report it, and it warns you from your next drive:
