@@ -40,7 +40,7 @@ MARKER = '.uploaded'
 STATUS_PATH = '/dev/shm/blindspot_upload.json'
 LOCK_PATH = '/dev/shm/blindspot_upload.lock'
 VIDEO = re.compile(r'^drive_\d{6}(_[a-z]+)?(_\d+)?\.avi$')  # joined videos: drive_<time>[_<camera>][_<part>].avi
-SUBTITLES = re.compile(r'^drive_\d{6}\.(?:srt|ass)$')  # date, time and speed (timestamps.py), next to the videos
+SUBTITLES = re.compile(r'^drive_\d{6}\.(?:srt|ass|wav)$')  # date, time and speed (timestamps.py), the mic (audio.py)
 _STARTED = re.compile(r'(\d{8})_(\d{6})$')  # rec_<count>--20261202_093006, or the older rec_20261202_093006
 
 

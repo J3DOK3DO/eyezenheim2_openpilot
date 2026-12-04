@@ -141,6 +141,12 @@ def join_trip(dirs: list[Path]) -> Path:
       j.unlink()
     for sub in [*d.glob('drive_*.srt'), *d.glob('drive_*.ass'), *d.glob('drive_*_overlay.avi')]:
       sub.unlink()  # stitch_dir writes the trip's own
+  for d in dirs[1:]:  # the mic's sound: each file is named by when it started, so they just move
+    for raw in d.glob('audio_*.raw'):
+      raw.rename(first / raw.name)
+  for d in dirs:
+    for w in d.glob('drive_*.wav'):
+      w.unlink()
   speeds = first / timestamps.SPEED_FILE
   for d in dirs[1:]:  # each recording's speed readings, into the trip's (by clock time, so order doesn't matter)
     other = d / timestamps.SPEED_FILE

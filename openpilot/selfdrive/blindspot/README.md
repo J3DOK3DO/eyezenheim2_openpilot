@@ -52,6 +52,13 @@ screen for editors like Filmora: put it on the track above the cameras and turn 
 (a few minutes of CPU per hour of driving, about 1 MB a minute), not a re-encode of the cameras. All of them are
 uploaded with the videos.
 
+## Microphone
+
+With "dashcam mic" on (BlindspotMic, off by default), the cabin's sound is recorded from a camera's microphone (the
+rear camera's, else a side's) while the dashcam records, and saved as drive_<time>.wav next to the videos, lined up
+with them (selfdrive/blindspot/audio.py; `arecord`, 16 kHz mono, ~2 MB a minute). It's uploaded with them. In
+California, recording a conversation generally needs everyone's consent: tell passengers, or turn it off.
+
 ## Upload to Google Drive
 
 Once set up, every drive's joined video (drive_*.avi, plus drive_*.json with several cameras; nothing else) is

@@ -161,6 +161,10 @@ class DeveloperLayoutMici(NavScroller):
     self._upload_toggle = BigParamControl("dashcam upload", "BlindspotUpload",
                                           description="Upload the camera's drives to Google Drive when parked on home " +
                                                       "Wi-Fi (not a phone hotspot). Needs rclone set up: see the blindspot README.")
+    self._mic_toggle = BigParamControl("dashcam mic", "BlindspotMic",
+                                       description="Record the cabin's sound from a camera's microphone, next to " +
+                                                   "the dashcam videos. In California, tell passengers: recording " +
+                                                   "a conversation needs everyone's consent.")
     self._lane_centering_toggle = BigParamControl("SPLC (StarPilot Lane Centering)", "LaneCentering",
                                                   toggle_callback=self._update_lane_centering_settings_enabled,
                                                   description="Experimentally bias the model command toward the detected lane center. Requires two " +
@@ -205,6 +209,7 @@ class DeveloperLayoutMici(NavScroller):
       self._potholes_toggle,
       self._share_potholes_toggle,
       self._upload_toggle,
+      self._mic_toggle,
       self._lane_centering_toggle,
       self._lane_centering_pause_toggle,
       self._lane_center_offset_toggle,
@@ -232,6 +237,7 @@ class DeveloperLayoutMici(NavScroller):
       ("RecordPotholes", self._potholes_toggle),
       ("SharePotholes", self._share_potholes_toggle),
       ("BlindspotUpload", self._upload_toggle),
+      ("BlindspotMic", self._mic_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
     release_blocked_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle, self._navigation_toggle)

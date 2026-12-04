@@ -35,7 +35,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.blindspot import storage, timestamps
+from openpilot.selfdrive.blindspot import audio, storage, timestamps
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 
 CAMERAS = ('left', 'rear', 'right')
@@ -224,7 +224,7 @@ def _stitch_camera(rec_dir: Path, cam: str | None, segs: list[Path], start: str,
 
 
 def _write_subtitles(rec_dir: Path, start: str, info: dict, seconds: float) -> None:
-  """drive_<start>.srt, .ass and _overlay.avi: date, time and speed (timestamps.py), from the first camera's first frame, else the
+  """drive_<start>.srt, .ass and _overlay.avi: date, time and speed (timestamps.py); drive_<start>.wav: the mic, from the first camera's first frame, else the
   folder's time to the second. Never fails the join."""
   try:
     walls = [v['start_wall'] for v in info.values() if v.get('start_wall')]
@@ -244,6 +244,9 @@ def _write_subtitles(rec_dir: Path, start: str, info: dict, seconds: float) -> N
     for old in rec_dir.glob('drive_*_overlay.avi*'):
       old.unlink()
     timestamps.write_overlay(rec_dir / f'drive_{start}_overlay.avi', t0, seconds, speeds)
+    for old in rec_dir.glob('drive_*.wav'):
+      old.unlink()
+    audio.join(rec_dir, rec_dir / f'drive_{start}.wav', t0, seconds)
   except (OSError, ValueError) as e:
     cloudlog.warning(f"blindspot stitch: {rec_dir.name}: no subtitles: {e}")
 

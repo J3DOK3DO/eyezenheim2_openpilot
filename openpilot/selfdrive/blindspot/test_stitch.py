@@ -204,7 +204,11 @@ def test_a_joined_drive_gets_date_time_and_speed_subtitles(tmp_path):
   (rec / 'left_start.txt').write_text('1000.0\n')
   (rec / 'right_start.txt').write_text('1000.4\n')
   timestamps.log_speed(rec, 1000.0, 10.0)
+  (rec / 'audio_1000200.raw').write_bytes(b'\x01\x00' * 16000 * 3)  # the mic, from 0.2 s in
   stitch.stitch_dir(rec)
+  import wave
+  with wave.open(str(rec / 'drive_152948.wav')) as w:
+    assert w.getnframes() == int(2.5 * 16000)  # as long as the videos
   srt = (rec / 'drive_152948.srt').read_text()
   assert srt.count(' --> ') == 3  # 2.5 s of video
   assert '<b>22 mph</b>' in srt

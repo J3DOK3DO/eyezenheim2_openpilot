@@ -34,7 +34,7 @@ from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 from openpilot.selfdrive.blindspot import stitch
 from openpilot.selfdrive.blindspot import upload
 from openpilot.selfdrive.blindspot import cameras
-from openpilot.selfdrive.blindspot import timestamps
+from openpilot.selfdrive.blindspot import audio, timestamps
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
                                                 write_status)
 
@@ -455,6 +455,9 @@ def main():
   flashing = False  # the high-beam stalk pulled (last STALK_STATUS seen)
   rear_until = 0.0  # the rear camera fills the screen until then
   sentry = params.get_bool("BlindspotCamSentry")
+  mic_on = params.get_bool(audio.PARAM)
+  mic = audio.Mic()
+  next_mic = 0.0
   off_since: float | None = None  # car turned off with sentry mode on
   low_since: float | None = None
   volt_filter = VoltageFilter()
@@ -508,6 +511,7 @@ def main():
         record = params.get_bool("BlindspotCamRecord")
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
         sentry = params.get_bool("BlindspotCamSentry")
+        mic_on = params.get_bool(audio.PARAM)
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
         if new_fmt != fmt:
           fmt = new_fmt
@@ -623,6 +627,10 @@ def main():
         elif storage.usb_disks():
           next_card_check = now + 60.0  # a card is there but won't mount (exFAT/NTFS?): don't hammer it
           cloudlog.warning("blindspotd: USB card found but it won't mount, format it FAT32 or ext4")
+      # the cabin's sound from a camera's mic, while recording (audio.py; BlindspotMic)
+      if now >= next_mic:
+        next_mic = now + 1.0
+        mic.update(rec_dir, mic_on, {r: sl.port for r, sl in slots.items()}, now)
       # the speed, once a second while recording with the car on: the drive's subtitles show it (timestamps.py)
       if now >= next_speed and rec_dir is not None and car_on and sm.seen['carState']:
         next_speed = now + 1.0
@@ -795,6 +803,7 @@ def main():
   except KeyboardInterrupt:
     outcome = 'done'
   finally:
+    mic.close()
     for sl in slots.values():
       sl.close_cam()
     usb_stop.set()
