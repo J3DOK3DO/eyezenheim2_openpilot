@@ -31,6 +31,7 @@ from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.narration_text import (CHESTNUT_CONNECTED, CHESTNUT_CONNECTING, CHESTNUT_DISCONNECTED, PLEASE_REENGAGE, SWITCHING_TO,
+                                                               CHILL_MODE, EXPERIMENTAL_MODE, EXPERIMENTAL_OFF,
                                                                Msg, TEXT, VOICES, SpeechTrigger, LaneNudgePrompt,
                                                                LANE_CAPTION, LANE_NUDGE, LANE_READY, POTHOLE_AHEAD, POTHOLE_CAPTION,
                                                                ROUGH_CAPTION_TITLE, ROUGH_ROAD_AHEAD, BUMP_CAPTION, BUMPS_CAPTION_TITLE,
@@ -466,6 +467,7 @@ class DriveNarrator(Widget):
     self._time_pending_since: float | None = None  # a time chime is waiting for the current line to finish
     self._time_said: tuple[int, int, int] | None = None  # (day, hour, minute) last spoken, greeting included
     self._chestnut_said: set[str] = set()  # chestnut lines already said this onroad session
+    self._was_experimental: bool | None = None  # Experimental mode last seen on the road (None: not yet)
     self._chestnut_ran = False  # the chestnut was loading or driving this onroad session
     self._lane_nudge = LaneNudgePrompt()
     self._pothole_said: str | None = None  # id of the last pothole warning handled (potholed writes a new one per approach)
@@ -510,6 +512,7 @@ class DriveNarrator(Widget):
     self._last_gear = None
     self._time_pending_since = None
     self._chestnut_said = set()
+    self._was_experimental = None
     self._chestnut_ran = False
     self._lane_nudge = LaneNudgePrompt()
     threading.Thread(target=self._find_small_model, daemon=True).start()  # may hash the bundled model: off the UI thread
@@ -661,6 +664,7 @@ class DriveNarrator(Widget):
         self._time_announced = (t.toordinal(), t.hour, t.minute // 15)
         self._time_said = (t.toordinal(), t.hour, t.minute)
         self._time_pending_since = None  # the greeting has the time: drop any separate chime that was waiting
+      parts.append(EXPERIMENTAL_MODE if self._experimental() else CHILL_MODE)  # which mode it's driving in
       if parts:
         self._say(parts)  # muted (red speaker): nothing is said, the greeting caption still shows
 
@@ -714,6 +718,22 @@ class DriveNarrator(Widget):
     self._say([line])
     self._time_caption, self._time_caption_until = caption, now + max(POTHOLE_CAPTION_S, w['show'])
     cloudlog.info(f"narrator: {w['kind']} ahead, {w['count']} spot(s) from {w['dist']:.0f} m")
+
+  @staticmethod
+  def _experimental() -> bool:
+    sm = ui_state.sm
+    return sm['selfdriveState'].experimentalMode if sm.alive['selfdriveState'] else ui_state.experimental_mode
+
+  def _update_mode(self, now: float) -> None:
+    """Switching Experimental mode off on the road (distance button hold, or settings): "Experimental mode off."."""
+    if not (ui_state.started and ui_state.sm.alive['selfdriveState']):
+      self._was_experimental = None
+      return
+    exp = self._experimental()
+    was, self._was_experimental = self._was_experimental, exp
+    if was and not exp and self._voice and (self._greeted or not self._greeting):
+      self._say([EXPERIMENTAL_OFF])
+      self._time_caption, self._time_caption_until = ("Experimental", "Off"), now + CHESTNUT_CAPTION_S
 
   def _update_chestnut(self, now: float) -> None:
     """After the greeting: "Chestnut connecting." while the big model loads on the chestnut, then "Chestnut connected."
@@ -858,6 +878,7 @@ class DriveNarrator(Widget):
     self._check_new_session()
     self._update_greeting(now)
     self._update_chestnut(now)
+    self._update_mode(now)
     self._update_park(now)
     self._update_pothole(now)
 
