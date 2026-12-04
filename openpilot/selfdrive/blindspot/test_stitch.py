@@ -213,3 +213,15 @@ def test_a_joined_drive_gets_date_time_and_speed_subtitles(tmp_path):
   assert srt.count(' --> ') == 3  # 2.5 s of video
   assert '<b>22 mph</b>' in srt
   assert (rec / 'drive_152948.ass').exists()
+
+
+def test_a_front_camera_joins_like_the_others(tmp_path):
+  rec = tmp_path / "rec_00000041--20261205_160000"
+  rec.mkdir()
+  for name in ('front_0000_160000.avi', 'left_0000_160000.avi'):
+    w = MjpegAviWriter(rec / name, 64, 48, 10)
+    for _ in range(5):
+      w.write(b'\xff\xd8jpeg\xff\xd9')
+    w.close()
+  stitch.stitch_dir(rec)
+  assert (rec / 'drive_160000_front.avi').exists() and (rec / 'drive_160000_left.avi').exists()

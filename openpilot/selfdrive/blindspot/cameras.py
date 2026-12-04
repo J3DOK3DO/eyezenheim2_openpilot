@@ -24,7 +24,7 @@ import time
 from openpilot.common.params import Params
 
 PARAM = "BlindspotCamPorts"
-ROLES = ('left', 'right', 'rear')
+ROLES = ('left', 'right', 'rear', 'front')  # front: set by hand (cameras set front <port>), e.g. a gimbal OBSBOT
 OTHER_SIDE = {'left': 'right', 'right': 'left'}
 
 

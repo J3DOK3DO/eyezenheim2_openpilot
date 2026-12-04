@@ -57,8 +57,8 @@ PREVIEW_SIZE = (320, 240)  # big enough to fill the driving screen on the blinke
 SIZES, FPS = ((1920, 1080), (1280, 720), (640, 480)), 30  # 30 fps: smooth like normal video (10 looked choppy)
 # every camera at 1080p when it offers it, with two or three on the hub too. At 720p, three cameras' detailed daytime
 # frames (~150 KB) came in at ~12 fps; for smoother video with several cameras, (640, 480) sides and rear
-SIDE_SIZES = SIZES
-REAR_SIZES = SIZES
+SIDE_SIZES = ((1280, 720), (640, 480))  # with several cameras: the sides and the rear at 720p, the front (a gimbal
+REAR_SIZES = SIDE_SIZES  # OBSBOT, set with 'cameras set front <port>') and a lone camera at 1080p: SIZES
 RECORD_FPS = 2.0  # frames mode
 VIDEO_SEGMENT = 60.0  # s per .avi file: a power cut loses at most the end of one file's index
 VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
@@ -807,7 +807,7 @@ def main():
         blinker = sm.seen['carState'] and (sm['carState'].leftBlinker or sm['carState'].rightBlinker)
         right = sm.seen['carState'] and sm['carState'].rightBlinker and 'right' in slots
         rear = not blinker and now < rear_until and 'rear' in slots
-        src = slots['right'] if right else slots['rear'] if rear else slots.get('left') or slots.get(None) or slots.get('rear')
+        src = slots['right'] if right else slots['rear'] if rear else slots.get('left') or slots.get(None) or slots.get('rear') or slots.get('front')
         if src is not None and src.frame is not None and src.last_frame_t is not None and now - src.last_frame_t < 1.0:
           psize = preview_size(src.size)
           if (rgba := preview_rgba(ensure_dht(src.frame), psize)) is not None:

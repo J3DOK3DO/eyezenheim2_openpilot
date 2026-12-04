@@ -41,3 +41,9 @@ def test_saved_roles_round_trip():
   assert cameras.saved_roles(p) == {}
   cameras.save_roles({'left': '3-1.2', 'right': '3-1.3', 'junk': 'x'}, p)
   assert cameras.saved_roles(p) == {'left': '3-1.2', 'right': '3-1.3'}
+
+
+def test_front_is_kept_when_set():
+  saved = {'front': '3-1.1', 'left': '3-1.2', 'right': '3-1.3'}
+  assert cameras.assign(['3-1.1', '3-1.2', '3-1.3'], saved) == saved
+  assert cameras.assign(['3-1.1', '3-1.2', '3-1.3', '3-1.4'], saved)['rear'] == '3-1.4'  # a fourth: the rear

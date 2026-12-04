@@ -95,7 +95,7 @@ def classify(status: dict | None, now: float) -> tuple[str, str]:
   return RECORDING, ""
 
 
-CAM_LETTERS = (('left', 'L'), ('right', 'R'), ('rear', 'B'))  # B: back, so it isn't confused with R
+CAM_LETTERS = (('front', 'F'), ('left', 'L'), ('right', 'R'), ('rear', 'B'))  # B: back, so it isn't confused with R
 
 
 def camera_letters(status: dict | None) -> list[tuple[str, bool]]:

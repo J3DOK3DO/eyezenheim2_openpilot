@@ -23,7 +23,7 @@ from openpilot.tools.blindspot.uvc_grab import PTZ_ACTIONS
 
 COMMAND_PATH = Path('/dev/shm/blindspot_ptz.json')
 RESULT_PATH = Path('/dev/shm/blindspot_ptz_result.json')
-PREFER = ('rear', None, 'left', 'right')
+PREFER = ('front', 'rear', None, 'left', 'right')
 FOLLOW_PARAM = "BlindspotCamFollow"  # 0 off, 1 the blinker, 2 the steering
 FOLLOW_DEG = 45  # blinker: how far it turns toward the side signalled; steering: the most it turns
 FOLLOW_BACK_S = 2.0  # blinker: straight ahead again this long after the blinker stops

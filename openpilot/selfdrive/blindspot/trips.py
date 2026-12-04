@@ -26,7 +26,7 @@ from openpilot.selfdrive.blindspot import stitch, storage, timestamps
 
 TRIP_GAP_S = 10 * 60  # parked less than this between recordings: the same trip
 MARKER = '.uploaded'  # upload.MARKER (upload imports this module)
-_VIDEO = re.compile(r'^drive_(\d{6})(?:_(left|rear|right))?(?:_(\d+))?\.avi$')
+_VIDEO = re.compile(r'^drive_(\d{6})(?:_(left|rear|right|front))?(?:_(\d+))?\.avi$')
 _STARTED = re.compile(r'(\d{8})_(\d{6})$')
 
 

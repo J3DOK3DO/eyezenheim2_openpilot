@@ -109,3 +109,9 @@ def test_point_turns_and_keeps_the_tilt():
   assert cam.point(45) == 45
   assert cam.handle.writes[-1] == (u.CT_PANTILT_ABSOLUTE, struct.pack('<ii', 162000, 36000))
   assert cam.point(-200) == -130  # the camera's limit
+
+
+def test_the_front_camera_moves_first():
+  front, rear = FakeCam(), FakeCam()
+  slots = {'rear': types.SimpleNamespace(cam=rear), 'front': types.SimpleNamespace(cam=front)}
+  assert ptz.mover(slots) is front

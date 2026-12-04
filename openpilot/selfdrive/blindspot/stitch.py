@@ -38,8 +38,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.blindspot import audio, storage, timestamps
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 
-CAMERAS = ('left', 'rear', 'right')
-SEGMENT_RE = re.compile(r'^(?:(left|rear|right)_)?(\d{4})_(\d{6})\.avi$')
+CAMERAS = ('left', 'rear', 'right', 'front')
+SEGMENT_RE = re.compile(r'^(?:(left|rear|right|front)_)?(\d{4})_(\d{6})\.avi$')
 MAX_FRAMES = 30 * 60 * 60  # 1 hour at 30 fps
 MAX_BYTES = 1_900_000_000  # and under 2 GB per file (1080p 30 fps is ~9 GB an hour): past 2 GB many players give up on an AVI
 RUNNING_PATH = '/dev/shm/blindspot_stitch.pid'

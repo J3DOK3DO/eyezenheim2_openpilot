@@ -22,7 +22,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-CAMERAS = ('left', 'rear', 'right')
+CAMERAS = ('left', 'rear', 'right', 'front')
 FPS = 30
 
 

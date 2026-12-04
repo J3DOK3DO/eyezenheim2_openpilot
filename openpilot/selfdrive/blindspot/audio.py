@@ -19,7 +19,7 @@ PARAM = "BlindspotMic"
 RATE = 16000  # Hz, mono, 16-bit: speech and road noise, ~1.9 MB a minute
 SAMPLE_BYTES = 2
 SYS_SOUND = Path('/sys/class/sound')
-PREFER = ('rear', 'left', 'right', None)
+PREFER = ('front', 'rear', 'left', 'right', None)
 
 
 def mics(sys_sound: Path = SYS_SOUND) -> dict[str, int]:

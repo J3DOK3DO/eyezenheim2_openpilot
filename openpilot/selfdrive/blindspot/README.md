@@ -24,7 +24,10 @@ re-encodes, so it isn't done on the comma. Single-camera folders join as before.
 
 With one camera plugged in, it records as always (`drive_<time>.avi`). With two or more, each records its own video
 (`drive_<time>_left.avi`, `_right.avi`, `_rear.avi`), all in the same recording. Every camera records at 1080p if it can
-(several on one hub may not keep up 30 fps in daylight: smaller sizes are in blindspotd.py). The left blinker shows the left camera full screen, and the right blinker the right one.
+With several cameras the sides and the rear record at 720p, and a front camera at 1080p. A front camera (say a
+gimbal OBSBOT, the one the camera commands and "camera follows" turn) is set by hand:
+`python -m openpilot.selfdrive.blindspot.cameras set front <port>` (`cameras list` shows the ports); its videos are
+drive_<time>_front.avi. The left blinker shows the left camera full screen, and the right blinker the right one.
 Flashing the high beams (pulling the stalk toward you) shows the rear camera full screen for 10 seconds; flash again to
 close it sooner. A blinker takes over. (Read from the car's STALK_STATUS message, 0x374 byte 5 bit 5.)
 
