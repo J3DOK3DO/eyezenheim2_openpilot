@@ -247,7 +247,7 @@ sections:
   - key: BlindspotSmall
     widget: toggle
     title: Quick Upload (Small Videos)
-    description: "Every 5 minutes, each dashcam camera's video is also saved as a small 480p, 15 fps copy (like the comma's own qcamera) and uploaded to Google Drive whenever the comma is online, a phone hotspot too, into the drive's folder under small/. Up to about 2 MB a minute per camera (three cameras: up to ~350 MB an hour). The full videos still go up later, parked on home Wi-Fi. Needs rclone set up."
+    description: "Every 5 minutes, each dashcam camera's video is also saved as a small 480p, 15 fps copy (like the comma's own qcamera) and uploaded to Google Drive whenever the comma is online, a phone hotspot too, into the drive's folder under small/. Up to about 2 MB a minute per camera (three cameras: up to ~350 MB an hour). The full videos go up later, parked on home Wi-Fi, only if Upload to Google Drive is on: turn that off to keep them on the card and upload just these. Needs rclone set up."
   - key: BlindspotMic
     widget: toggle
     title: Dashcam Microphone

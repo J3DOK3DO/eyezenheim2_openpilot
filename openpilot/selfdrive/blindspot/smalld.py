@@ -2,8 +2,9 @@
 
 Runs onroad and off (manager: BlindspotCam and BlindspotSmall on). Every CHECK_EVERY_S it looks in the comma's own
 storage and on the card (only if the recorder already has it mounted: this never mounts it), makes the small videos
-that are ready, and if the comma is online (any Wi-Fi, a phone hotspot too) and Google Drive upload is set up, sends
-them up. It never touches the full videos.
+that are ready, and if the comma is online (any Wi-Fi, a phone hotspot too) and rclone is set up, sends them up. It
+never touches the full videos, and doesn't depend on their upload setting: with "dashcam upload" (BlindspotUpload) off,
+only these go to Google Drive and the full videos stay on the card.
 """
 import os
 import time
@@ -41,7 +42,8 @@ def run_once(sm, places=None) -> tuple[int, int | None]:
       if stitch.segments(rec):
         made += len(small.make(rec, final=not stitch.being_recorded(rec, small.ACTIVE_S), hot=hot))
   sent = None
-  if online(sm) and upload.enabled() and upload.configured():
+  # its own setting (BlindspotSmall, checked above): with the full-size upload (BlindspotUpload) off, these still go up
+  if online(sm) and upload.configured():
     for place in places:
       n = small.upload_waiting(place)
       if n is not None:

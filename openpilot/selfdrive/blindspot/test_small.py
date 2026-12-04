@@ -102,7 +102,7 @@ class _SM(dict):
 def test_smalld_uploads_on_any_internet_even_a_hotspot(tmp_path, monkeypatch):
   monkeypatch.setattr(small, 'enabled', lambda: True)
   monkeypatch.setattr(smalld, 'online', lambda sm: sm.net != 'none')  # deviceState.networkType
-  monkeypatch.setattr(smalld.upload, 'enabled', lambda: True)
+  monkeypatch.setattr(smalld.upload, 'enabled', lambda: False)  # full-size upload off: the small ones still go
   monkeypatch.setattr(smalld.upload, 'configured', lambda: True)
   monkeypatch.setattr(smalld.stitch, 'stitch_running', lambda: False)
   calls = []
