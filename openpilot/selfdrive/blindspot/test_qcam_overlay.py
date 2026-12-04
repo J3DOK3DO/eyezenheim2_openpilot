@@ -60,3 +60,10 @@ def test_renders_the_video_with_the_panel_beside_it(tmp_path):
     assert len(frames) == 80  # both minutes, one after the other
   img = frames[0].to_image()
   assert img.getpixel((526 + q.PANEL_W // 2, q.HEADER_H + 28 + 34)) != (0, 0, 0)  # the panel's wheel is drawn
+
+
+def test_the_wheel_turns_left_for_a_left_angle():
+  left = q.panel(330, q.Sample(steer_actual=45.0))
+  r, cx, cy = 34, q.PANEL_W // 2, 28 + 34
+  dot_left = (round(cx - (r + 4) * 0.7071), round(cy - (r + 4) * 0.7071))
+  assert left.getpixel(dot_left) == q.BLUE  # the top mark moved up-left

@@ -191,9 +191,9 @@ def panel(height: int, s: Sample) -> Image.Image:
   d.ellipse((cx - r + 7, cy - r + 7, cx + r - 7, cy + r - 7), fill=WHITE)
   d.ellipse((cx - r * 0.35, cy - r * 0.35, cx + r * 0.35, cy + r * 0.35), fill=PANEL_BG)
   for spoke in (90, 210, 330):
-    a = math.radians(spoke - s.steer_actual)
+    a = math.radians(spoke + s.steer_actual)  # openpilot's angle: + is left, counter-clockwise
     d.line((cx, cy, cx + math.cos(a) * (r - 8), cy - math.sin(a) * (r - 8)), fill=PANEL_BG, width=7)
-  a = math.radians(90 - s.steer_actual)
+  a = math.radians(90 + s.steer_actual)
   d.ellipse((cx + math.cos(a) * (r + 4) - 3, cy - math.sin(a) * (r + 4) - 3, cx + math.cos(a) * (r + 4) + 3,
              cy - math.sin(a) * (r + 4) + 3), fill=BLUE)
   y = cy + r + 10
