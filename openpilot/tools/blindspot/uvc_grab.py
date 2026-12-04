@@ -106,18 +106,21 @@ def recenter_requests(terminal: int, controls: int, vc_if: int) -> list[tuple[in
 
 PTZ_ACTIONS = ('left', 'right', 'up', 'down', 'zoom_in', 'zoom_out', 'center')
 PAN_STEP, TILT_STEP = 15 * 3600, 10 * 3600  # arc seconds a step: 15 degrees across, 10 up or down
+# the camera's pan value for turning right: UVC says + is clockwise, but an OBSBOT Tiny facing the road turned right
+# on a step meant to go left, so here + pan means left. Everything above this works in "+ right" degrees.
+PAN_RIGHT = -1
 ZOOM_STEPS = 5  # zoom in or out a fifth of the camera's range a step
 
 
 def ptz_target(action: str, cur: tuple[int, int, int], lo: tuple[int, int, int],
                hi: tuple[int, int, int]) -> tuple[int, int, int]:
-  """(pan, tilt, zoom) after one step of `action` from `cur`, within the camera's range. UVC: pan + turns right
-  (clockwise from above), tilt + looks up."""
+  """(pan, tilt, zoom) after one step of `action` from `cur`, within the camera's range: the camera's own values
+  (pan: PAN_RIGHT per step right), tilt + looks up."""
   pan, tilt, zoom = cur
   if action == 'center':
     pan, tilt, zoom = 0, 0, lo[2]
   elif action in ('left', 'right'):
-    pan += PAN_STEP if action == 'right' else -PAN_STEP
+    pan += (PAN_STEP if action == 'right' else -PAN_STEP) * PAN_RIGHT
   elif action in ('up', 'down'):
     tilt += TILT_STEP if action == 'up' else -TILT_STEP
   elif action in ('zoom_in', 'zoom_out'):
@@ -541,7 +544,7 @@ class Camera:
       h.controlWrite(REQ_OUT, SET_CUR, CT_PANTILT_ABSOLUTE << 8, index, struct.pack('<ii', pan, tilt), TIMEOUT_MS)
     if has_zoom and zoom != cur[2]:
       h.controlWrite(REQ_OUT, SET_CUR, CT_ZOOM_ABSOLUTE << 8, index, struct.pack('<H', zoom), TIMEOUT_MS)
-    return round(pan / 3600), round(tilt / 3600), zoom
+    return round(pan * PAN_RIGHT / 3600), round(tilt / 3600), zoom
 
   def point(self, pan_deg: float) -> int:
     """Turn a gimbal camera to `pan_deg` (+ right, - left; 0 ahead), keeping its tilt and zoom; returns the pan it
@@ -554,9 +557,9 @@ class Camera:
     def read(req):
       return struct.unpack('<ii', bytes(h.controlRead(REQ_IN, req, CT_PANTILT_ABSOLUTE << 8, index, 8, TIMEOUT_MS)))
     (_, tilt), lo, hi = read(GET_CUR), read(GET_MIN), read(GET_MAX)
-    pan = min(max(round(pan_deg * 3600), lo[0]), hi[0])
+    pan = min(max(round(pan_deg * 3600 * PAN_RIGHT), lo[0]), hi[0])
     h.controlWrite(REQ_OUT, SET_CUR, CT_PANTILT_ABSOLUTE << 8, index, struct.pack('<ii', pan, tilt), TIMEOUT_MS)
-    return round(pan / 3600)
+    return round(pan * PAN_RIGHT / 3600)
 
   def _on_transfer(self, t):
     usb1 = self.usb1

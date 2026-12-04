@@ -9,9 +9,9 @@ LO, HI = (-468000, -324000, 0), (468000, 324000, 100)  # +-130 deg pan, +-90 til
 
 
 def test_steps_and_limits():
-  assert u.ptz_target('left', (0, 0, 0), LO, HI) == (-54000, 0, 0)
+  assert u.ptz_target('left', (0, 0, 0), LO, HI) == (54000, 0, 0)  # the OBSBOT: + pan is left
   assert u.ptz_target('up', (0, 0, 0), LO, HI) == (0, 36000, 0)
-  assert u.ptz_target('right', (460000, 0, 0), LO, HI) == (468000, 0, 0)  # at the end stop
+  assert u.ptz_target('right', (-460000, 0, 0), LO, HI) == (-468000, 0, 0)  # at the end stop
   assert u.ptz_target('zoom_in', (0, 0, 0), LO, HI) == (0, 0, 20)
   assert u.ptz_target('zoom_out', (0, 0, 10), LO, HI) == (0, 0, 0)
   assert u.ptz_target('center', (90000, -36000, 60), LO, HI) == (0, 0, 0)
@@ -44,7 +44,7 @@ def test_camera_moves_by_uvc_controls():
   cam = _cam(1 << u.CT_PANTILT_BIT | 1 << u.CT_ZOOM_BIT)
   assert cam.can_move
   assert cam.ptz('left') == (-15, 0, 0)
-  assert cam.handle.writes == [(u.CT_PANTILT_ABSOLUTE, struct.pack('<ii', -54000, 0))]
+  assert cam.handle.writes == [(u.CT_PANTILT_ABSOLUTE, struct.pack('<ii', 54000, 0))]
   assert cam.ptz('zoom_in') == (-15, 0, 20)
   assert not _cam(0).can_move
 
@@ -107,7 +107,7 @@ def test_point_turns_and_keeps_the_tilt():
   cam = _cam(1 << u.CT_PANTILT_BIT)
   cam.handle.cur[u.CT_PANTILT_ABSOLUTE] = struct.pack('<ii', 0, 36000)
   assert cam.point(45) == 45
-  assert cam.handle.writes[-1] == (u.CT_PANTILT_ABSOLUTE, struct.pack('<ii', 162000, 36000))
+  assert cam.handle.writes[-1] == (u.CT_PANTILT_ABSOLUTE, struct.pack('<ii', -162000, 36000))
   assert cam.point(-200) == -130  # the camera's limit
 
 
