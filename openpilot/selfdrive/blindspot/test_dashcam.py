@@ -72,6 +72,9 @@ def test_five_minutes_make_an_upload_video_and_a_gap_or_the_end_closes_one_early
   names += [f"{dashcam.stamp(T0 + 3600)}_front.mp4"]  # an hour later
   assert [len(g) for g in dashcam.groups(names, recording=True, now=T0 + 3700)] == [5, 2]  # the last one waits
   assert [len(g) for g in dashcam.groups(names, recording=False, now=T0 + 3700)] == [5, 2, 1]
+  # still recording, the newest minute long ago (the LowRes lagging behind): it still waits for its five
+  late = [f"{dashcam.stamp(T0 + 60 * i)}_front.mp4" for i in range(6)]
+  assert [len(g) for g in dashcam.groups(late, recording=True, now=T0 + 7200)] == [5]
 
 
 def test_upload_videos_join_lowres_minutes_and_go_up_once(tmp_path):

@@ -265,9 +265,10 @@ def _add_to_list(p: Path, names: list[str]) -> None:
 
 
 def groups(names: list[str], recording: bool, now: float | None = None) -> list[list[str]]:
-  """LowRes minutes (sorted names) into Upload videos: five in a row each; a gap, or the end of recording, ends one
-  early. The last group waits while that camera is still recording."""
-  now = time.time() if now is None else now  # noqa: TID251
+  """LowRes minutes (sorted names) into Upload videos: five in a row each; a gap between them, or the end of
+  recording, ends one early. While that camera is still recording, the last group always waits for its five: the
+  LowRes minutes lag behind the recording (made one after another), and closing it on a timer sent up 1-minute
+  videos."""
   out, cur, prev = [], [], None
   for n in names:
     t = parse_stamp(MINUTE_RE.match(n).group(1))
@@ -279,7 +280,7 @@ def groups(names: list[str], recording: bool, now: float | None = None) -> list[
     if len(cur) == CHUNK:
       out.append(cur)
       cur, prev = [], None
-  if cur and (not recording or (prev is not None and now - prev > GAP_S + 60)):
+  if cur and not recording:
     out.append(cur)
   return out
 
