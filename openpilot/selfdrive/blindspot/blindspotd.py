@@ -460,6 +460,7 @@ def main():
   next_mic = next_ptz = 0.0
   follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
   follow = ptz.Follow()
+  sweep, distance_tap = ptz.Sweep(), ptz.DistanceTap()
   off_since: float | None = None  # car turned off with sentry mode on
   low_since: float | None = None
   volt_filter = VoltageFilter()
@@ -642,6 +643,11 @@ def main():
           took = follow.update(follow_mode, cs.leftBlinker, cs.rightBlinker, cs.steeringAngleDeg, now, ptz.mover(slots))
           if took is not None:
             cloudlog.debug(f"blindspotd: camera follows: pan {took} deg")
+      # a tap of the distance button turns the gimbal camera to its next position (every carState: taps are brief)
+      if sm.updated['carState'] and sm['carState'].buttonEvents and distance_tap.update(sm['carState'].buttonEvents, now):
+        took = sweep.tap(ptz.mover(slots))
+        if took is not None:
+          cloudlog.info(f"blindspotd: distance button: camera to {took} deg")
       # the cabin's sound from a camera's mic, while recording (audio.py; BlindspotMic)
       if now >= next_mic:
         next_mic = now + 1.0

@@ -150,6 +150,48 @@ class Follow:
       return None
 
 
+SWEEP = (0, 15, 30, 45, 30, 15, 0, -15, -30, -45, -30, -15)  # a tap moves to the next: out to one side and back
+TAP_MAX_S = 0.45  # a press of the distance button shorter than this is a tap (sunnypilot: a 0.5 s hold switches
+                  # Experimental mode, and that release mustn't move the camera)
+
+
+class DistanceTap:
+  """Taps of the steering wheel's distance button (it still changes the following distance as always), from
+  carState.buttonEvents."""
+
+  def __init__(self):
+    self.down_at: float | None = None
+
+  def update(self, button_events, now: float) -> bool:
+    tapped = False
+    for be in button_events:
+      if str(be.type) != 'gapAdjustCruise':
+        continue
+      if be.pressed:
+        self.down_at = now
+      else:
+        tapped = tapped or (self.down_at is not None and now - self.down_at < TAP_MAX_S)
+        self.down_at = None
+    return tapped
+
+
+class Sweep:
+  """Each tap turns the gimbal camera to the next position in SWEEP: 15 degrees right at a time to 45, back
+  through ahead to 45 left, and round again."""
+
+  def __init__(self):
+    self.i = 0
+
+  def tap(self, cam) -> int | None:
+    if cam is None:
+      return None
+    self.i = (self.i + 1) % len(SWEEP)
+    try:
+      return cam.point(SWEEP[self.i])
+    except Exception:
+      return None
+
+
 def main(argv=None) -> int:
   argv = sys.argv[1:] if argv is None else argv
   if len(argv) != 1:

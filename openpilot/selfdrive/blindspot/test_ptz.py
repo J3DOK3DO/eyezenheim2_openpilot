@@ -137,3 +137,21 @@ def test_the_front_camera_moves_first():
   front, rear = FakeCam(), FakeCam()
   slots = {'rear': types.SimpleNamespace(cam=rear), 'front': types.SimpleNamespace(cam=front)}
   assert ptz.mover(slots) is front
+
+
+def _be(pressed, kind='gapAdjustCruise'):
+  return types.SimpleNamespace(type=kind, pressed=pressed)
+
+
+def test_distance_taps_step_the_camera_but_a_hold_doesnt():
+  tap, sweep, cam = ptz.DistanceTap(), ptz.Sweep(), FakeCam()
+  for t in (0.0, 2.0, 4.0, 6.0):  # four taps: 15, 30, 45 right, then back to 30
+    assert tap.update([_be(True)], t) is False
+    if tap.update([_be(False)], t + 0.2):
+      sweep.tap(cam)
+  assert cam.pans == [15, 30, 45, 30]
+  assert tap.update([_be(True)], 10.0) is False
+  assert tap.update([_be(False)], 10.8) is False  # held: Experimental mode, not the camera
+  assert tap.update([_be(True, 'accelCruise')], 11.0) is False
+  assert tap.update([_be(False, 'accelCruise')], 11.1) is False  # another button
+  assert ptz.Sweep().tap(None) is None
