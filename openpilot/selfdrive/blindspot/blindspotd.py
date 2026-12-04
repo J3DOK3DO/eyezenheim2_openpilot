@@ -55,10 +55,10 @@ PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then wid
 PREVIEW_SIZE = (320, 240)  # big enough to fill the driving screen on the blinker (at 16:9: 320x180)
 # the biggest the camera offers of these: 1080p for the dashcam (plates, signs), else 720p, else 480p
 SIZES, FPS = ((1920, 1080), (1280, 720), (640, 480)), 30  # 30 fps: smooth like normal video (10 looked choppy)
-SIDE_SIZES = ((640, 480), (1280, 720))  # the side cameras: 480p, a third of 720p's pixels: at 720p, detailed daytime frames (~150 KB)
-# came in at ~12 fps with three cameras on the hub
-REAR_SIZES = ((640, 480), (1280, 720))  # the rear, with side cameras: 480p for now, testing whether all three
-# stop dropping out together (was 720p). A lone camera keeps SIZES, 1080p
+# every camera at 1080p when it offers it, with two or three on the hub too. At 720p, three cameras' detailed daytime
+# frames (~150 KB) came in at ~12 fps; for smoother video with several cameras, (640, 480) sides and rear
+SIDE_SIZES = SIZES
+REAR_SIZES = SIZES
 RECORD_FPS = 2.0  # frames mode
 VIDEO_SEGMENT = 60.0  # s per .avi file: a power cut loses at most the end of one file's index
 VIDEO, FRAMES = 0, 1  # BlindspotCamFormat
