@@ -73,7 +73,10 @@ def blindspot_cam(started: bool, params: Params, CP: car.CarParams) -> bool:
   # USB blind-spot camera test (selfdrive/blindspot): records and feeds the screen's side view; never feeds driving.
   # Sentry mode keeps it recording after the car turns off, until the car battery runs low or the time limit.
   if not params.get_bool("BlindspotCam"):
-    return False
+    # its own off-and-on restart cut short by a power cut leaves it off: back on (selfdrive/blindspot/restart.py)
+    from openpilot.selfdrive.blindspot import restart
+    if not restart.restore(params):
+      return False
   return started or (params.get_bool("BlindspotCamSentry") and not params.get_bool("BlindspotSentryStopped"))
 
 def blindspot_small(started, params, CP) -> bool:

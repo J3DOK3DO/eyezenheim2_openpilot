@@ -34,7 +34,7 @@ from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 from openpilot.selfdrive.blindspot import stitch
 from openpilot.selfdrive.blindspot import upload
 from openpilot.selfdrive.blindspot import cameras
-from openpilot.selfdrive.blindspot import audio, ptz, timestamps
+from openpilot.selfdrive.blindspot import audio, ptz, restart, timestamps
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
                                                 write_status)
 
@@ -205,8 +205,8 @@ def save_drops(drops: int, restart_at: float | None = None, path: str = DROPS_PA
 
 def restart_via_manager(params) -> bool:
   """Turn BlindspotCam off and, from a helper that outlives this process, on again after RESTART_OFF_S. True once off."""
-  code = "; ".join(["import time", "from openpilot.common.params import Params", "p = Params()",
-                    "p.put_bool('BlindspotCam', False)", f"time.sleep({RESTART_OFF_S})", "p.put_bool('BlindspotCam', True)"])
+  # a note in /data while it's off, so a power cut in between doesn't leave it off for good (restart.py)
+  code = restart.helper_code(RESTART_OFF_S)
   env = dict(os.environ, PYTHONPATH=str(REPO_DIR))
   try:
     subprocess.Popen([sys.executable, '-c', code], cwd=str(REPO_DIR), env=env, start_new_session=True,
