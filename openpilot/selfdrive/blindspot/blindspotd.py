@@ -2,11 +2,11 @@
 """USB blind-spot camera test, run by the manager while onroad when the BlindspotCam toggle is on.
 
 - streams MJPEG from the USB webcam (UVC over libusb, see tools/blindspot/uvc_grab.py: AGNOS has no uvcvideo)
-- with BlindspotCamRecord on, records to rec_<count>--<time>/ folders (storage.py): as video (BlindspotCamFormat 0: 1-minute MJPEG .avi
-  files at 30 fps, the camera's JPEGs stored as they are, so almost no CPU), or as 2 JPEG frames a second for offline
-  detector tests (BlindspotCamFormat 1). On a USB
-  card or flash drive on the hub if there is one (FAT32 or ext4, see storage.py), else /data/media/0/blindspot,
-  deleting the oldest recordings to stay under the cap (card: 90% full, internal: 2 GB)
+- with BlindspotCamRecord on, records each camera's video a minute at a time (the camera's JPEGs stored as they are,
+  so almost no CPU) into HD/<Camera>/ on the USB card (FAT32 or ext4, see storage.py) if there is one, else
+  /data/media/0/dashcam; dashcam.py and smalld.py name them, make the LowRes and Upload videos and upload those.
+  Oldest videos deleted to stay under the cap (card: 90% full, the comma: 15 GB free). BlindspotCamFormat 1: 2 JPEG
+  frames a second into Frames/<Camera>/ instead, for offline detector tests
 - with BlindspotCamView on, writes a mirrored preview (320x240 RGBA) to /dev/shm for the driving screen
 - publishes its state for the screen's camera icon (/dev/shm/blindspot_status.json)
 
@@ -27,12 +27,10 @@ from opendbc.car.structs import car
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
-from openpilot.common.time_helpers import system_time_valid
 from openpilot.selfdrive.blindspot import storage
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
-from openpilot.selfdrive.blindspot import stitch
 from openpilot.selfdrive.blindspot import cameras
-from openpilot.selfdrive.blindspot import audio, ptz, resets, restart, timestamps
+from openpilot.selfdrive.blindspot import dashcam, ptz, resets, restart
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
                                                 write_status)
 
@@ -48,7 +46,6 @@ STALK_STATUS = 884
 FLASH_BYTE, FLASH_MASK = 5, 0x20
 REAR_VIEW_S = 10.0  # the rear camera's full-screen view after a flash; flash again to close it early
 CAMS_CHECK_EVERY = 5.0  # s between looks at which cameras are plugged in
-ACTIVE_S = 10.0  # joining skips a folder with a file written this recently: a recording still going (30 fps = 0.03 s)
 PREVIEW_HEADER = struct.Struct('<HHI')  # width, height, frame counter; then width*height*4 bytes RGBA
 PREVIEW_SIZE = (320, 240)  # big enough to fill the driving screen on the blinker (at 16:9: 320x180)
 # the biggest the camera offers of these: 1080p for the dashcam (plates, signs), else 720p, else 480p
@@ -81,7 +78,6 @@ SENTRY_LOW_S = 60.0
 SENTRY_RECOVER_V = 0.05  # V above the cutoff the smoothed voltage must climb before a low-battery timer resets
 SENTRY_VOLTAGE_TAU = 30.0  # s: the battery reading bounces ~0.15 V with the load; the cutoff goes by this smoothed value
 SENTRY_MAX_S = 12 * 3600  # sentry mode stops after this long with the car off
-SENTRY_FOLDER_S = 3600  # with the car off, a new recording folder (and file) every hour, the last one joined in the background
 NO_FRAME_REOPEN = 3.0  # s without a frame from an open camera: treat it as gone and reopen it
 # Every camera failing at once (LIBUSB_ERROR_IO on submit, all together, again on every reopen) is the hub's USB 2 side
 # stuck, not the cameras: resetting each camera doesn't help, only a reboot did. Disconnecting and reconnecting the hub
@@ -272,18 +268,15 @@ def write_preview(rgba: bytes, counter: int, size: tuple[int, int] = PREVIEW_SIZ
     pass
 
 
-def start_stitch(out_dir: Path, unmount: bool, upto: Path | None) -> subprocess.Popen | None:
-  """Join finished recordings' 1-minute videos into one file each, in the background (and unmount the card after).
-  `upto`: the recording just finished, joined even though it was just written. Any other folder still being written
-  (one starting now) is left alone. Not by folder name: after a reboot the clock can be months off for a while, so
-  a December drive can sort after a new rec_20261012_... folder and was skipped."""
-  cmd = [sys.executable, '-m', 'openpilot.selfdrive.blindspot.stitch', str(out_dir), '--skip-active', str(ACTIVE_S)]
-  cmd += (['--finished', upto.name] if upto is not None else []) + (['--unmount'] if unmount else [])
+def start_finish(out_dir: Path, unmount: bool) -> subprocess.Popen | None:
+  """The drive's last minutes into the HD, LowRes and Upload folders, uploaded if online (dashcam.py), in the
+  background, then the card put away (unmount)."""
+  cmd = [sys.executable, '-m', 'openpilot.selfdrive.blindspot.dashcam', 'finish', str(out_dir)] + (['--unmount'] if unmount else [])
   try:
     return subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
   except OSError as e:
-    cloudlog.warning(f"blindspotd: couldn't start joining the videos: {e}")
+    cloudlog.warning(f"blindspotd: couldn't start finishing the drive: {e}")
     return None
 
 
@@ -333,7 +326,7 @@ def sentry_stop_reason(sm, now: float, off_since: float, low_since: float | None
 
 def card_busy(proc: subprocess.Popen | None) -> bool:
   """A join (ours or one left from the last drive) still has the card: don't start recording to it."""
-  return (proc is not None and proc.poll() is None) or stitch.stitch_running()
+  return (proc is not None and proc.poll() is None) or dashcam.finish_running()
 
 
 class CamSlot:
@@ -351,7 +344,6 @@ class CamSlot:
     self.video_seg, self.next_video, self.video_end = 0, 0.0, 0.0
     self.video_frame = b''
     self.frame: bytes | None = None  # the newest one
-    self.started_dir: Path | None = None  # the recording its <role>_start.txt was written in
     self.recorded = 0
 
   @property
@@ -427,9 +419,7 @@ def main():
   flashing = False  # the high-beam stalk pulled (last STALK_STATUS seen)
   rear_until = 0.0  # the rear camera fills the screen until then
   sentry = params.get_bool("BlindspotCamSentry")
-  mic_on = params.get_bool(audio.PARAM)
-  mic = audio.Mic()
-  next_mic = next_ptz = 0.0
+  next_ptz = 0.0
   follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
   follow = ptz.Follow()
   sweep, distance_tap = ptz.Sweep(), ptz.DistanceTap()
@@ -437,7 +427,6 @@ def main():
   low_since: float | None = None
   volt_filter = VoltageFilter()
   sentry_rearmed = False  # BlindspotSentryStopped cleared for this drive
-  rec_started = 0.0
   park_since: float | None = None
   last_hub_reset = -HUB_RESET_EVERY
   drops_before = load_drops(time.monotonic())  # earlier recorders' dropouts this drive
@@ -455,7 +444,7 @@ def main():
     stop.append(signum)
   signal.signal(signal.SIGINT, on_stop)
   signal.signal(signal.SIGTERM, on_stop)
-  next_status = next_rec = next_preview = next_params = next_speed = 0.0
+  next_status = next_rec = next_preview = next_params = 0.0
   t0 = time.monotonic()
   outcome = 'failed'
   cloudlog.info("blindspotd: started")
@@ -486,20 +475,12 @@ def main():
         record = params.get_bool("BlindspotCamRecord")
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
         sentry = params.get_bool("BlindspotCamSentry")
-        mic_on = params.get_bool(audio.PARAM)
         follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
         if new_fmt != fmt:
           fmt = new_fmt
           end_recording()  # a format change starts a new recording
         next_params = now + PARAMS_EVERY
-        if rec_dir is not None and storage.is_unsynced(rec_dir) and system_time_valid():
-          old_name = rec_dir.name  # the clock is set now: name the recording for when it really started
-          rec_dir = storage.dated_recording(rec_dir, time.time() - (now - rec_started))
-          for sl in slots.values():
-            if sl.started_dir is not None and sl.started_dir.name == old_name:
-              sl.started_dir = rec_dir
-          cloudlog.info(f"blindspotd: clock set, {old_name} -> {rec_dir.name}")
 
       if now >= next_cams:  # which cameras are plugged in, and which is which
         next_cams = now + CAMS_CHECK_EVERY
@@ -564,10 +545,6 @@ def main():
           cloudlog.warning(f"blindspotd: sentry mode stopped: {stop_why}")
           params.put_bool("BlindspotSentryStopped", True)  # the manager stops us; the next time the car is on clears it
           break
-        if rec_dir is not None and any(sl.video is not None for sl in slots.values()) and now - rec_started > SENTRY_FOLDER_S:
-          finished = rec_dir  # an hour of sentry video: start a new one, join this one now in case power goes
-          end_recording()
-          stitch_proc = start_stitch(out_dir, False, finished)
       else:
         off_since, low_since = None, None
         # the car is on (charging the 12 V battery): sentry mode may run again after it turns off. Nothing used to
@@ -582,16 +559,15 @@ def main():
         cloudlog.info("blindspotd: out of park, recording again")
       elif not paused and park_since is not None and now - park_since >= PARK_SAVE_AFTER and record and moved:
         paused, moved = True, False
-        finished = rec_dir
         end_recording()
         if unsaved and fmt == VIDEO:
-          # joins, then unmounts the card (the full videos are never uploaded: only the small ones, small.py)
-          stitch_proc = start_stitch(out_dir, on_card, finished)
+          # the last minutes into HD / LowRes / Upload, uploaded if online, then the card put away (dashcam.py)
+          stitch_proc = start_finish(out_dir, on_card)
           if stitch_proc is None and on_card:
             storage.unmount_card()
         elif on_card:
           storage.unmount_card()
-          stitch.write_status('saved', 0, 0, True, card_removable=not storage.is_mounted())
+          dashcam.write_status('saved', True, card_removable=not storage.is_mounted())
         out_dir, on_card, unsaved = storage.INTERNAL_DIR, False, False
         cloudlog.info("blindspotd: parked, saving the video")
       if record and not paused and not on_card and now >= next_card_check and not card_busy(stitch_proc):
@@ -620,14 +596,6 @@ def main():
         took = sweep.tap(ptz.mover(slots))
         if took is not None:
           cloudlog.info(f"blindspotd: distance button: camera tilted to {took} deg")
-      # the cabin's sound from a camera's mic, while recording (audio.py; BlindspotMic)
-      if now >= next_mic:
-        next_mic = now + 1.0
-        mic.update(rec_dir, mic_on, {r: sl.port for r, sl in slots.items()}, now)
-      # the speed, once a second while recording with the car on: the drive's subtitles show it (timestamps.py)
-      if now >= next_speed and rec_dir is not None and car_on and sm.seen['carState']:
-        next_speed = now + 1.0
-        timestamps.log_speed(rec_dir, time.time(), sm['carState'].vEgo)  # noqa: TID251  (wall clock, by design)
       if now >= next_full:
         next_full = now + FULL_CHECK_EVERY
         full = record and storage.is_full(out_dir, on_card)
@@ -718,23 +686,19 @@ def main():
           if record and not paused and (fmt == VIDEO or now >= next_rec):
             try:
               if rec_dir is None:
-                out_dir.mkdir(parents=True, exist_ok=True)
-                rec_dir = out_dir / storage.new_recording_name(out_dir, system_time_valid())
-                rec_dir.mkdir(exist_ok=True)
-                rec_started = now
+                rec_dir = out_dir / dashcam.HD  # minutes go to HD/<Camera>/ (dashcam.py)
+                rec_dir.mkdir(parents=True, exist_ok=True)
                 for other in slots.values():
-                  other.video_seg, other.next_video, other.started_dir = 0, now, None
-                for old in storage.trim(out_dir, on_card, keep=rec_dir):
-                  cloudlog.info(f"blindspotd: deleted old recording {old.name} (space)")
-              if sl.role and sl.started_dir != rec_dir:  # when this camera's first frame was: lines the views up
-                (rec_dir / f"{sl.role}_start.txt").write_text(f"{time.time():.3f}\n")  # noqa: TID251  (wall clock, by design)
-                sl.started_dir = rec_dir
+                  other.video_seg, other.next_video = 0, now
+                for old in dashcam.trim(out_dir, on_card):
+                  cloudlog.info(f"blindspotd: deleted old video {old.name} (space)")
               if fmt == VIDEO:
                 if sl.video is None or now >= sl.video_end:
                   if sl.video is not None:
                     sl.video.close()
-                    storage.trim(out_dir, on_card, keep=rec_dir)
-                  sl.video = MjpegAviWriter(rec_dir / f"{sl.prefix}{sl.video_seg:04d}_{time.strftime('%H%M%S')}.avi",
+                    dashcam.trim(out_dir, on_card)
+                  # a hidden working file until dashcam.py names it for when it really started (the clock can be off)
+                  sl.video = MjpegAviWriter(dashcam.work_path(out_dir, sl.role, now, time.time()),  # noqa: TID251
                                             sl.size[0], sl.size[1], FPS, measure=True)
                   sl.video_seg += 1
                   sl.video_end = now + VIDEO_SEGMENT
@@ -750,13 +714,15 @@ def main():
                 if now >= next_sync:
                   sl.video.sync()
               else:
-                with open(rec_dir / f"{sl.prefix}{sl.recorded:05d}_{now - t0:08.2f}.jpg", 'wb') as f:
+                frames_dir = out_dir / 'Frames' / dashcam.cam_dir(sl.role)  # BlindspotCamFormat 1: detector tests
+                frames_dir.mkdir(parents=True, exist_ok=True)
+                with open(frames_dir / f"{sl.recorded:05d}_{now - t0:08.2f}.jpg", 'wb') as f:
                   f.write(ensure_dht(sl.frame))
                 sl.recorded += 1
                 unsaved = True
                 wrote_this_loop = True
                 if sl.recorded % 600 == 0:  # every ~5 min
-                  storage.trim(out_dir, on_card, keep=rec_dir)
+                  dashcam.trim(out_dir, on_card)
             except OSError as e:
               cloudlog.warning(f"blindspotd: writing to {'the card' if on_card else '/data'} failed ({e}), switching to /data")
               end_recording()
@@ -796,7 +762,6 @@ def main():
   except KeyboardInterrupt:
     outcome = 'done'
   finally:
-    mic.close()
     for sl in slots.values():
       sl.close_cam()
     usb_stop.set()
@@ -806,11 +771,11 @@ def main():
     frames, _, reconnects = totals() if slots else (0, None, 0)
     write_status(outcome, frames, None, reconnects, storage='card' if on_card else 'internal',
                  video_s=recorded_s if (record and fmt == VIDEO) else None)
-    # join this drive's 1-minute videos into one file, in the background: it can take longer than the manager waits
-    # for us. It unmounts the card when done.
+    # the drive's last minutes into the HD / LowRes / Upload folders, in the background: it can take longer than the
+    # manager waits for us. It puts the card away when done.
     if restart:
-      pass  # back in a few seconds: the video is joined when the drive ends, with the rest
-    elif not (unsaved and fmt == VIDEO and start_stitch(out_dir, on_card, rec_dir)) and on_card:
+      pass  # back in a few seconds: the minutes are finished when the drive ends, with the rest
+    elif not (unsaved and fmt == VIDEO and start_finish(out_dir, on_card)) and on_card:
       storage.unmount_card()  # flush and release the card, so it can be pulled once parked
     for p in (PREVIEW_PATH, RIGHT_PREVIEW_PATH, REAR_PREVIEW_PATH):
       try:

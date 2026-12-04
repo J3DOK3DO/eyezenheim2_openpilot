@@ -1,0 +1,440 @@
+"""The dashcam's folders, on the USB card (its top level) or, without one, /data/media/0/dashcam:
+
+  HD/Front/2026-12-04_08-39-39_front.mp4        1-minute HD videos, as the camera sent them (MJPEG in an .mp4)
+  LowRes/Front/2026-12-04_08-39-39_front.mp4    the same minute, small: 480x270 (4:3 cameras 360x270), 15 fps, H.264
+  Upload/Front/2026-12-04_08-39-39_front_5minute.mp4   five LowRes minutes joined, for Google Drive
+  (Left, Right, Rear alike; a single unnamed camera counts as Front)
+
+Google Drive gets only the Upload videos: Comma-Dashcam/Front/2026-12-04_08-39-39_front_5minute.mp4.
+
+The recorder (blindspotd.py) writes each minute to a hidden working file in HD/<Camera>/
+(.rec_<camera>_<boot>_<monotonic ms>_<wall s>.avi). smalld.py, all the time it runs, turns finished ones into the HD
+and LowRes videos, joins every five LowRes minutes into an Upload video and, while the comma is online, uploads
+those. When you park, `python -m openpilot.selfdrive.blindspot.dashcam finish <folder>` does the rest of the drive
+(the last minute, a shorter last Upload video), uploads it if online, and puts the card away.
+
+Names are the minute's real start. After a reboot the comma's clock can be weeks off until GPS or the internet sets
+it, so a working file is named with the boot and the monotonic clock, and named for real once the time is known
+(CLOCK_PATH, written by smalld.py from GPS or internet time; or the system clock once it's synchronized).
+"""
+import argparse
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from fractions import Fraction
+from pathlib import Path
+
+from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.blindspot import storage
+from openpilot.selfdrive.blindspot.avi import read_avi
+
+INTERNAL_ROOT = storage.INTERNAL_DIR  # /data/media/0/dashcam
+OLD_DIRS = (Path('/data/media/0/blindspot'),)  # the old rec_... layout, removed (and the card's blindspot/)
+HD, LOWRES, UPLOAD = 'HD', 'LowRes', 'Upload'
+CAM_DIRS = {'front': 'Front', 'left': 'Left', 'right': 'Right', 'rear': 'Rear'}
+REMOTE_FOLDER = 'Comma-Dashcam'
+CHUNK = 5  # minutes per Upload video
+GAP_S = 90.0  # minutes further apart than this aren't joined (a stop, a restart): the Upload video ends there
+ACTIVE_S = 20.0  # a working file written to this recently is still being recorded
+LOCK_PATH = '/dev/shm/dashcam.lock'
+CLOCK_PATH = '/dev/shm/dashcam_clock.json'  # {'boot': ..., 'offset': wall - monotonic}, from smalld.py
+SYNCED_FLAG = Path('/run/systemd/timesync/synchronized')
+STATUS_PATH = '/dev/shm/blindspot_stitch.json'  # the screen's "Saving video" pill (blindspot_indicator.py)
+RUNNING_PATH = '/dev/shm/dashcam_finish.pid'
+JOINED = '.joined'  # in Upload/<Camera>/: the LowRes minutes already in an Upload video
+UPLOADED = '.uploaded'  # in Upload/<Camera>/: the Upload videos already in Google Drive
+WORK_RE = re.compile(r'^\.rec_([a-z]+)_([0-9a-f]{8})_(\d+)_(\d+)\.avi$')
+STAMP = '%Y-%m-%d_%H-%M-%S'
+MINUTE_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_([a-z]+)(?:_\d+)?\.(mp4|avi)$')
+UPLOAD_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_([a-z]+)_5minute(?:_\d+)?\.mp4$')
+
+
+# ---------------------------------------------------------------- where and what
+
+def cam_key(role: str | None) -> str:
+  return role if role in CAM_DIRS else 'front'
+
+
+def cam_dir(role: str | None) -> str:
+  return CAM_DIRS[cam_key(role)]
+
+
+def boot_id() -> str:
+  try:
+    return Path('/proc/sys/kernel/random/boot_id').read_text().strip().replace('-', '')[:8]
+  except OSError:
+    return '00000000'
+
+
+def work_path(root: Path, role: str | None, mono: float, wall: float) -> Path:
+  """Where the recorder writes this minute until it's named for real."""
+  d = root / HD / cam_dir(role)
+  d.mkdir(parents=True, exist_ok=True)
+  return d / f".rec_{cam_key(role)}_{boot_id()}_{int(mono * 1000)}_{int(wall)}.avi"
+
+
+def roots(card_mounted: bool | None = None) -> list[Path]:
+  """The card (if mounted), then the comma's own storage."""
+  mounted = storage.is_mounted() if card_mounted is None else card_mounted
+  out = [storage.MOUNT_POINT] if mounted else []
+  return out + [INTERNAL_ROOT]
+
+
+def stamp(wall: float) -> str:
+  return time.strftime(STAMP, time.localtime(wall))
+
+
+def parse_stamp(s: str) -> float:
+  return time.mktime(time.strptime(s, STAMP))
+
+
+def remove_old_layout(card_mounted: bool | None = None) -> list[Path]:
+  """The old rec_... folders (blindspot/ on the card and on the comma): deleted, as asked. Returns what went."""
+  mounted = storage.is_mounted() if card_mounted is None else card_mounted
+  gone = []
+  for d in list(OLD_DIRS) + ([storage.MOUNT_POINT / 'blindspot'] if mounted else []):
+    if d.is_dir():
+      shutil.rmtree(d, ignore_errors=True)
+      gone.append(d)
+  return gone
+
+
+# ---------------------------------------------------------------- the time
+
+def write_clock(offset: float, path: str = CLOCK_PATH) -> None:
+  try:
+    tmp = f"{path}.tmp"
+    with open(tmp, 'w') as f:
+      json.dump({'boot': boot_id(), 'offset': offset}, f)
+    os.replace(tmp, path)
+  except OSError:
+    pass
+
+
+def clock_offset(path: str = CLOCK_PATH, synced_flag: Path = SYNCED_FLAG) -> float | None:
+  """wall - monotonic for this boot, once the time is known: smalld's GPS or internet time, or the system clock
+  once systemd has synchronized it. None until then."""
+  try:
+    with open(path) as f:
+      d = json.load(f)
+    if d.get('boot') == boot_id():
+      return float(d['offset'])
+  except (OSError, ValueError, KeyError, TypeError):
+    pass
+  if synced_flag.exists():
+    return time.time() - time.monotonic()  # noqa: TID251  (the time of day, by design)
+  return None
+
+
+def minute_start(work: Path, offset: float | None, final: bool) -> float | None:
+  """When this working file's minute started (wall clock), or None if that isn't known yet."""
+  m = WORK_RE.match(work.name)
+  if not m:
+    return None
+  _, boot, mono_ms, wall = m.groups()
+  if boot == boot_id():
+    if offset is not None:
+      return int(mono_ms) / 1000 + offset
+    return float(wall) if final else None  # the drive is over and the time never came: the clock as it was
+  return float(wall)  # from before a reboot: its own clock is all there is
+
+
+# ---------------------------------------------------------------- the videos
+
+def _av():
+  from openpilot.selfdrive.blindspot import small
+  return small._av()
+
+
+def hd_mp4(avi: Path, out: Path) -> None:
+  """The camera's JPEGs, as they are, in an .mp4 (plays in more players than .avi). Read straight from the file,
+  so a minute cut off by a power loss (no index) converts too."""
+  av = _av()
+  (w, h, fps), frames = read_avi(avi)
+  tmp = out.with_name(out.name + '.part')
+  tb = Fraction(1, 1000)
+  c = av.open(str(tmp), 'w', format='mp4')
+  try:
+    s = c.add_stream('mjpeg', rate=max(1, round(fps)))
+    s.width, s.height, s.pix_fmt, s.time_base = w, h, 'yuvj420p', tb
+    for n, jpg in enumerate(frames):
+      p = av.Packet(jpg)
+      p.pts = p.dts = round(n * 1000 / fps)
+      p.time_base, p.stream, p.is_keyframe = tb, s, True
+      c.mux(p)
+  finally:
+    c.close()
+  os.replace(tmp, out)
+
+
+def join_mp4(parts: list[Path], out: Path) -> None:
+  """LowRes minutes one after another in one .mp4, without re-encoding."""
+  av = _av()
+  tmp = out.with_name(out.name + '.part')
+  o = av.open(str(tmp), 'w', format='mp4')
+  try:
+    ost = None
+    shift = 0  # in the output stream's time base
+    for part in parts:
+      with av.open(str(part)) as i:
+        ist = i.streams.video[0]
+        if ost is None:
+          ost = o.add_stream_from_template(ist)
+          ost.time_base = ist.time_base
+        tb = ist.time_base
+        end = 0
+        for p in i.demux(ist):
+          if p.dts is None:
+            continue
+          p.pts = (p.pts if p.pts is not None else p.dts) + shift
+          p.dts += shift
+          end = max(end, p.pts + (p.duration or 0))
+          p.time_base, p.stream = tb, ost
+          o.mux(p)
+        shift = end
+  finally:
+    o.close()
+  os.replace(tmp, out)
+
+
+def _unique(path: Path) -> Path:
+  if not path.exists():
+    return path
+  for n in range(2, 100):
+    p = path.with_name(f"{path.stem}_{n}{path.suffix}")
+    if not p.exists():
+      return p
+  return path
+
+
+def convert(root: Path, offset: float | None, final: bool = False, now: float | None = None, encode=None) -> list[Path]:
+  """Finished working files -> HD and LowRes minutes. The one still being written (and, before the time is known,
+  this boot's) wait. Returns the LowRes minutes made."""
+  from openpilot.selfdrive.blindspot import small
+  encode = encode or small.encode
+  now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
+  made = []
+  for d in sorted((root / HD).glob('*')) if (root / HD).is_dir() else []:
+    for work in sorted(d.glob('.rec_*.avi')):
+      m = WORK_RE.match(work.name)
+      if not m:
+        continue
+      try:
+        if not final and now - work.stat().st_mtime < ACTIVE_S:
+          continue  # still being recorded
+      except OSError:
+        continue
+      start = minute_start(work, offset, final)
+      if start is None:
+        continue
+      cam = m.group(1)
+      name = f"{stamp(start)}_{cam}.mp4"
+      low = _unique(root / LOWRES / d.name / name)
+      hd = _unique(d / name)
+      low.parent.mkdir(parents=True, exist_ok=True)
+      try:
+        if encode([work], low):
+          made.append(low)
+      except Exception as e:
+        cloudlog.warning(f"dashcam: {name}: low-res not made: {e}")
+        low.with_name(low.name + '.part').unlink(missing_ok=True)
+      try:
+        hd_mp4(work, hd)
+        work.unlink()
+      except Exception as e:  # no PyAV, or a file too broken: keep the camera's own .avi, under its real name
+        cloudlog.warning(f"dashcam: {name}: kept as .avi ({e})")
+        hd.with_name(hd.name + '.part').unlink(missing_ok=True)
+        os.replace(work, _unique(hd.with_suffix('.avi')))
+  return made
+
+
+def _read_list(p: Path) -> set[str]:
+  try:
+    return set(p.read_text().split())
+  except OSError:
+    return set()
+
+
+def _add_to_list(p: Path, names: list[str]) -> None:
+  with open(p, 'a') as f:
+    f.write(''.join(n + '\n' for n in names))
+
+
+def groups(names: list[str], recording: bool, now: float | None = None) -> list[list[str]]:
+  """LowRes minutes (sorted names) into Upload videos: five in a row each; a gap, or the end of recording, ends one
+  early. The last group waits while that camera is still recording."""
+  now = time.time() if now is None else now  # noqa: TID251
+  out, cur, prev = [], [], None
+  for n in names:
+    t = parse_stamp(MINUTE_RE.match(n).group(1))
+    if cur and (prev is None or t - prev > GAP_S):
+      out.append(cur)
+      cur = []
+    cur.append(n)
+    prev = t
+    if len(cur) == CHUNK:
+      out.append(cur)
+      cur, prev = [], None
+  if cur and (not recording or (prev is not None and now - prev > GAP_S + 60)):
+    out.append(cur)
+  return out
+
+
+def join_ready(root: Path, final: bool = False, now: float | None = None) -> list[Path]:
+  """Upload videos for each camera's LowRes minutes not joined yet; returns those made."""
+  made = []
+  low_root = root / LOWRES
+  for d in sorted(low_root.glob('*')) if low_root.is_dir() else []:
+    up = root / UPLOAD / d.name
+    joined = _read_list(up / JOINED)
+    names = sorted(p.name for p in d.glob('*.mp4') if MINUTE_RE.match(p.name) and p.name not in joined)
+    recording = not final and any((root / HD / d.name).glob('.rec_*.avi'))
+    for g in groups(names, recording, now):
+      m = MINUTE_RE.match(g[0])
+      out = _unique(up / f"{m.group(1)}_{m.group(2)}_5minute.mp4")
+      up.mkdir(parents=True, exist_ok=True)
+      try:
+        join_mp4([d / n for n in g], out)
+      except Exception as e:
+        cloudlog.warning(f"dashcam: {out.name} not made: {e}")
+        out.with_name(out.name + '.part').unlink(missing_ok=True)
+        continue
+      _add_to_list(up / JOINED, g)
+      made.append(out)
+  return made
+
+
+def waiting_uploads(root: Path) -> list[Path]:
+  out = []
+  up_root = root / UPLOAD
+  for d in sorted(up_root.glob('*')) if up_root.is_dir() else []:
+    done = _read_list(d / UPLOADED)
+    out += [p for p in sorted(d.glob('*.mp4')) if UPLOAD_RE.match(p.name) and p.name not in done]
+  return sorted(out, key=lambda p: p.name)
+
+
+def upload_waiting(root: Path, run=None) -> int | None:
+  """Each Upload video not in Google Drive yet -> Comma-Dashcam/<Camera>/. Stops at the first failure (no internet
+  after all). Returns how many went up (None: nothing waiting)."""
+  from openpilot.selfdrive.blindspot import upload
+  todo = waiting_uploads(root)
+  if not todo:
+    return None
+
+  def default_run(cmd: list[str]) -> int:
+    try:
+      p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=600)
+    except subprocess.TimeoutExpired:
+      return 1
+    if p.returncode:
+      cloudlog.warning(f"dashcam: rclone: {p.stderr.decode(errors='replace')[-300:]}")
+    return p.returncode
+  run = run or default_run
+  done = 0
+  for p in todo:
+    dest = f"{upload.REMOTE}:{REMOTE_FOLDER}/{p.parent.name}/{p.name}"
+    cmd = [str(upload.RCLONE), 'copyto', str(p), dest, '--contimeout', '15s', '--timeout', '60s'] + upload._rclone_opts(upload.CONFIG)
+    if run(cmd):
+      break
+    _add_to_list(p.parent / UPLOADED, [p.name])
+    done += 1
+  return done
+
+
+def trim(root: Path, on_card: bool, is_full=None) -> list[Path]:
+  """Card 90% full / the comma under 15 GB free: delete the oldest minutes (HD, LowRes and Upload alike) until not."""
+  is_full = is_full or (lambda: storage.is_full(root, on_card))
+  files = []
+  for top in (HD, LOWRES, UPLOAD):
+    for d in (root / top).glob('*') if (root / top).is_dir() else []:
+      files += [p for p in d.iterdir() if MINUTE_RE.match(p.name) or UPLOAD_RE.match(p.name)]
+  files.sort(key=lambda p: p.name)
+  gone = []
+  for p in files:
+    if not is_full():
+      break
+    try:
+      p.unlink()
+      gone.append(p)
+    except OSError:
+      pass
+  return gone
+
+
+def process(root: Path, offset: float | None, final: bool = False, online: bool = False, hot: bool = False,
+            configured: bool = False) -> tuple[int, int | None]:
+  """One pass over a folder: convert, join, upload (online). One at a time (smalld, the finish at park)."""
+  with open(LOCK_PATH, 'w') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    made = 0 if (hot and not final) else len(convert(root, offset, final))
+    join_ready(root, final)
+    sent = upload_waiting(root) if (online and configured) else None
+    return made, sent
+
+
+# ---------------------------------------------------------------- the end of a drive
+
+def write_status(state: str, card: bool, card_removable: bool = False, path: str = STATUS_PATH) -> None:
+  """saving / saved / failed, for the screen. 'time' is CLOCK_MONOTONIC, shared by all processes."""
+  data = {'state': state, 'time': time.monotonic(), 'done': 0, 'total': 0, 'card': card, 'card_removable': card_removable}
+  tmp = f"{path}.{os.getpid()}.tmp"
+  try:
+    with open(tmp, 'w') as f:
+      json.dump(data, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+  except OSError:
+    pass
+
+
+def finish_running(pid_path: str = RUNNING_PATH) -> bool:
+  try:
+    os.kill(int(Path(pid_path).read_text()), 0)
+    return True
+  except (OSError, ValueError):
+    return False
+
+
+def finish(root: Path, unmount: bool) -> None:
+  """The drive's last minutes (the recorder has stopped): HD, LowRes, the last Upload video, uploaded if online; then
+  the card is put away."""
+  from openpilot.selfdrive.blindspot import small, upload
+  Path(RUNNING_PATH).write_text(str(os.getpid()))
+  card = unmount
+  write_status('saving', card)
+  try:
+    online = small.enabled() and upload.configured() and small.internet()
+    process(root, clock_offset(), final=True, online=online, configured=online)
+    write_status('saved', card)
+  except Exception as e:
+    cloudlog.exception(f"dashcam: finishing the drive: {e}")
+    write_status('failed', card)
+  finally:
+    if unmount:
+      storage.unmount_card()
+      write_status('saved', card, card_removable=not storage.is_mounted())
+    try:
+      os.remove(RUNNING_PATH)
+    except OSError:
+      pass
+
+
+def main() -> None:
+  ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+  ap.add_argument('action', choices=['finish'])
+  ap.add_argument('root', type=Path)
+  ap.add_argument('--unmount', action='store_true')
+  args = ap.parse_args()
+  try:
+    os.nice(10)
+  except OSError:
+    pass
+  finish(args.root, args.unmount)
+
+
+if __name__ == '__main__':
+  main()

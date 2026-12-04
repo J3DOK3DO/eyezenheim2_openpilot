@@ -2,32 +2,33 @@
 
 Status: stage 1 done (capture, recording, side view, status icon, USB card storage). Stages 2+ are this plan.
 
-Recordings are video by default (BlindspotCamFormat 0: MJPEG .avi at 30 fps, written as 1-minute files while driving
-and joined into one drive_<time>.avi per drive (stitch.py, in the background; 1-hour max per file) as soon as the car
-is in park for 2 s, since many commas lose power when the car turns off. Recording pauses in park and starts a new
-folder when you drive off. The driving screen shows "Saving video" / "Video saved" / "Card safe to pull"), the camera's JPEGs
-stored as they are, the biggest of 1920x1080 (~9 GB/hour), 1280x720 (~4 GB/hour) and 640x480 (~1.3 GB/hour) the camera offers, play in VLC), or 2 JPEG frames a second for detector tests (format 1, ~200 MB/hour).
-Sentry mode (BlindspotCamSentry): keeps recording in park and after the car turns off (the manager keeps blindspotd
-running offroad), an hour per folder, each finished hour joined in the background; stops below 12.2 V car battery for
-60 s (the comma itself shuts down at 11.8 V) or after 12 h (BlindspotSentryStopped, cleared on the next drive). Needs the comma and the hub powered with the car off.
-They go to a USB card or flash drive on the hub when one is plugged in (FAT32 or ext4; the AGNOS kernel
-has no exFAT), mounted at /data/media/0/blindspot_card, kept until the card is 90% full. Without one they go to
-/data/media/0/blindspot (down to 15 GB free; the oldest drives go first). The card is unmounted when going offroad: pull it only when parked.
+Recordings are video by default (BlindspotCamFormat 0: the camera's JPEGs stored as they are, MJPEG at 30 fps, the
+biggest of 1920x1080 (~9 GB/hour), 1280x720 (~4 GB/hour) and 640x480 (~1.3 GB/hour) the camera offers), a minute at a
+time, or 2 JPEG frames a second for detector tests (format 1, ~200 MB/hour, in Frames/<Camera>/).
+They go to a USB card or flash drive on the hub when one is plugged in (FAT32 or ext4; the AGNOS kernel has no exFAT),
+mounted at /data/media/0/blindspot_card, kept until the card is 90% full; without one, to /data/media/0/dashcam (down
+to 15 GB free). The oldest minutes go first. The folders (dashcam.py; more in DASHCAM.md):
 
-Several cameras (the 3-camera dashcam, next): each camera's 1-minute files carry its name (left_0000_152948.avi,
-rear_..., right_...) and are joined into one file per camera (drive_152948_left.avi, _rear, _right) plus
-drive_152948.json, which says when each camera started. On a PC, `python tools/blindspot/combine.py <rec folder>`
-lines them up and puts them side by side in one MP4 (left | rear | right, or `--layout grid`; needs ffmpeg). That
-re-encodes, so it isn't done on the comma. Single-camera folders join as before.
+```
+HD/Front/2026-12-04_08-39-39_front.mp4              each minute in HD (the camera's own JPEGs, in an .mp4)
+LowRes/Front/2026-12-04_08-39-39_front.mp4          the same minute small: 480x270, 15 fps, H.264
+Upload/Front/2026-12-04_08-39-39_front_5minute.mp4  five LowRes minutes joined: what goes to Google Drive
+```
+
+(Left, Right and Rear alike.) The minutes are named for when they really started, even right after a reboot, when the
+comma's clock can be weeks off until GPS or the internet sets it. In park for 2 s, recording pauses (many commas lose
+power when the car turns off) and the drive's last minutes are finished; the driving screen shows "Saving video" /
+"Video saved" / "Card safe to pull". Sentry mode (BlindspotCamSentry): keeps recording in park and after the car
+turns off (the manager keeps blindspotd running offroad); stops below 12.2 V car battery for 60 s (the comma itself
+shuts down at 11.8 V) or after 12 h (BlindspotSentryStopped, cleared on the next drive). Needs the comma and the hub
+powered with the car off. The card is unmounted when going offroad: pull it only when parked.
 
 ## Two or three cameras
 
-With one camera plugged in, it records as always (`drive_<time>.avi`). With two or more, each records its own video
-(`drive_<time>_left.avi`, `_right.avi`, `_rear.avi`), all in the same recording. Every camera records at 1080p if it can
-With several cameras the sides and the rear record at 720p, and a front camera at 1080p. A front camera (say a
+With one camera plugged in, it records into the Front folders. With two or more, each records into its own (Left,
+Right, Rear). With several cameras the sides and the rear record at 720p, and a front camera at 1080p. A front camera (say a
 gimbal OBSBOT, the one the camera commands and "camera follows" turn) is set by hand:
-`python -m openpilot.selfdrive.blindspot.cameras set front <port>` (`cameras list` shows the ports); its videos are
-drive_<time>_front.avi. The left blinker shows the left camera full screen, and the right blinker the right one.
+`python -m openpilot.selfdrive.blindspot.cameras set front <port>` (`cameras list` shows the ports). The left blinker shows the left camera full screen, and the right blinker the right one.
 Flashing the high beams (pulling the stalk toward you) shows the rear camera full screen for 10 seconds; flash again to
 close it sooner. A blinker takes over. (Read from the car's STALK_STATUS message, 0x374 byte 5 bit 5.)
 
@@ -45,16 +46,6 @@ one becomes the right. Until then, they're named in port order, which may be the
 camera to another port, run `identify` again. `cameras set right 3-1.3` sets one by its port, and `cameras clear`
 forgets them all.
 
-## Date, time and speed
-
-Each joined drive also gets two small subtitle files next to its videos (selfdrive/blindspot/timestamps.py): the day,
-date and time ticking each second in the lower left, and the speed (mph, from the car, logged once a second while the
-car is on) big in the lower right. drive_<time>.ass is the styled one (drag it onto the video in VLC or mpv);
-drive_<time>.srt is plain, for video editors to import as captions. drive_<time>_overlay.avi is the same on a green
-screen for editors like Filmora: put it on the track above the cameras and turn on Chroma Key. It's one frame a second
-(a few minutes of CPU per hour of driving, about 1 MB a minute), not a re-encode of the cameras. All of them are
-uploaded with the videos.
-
 ## Moving the OBSBOT
 
 A gimbal camera (OBSBOT) can be turned while recording: `python -m openpilot.selfdrive.blindspot.ptz left` (or right,
@@ -65,22 +56,14 @@ back ahead 2 s after; steering, with the steering wheel (1 degree per 1.5 of the
 ahead when nearly straight), like headlights that follow the steering; both, the blinker while it's on, the steering
 taking it further into a corner.
 
-## Microphone
-
-With "dashcam mic" on (BlindspotMic, off by default), the cabin's sound is recorded from a separate USB microphone (not a
-camera's own: taking a webcam's sound stopped its video) while the dashcam records, and saved as drive_<time>.wav next to the videos, lined up
-with them (selfdrive/blindspot/audio.py; `arecord`, 16 kHz mono, ~2 MB a minute). It's uploaded with them. In
-California, recording a conversation generally needs everyone's consent: tell passengers, or turn it off.
-
 ## Upload to Google Drive
 
-Only small copies go up; the full HD videos stay on the card and are never uploaded. Every 5 minutes, while the comma
-has internet (a phone hotspot too), each camera's last five 1-minute files become one small 480x270, 15 fps H.264
-.mp4 (like the comma's own qcamera, up to ~2 MB a minute per camera), uploaded right away: comma-dashcam/<drive>/small/
-2026-12-02_09-35-06_front.mp4. Google Drive plays these in the browser; a free 15 GB Drive holds ~40 hours of them.
-Made at low priority, not while the comma is above 80 °C. On by default ("google drive", BlindspotSmall);
-it does nothing until rclone is set up. Needs PyAV with libx264, installed once on the comma:
-`python -m pip install --target /data/blindspot/pylib av`. More, with checks and troubleshooting: SMALL_VIDEOS.md.
+Only the 5-minute Upload videos go up, into Comma-Dashcam/Front, Left and Right
+(2026-12-04_08-39-39_front_5minute.mp4); the HD videos stay on the card. Uploaded as soon as they're made, whenever
+the comma has internet (a phone hotspot too); made offline too, and uploaded once it's back. Google Drive plays them in
+the browser; a free 15 GB Drive holds ~40 hours of them. Made at low priority, not while the comma is above 80 °C. On by
+default ("google drive", BlindspotSmall); nothing goes up until rclone is set up. Needs PyAV with libx264, installed
+once on the comma: `python -m pip install --target /data/blindspot/pylib av`. More, with checks: DASHCAM.md.
 
 Set up once:
 1. Make your own Google client ID (rclone's shared one is being retired in 2026; about 10 minutes), following

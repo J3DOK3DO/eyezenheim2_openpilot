@@ -10,7 +10,7 @@ is touched.
 Run with sudo: the camera's /dev/bus/usb node is root-only, and it gets a new node every time it reconnects.
 If the camera drops off the bus mid-run (a USB reset or a power dip), it reopens it and carries on.
 
-Saves a few frames to /data/media/0/blindspot/ and prints the frame rate, frame sizes and CPU use.
+Saves a few frames to /data/media/0/uvc_grab/ and prints the frame rate, frame sizes and CPU use.
 """
 import argparse
 import json
@@ -658,7 +658,7 @@ def main():
                   help=f'largest USB packet to use, bytes (default: what the camera asks for, and {SAFE_PACKET} on every ' +
                        'other try if it keeps dropping off)')
   ap.add_argument('--save', type=int, default=3, help='frames to save, spread over the run')
-  ap.add_argument('--out', default='/data/media/0/blindspot')
+  ap.add_argument('--out', default='/data/media/0/uvc_grab')
   ap.add_argument('--record', type=float, default=0.0, help='also save frames at this rate (fps) for the whole run, ' +
                   'for testing a detector offline, e.g. --record 2 --seconds 300')
   args = ap.parse_args()

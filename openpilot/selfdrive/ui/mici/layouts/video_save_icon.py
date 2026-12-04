@@ -1,14 +1,14 @@
 """Home screen status-bar icon while the blind-spot camera's video is being saved after a drive.
 
 The same messages show on the driving screen once you're in park (blindspot_indicator.py); this is for commas that
-stay powered after the car turns off. After you park, stitch.py joins the drive's 1-minute videos into one file (and unmounts the USB card). This shows:
+stay powered after the car turns off. After you park, dashcam.py finishes the drive's last minutes (HD, LowRes, Upload) and puts the USB card away. This shows:
 - "Saving video": a pulsing white camera, while it works
 - "Video saved": a green camera for a few seconds after
 - "Card safe to pull": green, for two minutes, when the USB card has been unmounted
-- "Video kept in pieces": amber, when joining failed (the 1-minute files are kept)
+- "Video kept in pieces": amber, when finishing failed (the minutes are kept and finished later)
 - "Sentry": a slowly blinking red camera while sentry mode records with the car off ("Sentry: no camera" in amber if
   the camera isn't streaming, e.g. the hub's power turns off with the car)
-Nothing when there's nothing to save, or if the joining process died.
+Nothing when there's nothing to save, or if the finishing process died.
 """
 import json
 import math
@@ -16,7 +16,7 @@ import time
 
 import raylib_nb as rl
 
-from openpilot.selfdrive.blindspot.stitch import STATUS_PATH
+from openpilot.selfdrive.blindspot.dashcam import STATUS_PATH
 from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import SAVE_HIDDEN as HIDDEN, SAVED, SAVING, camera_polygons
 from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import STATUS_PATH as CAM_STATUS_PATH
 from openpilot.selfdrive.ui.mici.onroad.blindspot_indicator import classify_save as classify

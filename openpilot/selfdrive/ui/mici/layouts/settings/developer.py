@@ -166,13 +166,9 @@ class DeveloperLayoutMici(NavScroller):
                                                               "that follow the steering.\n" +
                                                               "both: the blinker while it's on, else the steering.")
     self._small_toggle = BigParamControl("google drive", "BlindspotSmall",
-                                         description="Uploads small 480p dashcam videos to Google Drive every 5 " +
-                                                     "minutes while the comma has internet (phone hotspot too, " +
-                                                     "~2 MB a minute per camera). HD stays on the card. Needs rclone.")
-    self._mic_toggle = BigParamControl("dashcam mic", "BlindspotMic",
-                                       description="Record the cabin's sound from a separate USB microphone, next to " +
-                                                   "the dashcam videos. In California, tell passengers: recording " +
-                                                   "a conversation needs everyone's consent.")
+                                         description="Uploads 5-minute low-res dashcam videos to Google Drive " +
+                                                     "(Comma-Dashcam/Front, Left, Right) while the comma has " +
+                                                     "internet, a phone hotspot too. HD stays on the card. Needs rclone.")
     self._lane_centering_toggle = BigParamControl("SPLC (StarPilot Lane Centering)", "LaneCentering",
                                                   toggle_callback=self._update_lane_centering_settings_enabled,
                                                   description="Experimentally bias the model command toward the detected lane center. Requires two " +
@@ -217,7 +213,6 @@ class DeveloperLayoutMici(NavScroller):
       self._potholes_toggle,
       self._share_potholes_toggle,
       self._small_toggle,
-      self._mic_toggle,
       self._cam_follow_toggle,
       self._lane_centering_toggle,
       self._lane_centering_pause_toggle,
@@ -246,7 +241,6 @@ class DeveloperLayoutMici(NavScroller):
       ("RecordPotholes", self._potholes_toggle),
       ("SharePotholes", self._share_potholes_toggle),
       ("BlindspotSmall", self._small_toggle),
-      ("BlindspotMic", self._mic_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
     release_blocked_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle, self._navigation_toggle)

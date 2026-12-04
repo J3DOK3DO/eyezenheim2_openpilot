@@ -2177,13 +2177,7 @@
               "key": "BlindspotSmall",
               "widget": "toggle",
               "title": "Google Drive",
-              "description": "Uploads small 480p, 15 fps copies of the dashcam video to Google Drive every 5 minutes while the comma has internet (a phone hotspot too), into comma-dashcam/<drive>/small/. About 2 MB a minute per camera. The full HD videos stay on the card and are never uploaded. Needs rclone set up (see the dashcam README)."
-            },
-            {
-              "key": "BlindspotMic",
-              "widget": "toggle",
-              "title": "Dashcam Microphone",
-              "description": "Record the cabin's sound from a separate USB microphone (not a camera's own, which stops its video) as drive_<time>.wav next to the dashcam videos, lined up with them. In California, recording a conversation generally needs everyone's consent, so tell passengers or turn it off."
+              "description": "Uploads the dashcam's 5-minute low-res videos (480p, 15 fps, about 2 MB a minute per camera) to Google Drive, into Comma-Dashcam/Front, Left and Right, while the comma has internet (a phone hotspot too). On the card: HD (1-minute HD videos), LowRes (the same minutes, small) and Upload (the 5-minute videos). The HD videos stay on the card and are never uploaded. Needs rclone set up (see the dashcam README)."
             },
             {
               "key": "BlindspotCamView",

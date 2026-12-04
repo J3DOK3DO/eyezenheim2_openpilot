@@ -6,7 +6,7 @@ CPU a few times a second. It isn't in the repo (models are git LFS here): `setup
 On the comma:
   pip install onnxruntime                                    (once)
   python -m openpilot.selfdrive.blindspot.pedestrians setup  (once: downloads the model)
-  python -m openpilot.selfdrive.blindspot.pedestrians scan /data/media/0/blindspot/rec_.../drive_..._front.avi
+  python -m openpilot.selfdrive.blindspot.pedestrians scan /data/media/0/blindspot_card/HD/Front/2026-12-04_08-39-39_front.mp4
 
 `scan` checks two frames a second and prints when people or bikes are in view, saves a picture of each moment with
 boxes drawn (next to the video, in pedestrians/), and how long a frame took, to tune it before it warns live.
@@ -123,9 +123,16 @@ def draw(rgb: np.ndarray, found, path: Path) -> None:
 
 def scan(video: Path, every: float = 0.5, out_dir: Path | None = None, model: Path = MODEL_PATH) -> list:
   from PIL import Image
-  from openpilot.selfdrive.blindspot.stitch import read_avi
+  from openpilot.selfdrive.blindspot.avi import read_avi
   det = Detector(model)
-  (w, h, fps), frames = read_avi(video)
+  if video.suffix == '.mp4':  # the dashcam's HD minutes: the camera's JPEGs in an .mp4 (dashcam.py)
+    from openpilot.selfdrive.blindspot import small
+    c = small._av().open(str(video))
+    st = c.streams.video[0]
+    fps = float(st.average_rate or 30)
+    frames = (bytes(pk) for pk in c.demux(st) if pk.size)
+  else:
+    (w, h, fps), frames = read_avi(video)
   step = max(1, round(fps * every))
   out_dir = out_dir or video.parent / 'pedestrians'
   out_dir.mkdir(parents=True, exist_ok=True)

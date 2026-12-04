@@ -14,6 +14,8 @@ outright: joining uses that to carry the measured rate over.
 import os
 import struct
 import time
+from collections.abc import Iterator
+from pathlib import Path
 from typing import BinaryIO
 
 AVIF_HASINDEX = 0x10
@@ -106,3 +108,49 @@ class MjpegAviWriter:
       f.seek(pos)
       f.write(struct.pack('<I', value))
     f.close()
+
+
+def read_avi(path: Path, keep=None) -> tuple[tuple[int, int, float], Iterator[bytes | None]]:
+  """((width, height, fps), the JPEG frames) of one of our MJPEG AVIs, read in order from the movi list.
+  fps from the stream header's rate/scale (exact, can be 9.3), else the main header's microseconds per frame.
+  `keep(n)` False: frame n is skipped over without reading it (None in its place)."""
+  f = open(path, 'rb')
+  try:
+    head = f.read(4096)
+    i = head.index(b'avih')
+    usec, = struct.unpack_from('<I', head, i + 8)
+    width, height = struct.unpack_from('<2I', head, i + 8 + 32)
+    fps = 1_000_000 / usec if usec else 10.0
+    j = head.find(b'vidsMJPG')
+    if j >= 0:
+      scale, rate = struct.unpack_from('<2I', head, j + 8 + 12)
+      if scale and rate:
+        fps = rate / scale
+    movi = head.index(b'movi')
+  except BaseException:
+    f.close()
+    raise
+
+  def frames() -> Iterator[bytes]:
+    n = -1
+    with f:
+      f.seek(movi + 4)
+      while True:
+        hdr = f.read(8)
+        if len(hdr) < 8:
+          return
+        fourcc, size = hdr[:4], struct.unpack('<I', hdr[4:])[0]
+        if fourcc != b'00dc':
+          return  # idx1 (the end) or junk after a cut
+        n += 1
+        if keep is not None and not keep(n):
+          f.seek(size + (size & 1), os.SEEK_CUR)
+          yield None
+          continue
+        data = f.read(size)
+        if len(data) < size:
+          return  # cut off mid-frame
+        if size & 1:
+          f.read(1)
+        yield data
+  return (width, height, fps), frames()

@@ -53,7 +53,7 @@ def test_avi_structure(tmp_path):
 
 
 def test_sync_then_cut_keeps_frames(tmp_path):
-  from openpilot.selfdrive.blindspot import stitch
+  from openpilot.selfdrive.blindspot import avi
   p = tmp_path / "a.avi"
   w = MjpegAviWriter(p, 64, 48, 10)
   frames = [_jpeg((i * 40, 0, 0)) for i in range(5)]
@@ -63,7 +63,7 @@ def test_sync_then_cut_keeps_frames(tmp_path):
   # power cut: the file is never closed; a copy of what's on the storage now has every synced frame
   cut = tmp_path / "cut.avi"
   cut.write_bytes(p.read_bytes())
-  assert list(stitch.read_avi(cut)[1]) == frames
+  assert list(avi.read_avi(cut)[1]) == frames
   w.close()
 
 

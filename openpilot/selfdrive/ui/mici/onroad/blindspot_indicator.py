@@ -6,7 +6,7 @@ if the video stops (camera dropped off the bus, or the grabber died) it turns so
 test drive isn't wasted. Nothing shows when no recording has run since boot, and a finished one shows a short
 "saved" note.
 
-Parked: after 2 s in park, blindspotd stops recording and the drive's video is joined into one file (stitch.py, status in
+Parked: after 2 s in park, blindspotd stops recording and the drive's last minutes are finished (dashcam.py, status in
 /dev/shm/blindspot_stitch.json), since many commas lose power when the car turns off. The pill says "Saving video",
 then "Video saved", or "Card safe to pull" once the USB card is unmounted.
 
@@ -28,7 +28,7 @@ from openpilot.system.ui.lib.polygon import draw_polygon
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 STATUS_PATH = '/dev/shm/blindspot_status.json'
-SAVE_STATUS_PATH = '/dev/shm/blindspot_stitch.json'  # stitch.STATUS_PATH
+SAVE_STATUS_PATH = '/dev/shm/blindspot_stitch.json'  # dashcam.STATUS_PATH
 PREVIEW_PATH = '/dev/shm/blindspot_preview.rgba'  # the left camera (or the only one)
 RIGHT_PREVIEW_PATH = '/dev/shm/blindspot_preview_right.rgba'  # the right camera, while signalling right
 REAR_PREVIEW_PATH = '/dev/shm/blindspot_preview_rear.rgba'  # the rear camera, after flashing the high beams
@@ -44,7 +44,7 @@ ICON_H = 22
 
 OFF, RECORDING, NO_VIDEO, DONE, PARKED = 'off', 'recording', 'no_video', 'done', 'parked'
 SAVE_HIDDEN, SAVING, SAVED, SAVE_FAILED = 'hidden', 'saving', 'saved', 'failed'
-SAVE_STALE_S = 20.0  # stitch.py writes after every minute of video joined, well under a second each
+SAVE_STALE_S = 600.0  # dashcam.py writes when it starts and ends: the last minutes take up to a few minutes
 SAVED_SHOW_S = 10.0
 CARD_SHOW_S = 120.0
 SAVE_FAILED_SHOW_S = 15.0
@@ -54,7 +54,7 @@ WARN = rl.Color(255, 176, 0, 255)
 
 
 def classify_save(status: dict | None, now: float) -> tuple[str, str]:
-  """(state, message) for saving the drive's video after parking, from stitch.py's status."""
+  """(state, message) for saving the drive's video after parking, from dashcam.py's status."""
   if not status:
     return SAVE_HIDDEN, ""
   age = now - float(status.get('time', 0))
