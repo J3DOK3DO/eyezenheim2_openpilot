@@ -2153,7 +2153,7 @@
               "key": "BlindspotCamFollow",
               "widget": "multiple_button",
               "title": "Camera Follows",
-              "description": "The OBSBOT (a camera that can pan) turns on its own. Blinker: 60 degrees toward the side you signal, back ahead 2 s after. Steering: with the steering wheel, at most 90 degrees, in smooth 15-degree moves, like headlights that follow the steering. Both: the blinker while it's on (the steering takes it further into a corner), else the steering.",
+              "description": "The OBSBOT (a camera that can pan) turns on its own. Blinker: 60 degrees toward the side you signal, back ahead 2 s after. Steering: with the steering wheel, at most 120 degrees, in smooth 15-degree moves, like headlights that follow the steering. Both: the blinker while it's on (the steering takes it further into a corner), else the steering.",
               "options": [
                 {
                   "value": 0,

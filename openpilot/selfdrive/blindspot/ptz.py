@@ -29,16 +29,16 @@ COMMAND_PATH = Path('/dev/shm/blindspot_ptz.json')
 RESULT_PATH = Path('/dev/shm/blindspot_ptz_result.json')
 PREFER = ('front', 'rear', None, 'left', 'right')
 FOLLOW_PARAM = "BlindspotCamFollow"  # 0 off, 1 the blinker, 2 the steering, 3 both (the blinker first)
-FOLLOW_DEG = 90  # steering: the most it turns (a turn at a corner looks well into it; 45 barely moved)
+FOLLOW_DEG = 120  # steering: the most it turns (a turn at a corner looks well into it; 45, then 90, too little)
 BLINKER_DEG = 60  # blinker: how far it turns toward the side signalled
 FOLLOW_BACK_S = 2.0  # blinker: straight ahead again this long after the blinker stops
-STEER_PER_DEG = 1.5  # steering: the camera turns 1 degree per 1.5 of the steering wheel (135 wheel: 90, the most)
+STEER_PER_DEG = 0.75  # steering: the camera turns 4 degrees per 3 of the steering wheel (90 wheel: 120, the most)
 # steering, smooth like the blinker: the motor glides nicely through one big move but jerks through many small ones,
-# so the steering is smoothed and the camera moves in 15-degree steps (0, 15, ... 90 each way), at most every 0.6 s
-STEER_SMOOTH_S = 0.8  # time constant of the steering's smoothing
+# so the steering is smoothed and the camera moves in 15-degree steps (0, 15, ... 120 each way), at most every 0.3 s
+STEER_SMOOTH_S = 0.4  # time constant of the steering's smoothing (0.8 lagged about a second)
 STEER_STEP = 15  # degrees between the camera's positions
 STEER_HYSTERESIS = 10  # move to the next position only once the smoothed angle is this far past the current one
-STEER_MIN_GAP_S = 0.6  # seconds between moves
+STEER_MIN_GAP_S = 0.3  # seconds between moves
 
 
 def _write(path: Path, data: dict) -> None:
