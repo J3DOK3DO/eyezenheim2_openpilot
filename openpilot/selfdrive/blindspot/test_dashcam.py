@@ -181,11 +181,11 @@ def test_qcamera_five_minutes_joined_uploaded_then_deleted(tmp_path):
   for n in range(7):
     _qseg(realdata, '0000008f--9a85', n, T0 + 60 * (n + 1))  # minute n written to its end
   now = T0 + 60 * 7 + 5  # minute 6 still being written
-  made = dashcam.qcam_join(root, realdata, now=now)
+  made = dashcam.qcam_join(root, realdata, now=now, overlay=False)
   assert [p.name for p in made] == [f"{dashcam.stamp(T0)}_qcamera_5minute.ts"]
   assert made[0].read_bytes() == b''.join(f"[0000008f--9a85{n}]".encode() for n in range(5))  # MPEG-TS joins end to end
-  assert dashcam.qcam_join(root, realdata, now=now) == []  # each minute once; 5 waits for its group
-  later = dashcam.qcam_join(root, realdata, now=now + 600)  # the drive ended: the shorter last one
+  assert dashcam.qcam_join(root, realdata, now=now, overlay=False) == []  # each minute once; 5 waits for its group
+  later = dashcam.qcam_join(root, realdata, now=now + 600, overlay=False)  # the drive ended: the shorter last one
   assert [p.read_bytes() for p in later] == [b"[0000008f--9a855][0000008f--9a856]"]
   sent = []
   assert dashcam.upload_waiting(root, run=lambda cmd: sent.append(cmd[3]) or 0) == 2

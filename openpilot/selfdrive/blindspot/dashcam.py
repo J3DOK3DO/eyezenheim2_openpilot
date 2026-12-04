@@ -6,7 +6,8 @@
   (Left, Right, Rear alike; a single unnamed camera counts as Front)
 
   qcamera/2026-12-04_08-39-39_qcamera_5minute.ts      five minutes of the comma's own road camera (its qcamera.ts,
-                                                      openpilot's small video), joined; deleted once uploaded
+                                                      openpilot's small video), joined, with openpilot's data drawn
+                                                      on (qcam_overlay.py); deleted once uploaded
 
 Google Drive gets only these: Comma-Dashcam/Front/2026-12-04_08-39-39_front_5minute.mp4 (Left, Right, Rear) and
 Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.ts.
@@ -328,11 +329,24 @@ def qcam_segments(realdata: Path = REALDATA) -> dict[str, list[tuple[int, Path]]
   return {r: sorted(v) for r, v in out.items()}
 
 
-def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None) -> list[Path]:
+def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
+  try:
+    from openpilot.selfdrive.blindspot import qcam_overlay
+    return qcam_overlay.render([(q, qcam_overlay.read_qlog(q.parent)) for _, q in group], out)
+  except Exception as e:
+    cloudlog.warning(f"dashcam: {out.name}: no overlay ({e})")
+    out.with_name(out.name + '.part').unlink(missing_ok=True)
+    return False
+
+
+def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, overlay: bool = True,
+              hot: bool = False) -> list[Path]:
   """Every five minutes in a row of the comma's own qcamera.ts -> qcamera/<start>_qcamera_5minute.ts (MPEG-TS joins
   end to end). The minute being written waits; when the route has ended (its newest minute untouched QCAM_DONE_S),
   a shorter last one is made. openpilot's own files aren't touched."""
   now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
+  if overlay and hot:
+    return []  # drawing the overlay re-encodes: wait for the comma to cool
   out_dir = root / QCAM
   out_dir.mkdir(parents=True, exist_ok=True)
   since_file = out_dir / '.since'  # drives from before this was turned on aren't sent (a big upload on a hotspot)
@@ -378,11 +392,12 @@ def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None) -
       out = _unique(out_dir / f"{stamp(start)}_qcamera_5minute.ts")
       tmp = out.with_name(out.name + '.part')
       try:
-        with open(tmp, 'wb') as f:
-          for _, q in g:
-            with open(q, 'rb') as src:
-              shutil.copyfileobj(src, f, 1 << 20)
-        os.replace(tmp, out)
+        if not (overlay and _qcam_overlay(g, out)):  # openpilot's data drawn on (qcam_overlay.py), else plain
+          with open(tmp, 'wb') as f:
+            for _, q in g:
+              with open(q, 'rb') as src:
+                shutil.copyfileobj(src, f, 1 << 20)
+          os.replace(tmp, out)
       except OSError as e:  # openpilot deleted a segment meanwhile, or the card dropped out
         cloudlog.warning(f"dashcam: {out.name} not made: {e}")
         tmp.unlink(missing_ok=True)
@@ -464,7 +479,7 @@ def process(root: Path, offset: float | None, final: bool = False, online: bool 
     made = 0 if (hot and not final) else len(convert(root, offset, final))
     join_ready(root, final)
     if root == roots()[0]:  # the comma's own qcamera: into one place only (the card if there is one)
-      qcam_join(root)
+      qcam_join(root, hot=hot and not final)
     sent = upload_waiting(root) if (online and configured) else None
     return made, sent
 
