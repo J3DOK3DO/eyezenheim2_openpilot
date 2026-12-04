@@ -87,7 +87,7 @@ last five 1-minute files also become one small 480x270, 15 fps H.264 .mp4 (like 
 a minute per camera), uploaded whenever the comma is online, a phone hotspot too, while you drive: comma-dashcam/
 <drive>/small/2026-12-02_09-35-06_front.mp4. Google Drive plays these in the browser. They don't depend on the "dashcam upload" toggle: turn that off to keep
 the full videos on the card (a free 15 GB Drive holds about one full drive, or ~40 hours of these). Made at low priority, not while
-the comma is above 80 °C. Needs PyAV with libx264 (on the comma already, for webrtcd): `python -c "import av"`.
+the comma is above 80 °C. Needs PyAV with libx264, installed once on the comma: `python -m pip install --target /data/blindspot/pylib av`.
 
 Set up once:
 1. Make your own Google client ID (rclone's shared one is being retired in 2026; about 10 minutes), following

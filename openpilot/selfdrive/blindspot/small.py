@@ -10,7 +10,8 @@ can't play the full MJPEG videos).
 - smalld.py makes and uploads them, onroad and off (manager: BlindspotCam and BlindspotSmall on)
 - stitch.py makes a drive's last, shorter piece before it joins the 1-minute files (they're gone after)
 - made at low priority, one thread, and not while the comma is hot (HOT_C)
-- needs PyAV (import av, which openpilot's webrtcd already uses on the comma) with libx264
+- needs PyAV with libx264: openpilot's Python doesn't have it on the comma four, so once:
+    python -m pip install --target /data/blindspot/pylib av
 - stored in each recording folder's small/; each file's upload is marked with <name>.up next to it
 """
 import datetime
@@ -18,6 +19,7 @@ import fcntl
 import os
 import re
 import subprocess
+import sys
 from fractions import Fraction
 from io import BytesIO
 from pathlib import Path
@@ -36,6 +38,7 @@ TIME_BASE = Fraction(1, FPS)
 HOT_C = 80.0  # comma above this (deviceState.maxTempC): no new small videos until it cools (the last one is made anyway)
 ACTIVE_S = 120.0  # a folder with a 1-minute file this recent is still being recorded: its last piece waits
 LOCK_PATH = '/dev/shm/blindspot_small.lock'
+PYLIB = Path('/data/blindspot/pylib')  # PyAV installed here if openpilot's Python doesn't have it
 UP = '.up'
 _NAME = re.compile(r'^(?:([a-z]+)_)?(\d{3})_(\d{6})\.mp4$')  # small/<camera>_<piece>_<HHMMSS>.mp4
 _STARTED = re.compile(r'(\d{8})_(\d{6})$')
@@ -49,10 +52,21 @@ def enabled() -> bool:
     return False
 
 
-def have_encoder() -> bool:
+def _av():
+  """PyAV: openpilot's own if it has it, else the copy installed into PYLIB (`python -m pip install --target
+  /data/blindspot/pylib av`: /data survives comma updates, the system's Python folders don't)."""
   try:
     import av
-    return 'libx264' in av.codecs_available
+  except ImportError:
+    if str(PYLIB) not in sys.path:
+      sys.path.append(str(PYLIB))
+    import av
+  return av
+
+
+def have_encoder() -> bool:
+  try:
+    return 'libx264' in _av().codecs_available
   except Exception:
     return False
 
@@ -87,7 +101,7 @@ def _pts(t0: float, n: int, fps: float) -> int:
 def encode(segs: list[Path], out: Path) -> bool:
   """The 1-minute MJPEG files, in order, as one small H.264 mp4. Timed by each file's own frame rate, so it plays at
   real speed. Written as .part and renamed when done: a power cut never leaves a half file that looks finished."""
-  import av
+  av = _av()
   from PIL import Image
   tmp = out.with_name(out.name + '.part')
   container = av.open(str(tmp), 'w', format='mp4', options={'movflags': 'frag_keyframe+empty_moov+default_base_moof'})
