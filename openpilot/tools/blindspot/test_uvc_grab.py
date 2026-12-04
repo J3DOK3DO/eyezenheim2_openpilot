@@ -178,3 +178,12 @@ def test_hold_the_frame_rate_in_the_dark():
   assert steady_fps_request(1, 1 << 2 | 1 << 11, 0) == (0x03 << 8, (1 << 8) | 0, bytes([0]))  # AE priority off
   assert steady_fps_request(1, 1 << 2, 0, hold=False)[2] == bytes([1])  # set back: the frame rate may drop again
   assert steady_fps_request(1, 1 << 11, 0) is None  # a camera without the control: nothing sent
+
+
+def test_isochronous_transfers_stay_small_enough_for_fragmented_memory():
+  from openpilot.tools.blindspot import uvc_grab as g
+  for pkt in (1024, 2048, 3072, 3 * 1024, 512, 192):
+    packets, count = g.iso_layout(pkt)
+    assert packets * pkt <= max(g.ISO_TRANSFER_BYTES, g.ISO_MIN_PACKETS * pkt)  # 32 KB: "order 3" or less
+    assert packets * count >= g.ISO_QUEUE_PACKETS  # still ~256 ms queued
+  assert g.iso_layout(1024) == (32, 64)  # these cameras: 1 KB packets, was 128 KB per transfer

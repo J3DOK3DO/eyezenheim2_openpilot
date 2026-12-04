@@ -27,9 +27,15 @@ VS_PROBE, VS_COMMIT = 0x01, 0x02
 REQ_OUT, REQ_IN = 0x21, 0xA1  # class request to an interface
 VS_FORMAT_MJPEG, VS_FRAME_MJPEG = 0x06, 0x07
 CS_INTERFACE = 0x24
-ISO_PACKETS = 128  # packets per isochronous transfer: 16 ms of microframes, ~60 Python callbacks a second
-NUM_TRANSFERS = 16  # 16 x 16 ms = 256 ms queued: the stream survives the reader stalling that long (a busy CPU at
-                    # startup, a slow write); 6 (96 ms) broke it
+NUM_TRANSFERS = 16  # bulk transfers queued
+# Isochronous: the kernel copies each transfer into one unbroken block of its memory. 128 packets of 1 KB (128 KB,
+# "order:5") stopped being found minutes into a drive, once writing video had broken memory up ("page allocation
+# failure: order:5", then "usb_submit_urb returned -12" and every camera dropped). So each transfer is kept to
+# ISO_TRANSFER_BYTES (32 KB: order 3, which the kernel works hard to find), and more of them keep the same ~256 ms
+# queued: the stream survives the reader stalling that long (a busy CPU at startup, a slow write); 96 ms broke it.
+ISO_TRANSFER_BYTES = 32 * 1024
+ISO_QUEUE_PACKETS = 2048  # microframes queued (8000 a second): 256 ms
+ISO_MIN_PACKETS = 8
 TIMEOUT_MS = 1000
 STATUS_PATH = '/dev/shm/blindspot_status.json'  # read by the driving screen's camera icon (mici/onroad/blindspot_indicator.py)
 # this tool run by hand (often with sudo) keeps its status apart: a root-owned file in /dev/shm (sticky) can't be
@@ -134,6 +140,13 @@ def ptz_target(action: str, cur: tuple[int, int, int], lo: tuple[int, int, int],
 def pick_size(wanted: list[tuple[int, int]], offered) -> tuple[int, int] | None:
   """The first size in `wanted` that the camera offers as MJPEG, else None."""
   return next((s for s in wanted if s in offered), None)
+
+
+def iso_layout(pkt: int) -> tuple[int, int]:
+  """(packets per transfer, transfers) for a pkt-byte isochronous endpoint: each transfer at most ISO_TRANSFER_BYTES
+  (ISO_MIN_PACKETS at least), together ISO_QUEUE_PACKETS."""
+  packets = max(ISO_MIN_PACKETS, ISO_TRANSFER_BYTES // max(pkt, 1))
+  return packets, -(-ISO_QUEUE_PACKETS // packets)
 
 
 def packet_bytes(w_max_packet_size: int) -> int:
@@ -485,9 +498,10 @@ class Camera:
       self.packet = pkt  # bytes per USB packet it got (for the log)
       if verbose:
         print(f"using alt setting {alt}: {pkt} B/packet")
-      for _ in range(NUM_TRANSFERS):
-        t = h.getTransfer(iso_packets=ISO_PACKETS)
-        t.setIsochronous(ep, ISO_PACKETS * pkt, callback=self._on_transfer, timeout=TIMEOUT_MS)
+      packets, count = iso_layout(pkt)
+      for _ in range(count):
+        t = h.getTransfer(iso_packets=packets)
+        t.setIsochronous(ep, packets * pkt, callback=self._on_transfer, timeout=TIMEOUT_MS)
         self.transfers.append(t)
     elif bulk_ep is not None:
       for _ in range(NUM_TRANSFERS):
