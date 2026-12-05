@@ -51,7 +51,7 @@ def test_renders_the_video_with_the_panel_beside_it(tmp_path):
   tr = q.Track(times=[0], samples=[q.Sample(v_ego=21.5, v_cruise=104.6, steer_actual=-7.0, steer_target=-6.5, torque=-0.3,
                                              accel_cmd=0.6, long_active=True, alert='Changing Lanes', experimental=True)],
                name='0000008f--9a85--3')
-  out = tmp_path / 'out.ts'
+  out = tmp_path / 'out.mp4'
   assert q.render([(src, tr), (src, None)], out)
   with av.open(str(out)) as c:
     st = c.streams.video[0]

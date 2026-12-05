@@ -5,12 +5,13 @@
   Upload/Front/2026-12-04_08-39-39_front_5minute.mp4   five LowRes minutes joined, for Google Drive
   (Left, Right, Rear alike; a single unnamed camera counts as Front)
 
-  qcamera/2026-12-04_08-39-39_qcamera_5minute.ts      five minutes of the comma's own road camera (its qcamera.ts,
+  qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4     five minutes of the comma's own road camera (its qcamera.ts,
                                                       openpilot's small video), joined, with openpilot's data drawn
                                                       on (qcam_overlay.py); uploaded, and kept
 
 Google Drive gets only these: Comma-Dashcam/Front/2026-12-04_08-39-39_front_5minute.mp4 (Left, Right, Rear) and
-Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.ts.
+Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4 (an .mp4, not openpilot's
+.ts, so Google Drive and phones play it).
 
 The recorder (blindspotd.py) writes each minute to a hidden working file in HD/<Camera>/
 (.rec_<camera>_<boot>_<monotonic ms>_<wall s>.avi). smalld.py, all the time it runs, turns finished ones into the HD
@@ -43,7 +44,9 @@ HD, LOWRES, UPLOAD = 'HD', 'LowRes', 'Upload'
 QCAM = 'qcamera'
 REALDATA = Path('/data/media/0/realdata')  # openpilot's own drive segments: <route>--<n>/qcamera.ts, a minute each
 QCAM_DONE_S = 90.0  # a segment's qcamera.ts untouched this long is finished (the newest one is being written)
-QCAM_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_qcamera_5minute(?:_\d+)?\.ts$')
+QCAM_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_qcamera_5minute(?:_\d+)?\.mp4$')
+QCAM_TS_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_qcamera_5minute(?:_\d+)?\.ts$')  # made before: .mp4 now
+MP4_OPTIONS = {'movflags': '+faststart'}  # the index at the front: Google Drive and phones start playing right away
 CAM_DIRS = {'front': 'Front', 'left': 'Left', 'right': 'Right', 'rear': 'Rear'}
 REMOTE_FOLDER = 'Comma-Dashcam'
 CHUNK = 5  # minutes per Upload video
@@ -181,10 +184,10 @@ def hd_mp4(avi: Path, out: Path) -> None:
 
 
 def join_mp4(parts: list[Path], out: Path) -> None:
-  """LowRes minutes one after another in one .mp4, without re-encoding."""
+  """Videos (LowRes .mp4 minutes, or openpilot's qcamera.ts) one after another in one .mp4, without re-encoding."""
   av = _av()
   tmp = out.with_name(out.name + '.part')
-  o = av.open(str(tmp), 'w', format='mp4')
+  o = av.open(str(tmp), 'w', format='mp4', options=dict(MP4_OPTIONS))
   try:
     ost = None
     shift = 0  # in the output stream's time base
@@ -196,11 +199,14 @@ def join_mp4(parts: list[Path], out: Path) -> None:
           ost.time_base = ist.time_base
         tb = ist.time_base
         end = 0
+        base = None  # each part from 0 (an .ts starts its clock wherever the camera was)
         for p in i.demux(ist):
           if p.dts is None:
             continue
-          p.pts = (p.pts if p.pts is not None else p.dts) + shift
-          p.dts += shift
+          if base is None:
+            base = p.dts
+          p.pts = (p.pts if p.pts is not None else p.dts) - base + shift
+          p.dts += shift - base
           end = max(end, p.pts + (p.duration or 0))
           p.time_base, p.stream = tb, ost
           o.mux(p)
@@ -341,9 +347,9 @@ def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
 
 def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, overlay: bool = True,
               hot: bool = False, clock_known: bool = True) -> list[Path]:
-  """Every five minutes in a row of the comma's own qcamera.ts -> qcamera/<start>_qcamera_5minute.ts (MPEG-TS joins
-  end to end). The minute being written waits; when the route has ended (its newest minute untouched QCAM_DONE_S),
-  a shorter last one is made. openpilot's own files aren't touched."""
+  """Every five minutes in a row of the comma's own qcamera.ts -> qcamera/<start>_qcamera_5minute.mp4 (with the
+  overlay; without one, the minutes copied into the .mp4 as they are). The minute being written waits; when the
+  route has ended (its newest minute untouched QCAM_DONE_S), a shorter last one is made. openpilot's own files aren't touched."""
   now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
   if overlay and hot:
     return []  # drawing the overlay re-encodes: wait for the comma to cool
@@ -391,21 +397,37 @@ def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, o
         start = first.stat().st_mtime - 60  # the file is written to the end of its minute
       except OSError:
         continue
-      out = _unique(out_dir / f"{stamp(start)}_qcamera_5minute.ts")
+      out = _unique(out_dir / f"{stamp(start)}_qcamera_5minute.mp4")
       tmp = out.with_name(out.name + '.part')
       try:
         if not (overlay and _qcam_overlay(g, out)):  # openpilot's data drawn on (qcam_overlay.py), else plain
-          with open(tmp, 'wb') as f:
-            for _, q in g:
-              with open(q, 'rb') as src:
-                shutil.copyfileobj(src, f, 1 << 20)
-          os.replace(tmp, out)
-      except OSError as e:  # openpilot deleted a segment meanwhile, or the card dropped out
+          join_mp4([q for _, q in g], out)
+      except Exception as e:  # openpilot deleted a segment meanwhile, or the card dropped out
         cloudlog.warning(f"dashcam: {out.name} not made: {e}")
         tmp.unlink(missing_ok=True)
         continue
       _add_to_list(out_dir / JOINED, [f"{route}--{n}" for n, _ in g])
       made.append(out)
+  return made
+
+
+def qcam_ts_to_mp4(root: Path) -> list[Path]:
+  """qcamera videos made as .ts before (Google Drive can't play those): copied into an .mp4 of the same name, the .ts
+  removed. No re-encoding, a few seconds each. The .mp4 is then uploaded like a new one."""
+  q = root / QCAM
+  made = []
+  for ts in sorted(q.glob('*.ts')) if q.is_dir() else []:
+    if not QCAM_TS_RE.match(ts.name):
+      continue
+    out = ts.with_suffix('.mp4')
+    try:
+      if not out.exists():
+        join_mp4([ts], out)
+      ts.unlink()
+      made.append(out)
+    except Exception as e:
+      cloudlog.warning(f"dashcam: {ts.name} not made into an .mp4: {e}")
+      out.with_name(out.name + '.part').unlink(missing_ok=True)
   return made
 
 
@@ -418,7 +440,7 @@ def waiting_uploads(root: Path) -> list[Path]:
   q = root / QCAM
   if q.is_dir():
     done = _read_list(q / UPLOADED)
-    out += [p for p in sorted(q.glob('*.ts')) if QCAM_RE.match(p.name) and p.name not in done]
+    out += [p for p in sorted(q.glob('*.mp4')) if QCAM_RE.match(p.name) and p.name not in done]
   return sorted(out, key=lambda p: p.name)
 
 
@@ -480,6 +502,7 @@ def process(root: Path, offset: float | None, final: bool = False, online: bool 
     made = 0 if (hot and not final) else len(convert(root, offset, final))
     join_ready(root, final)
     if root == roots()[0]:  # the comma's own qcamera: into one place only (the card if there is one)
+      qcam_ts_to_mp4(root)
       qcam_join(root, hot=hot and not final, clock_known=offset is not None or final)
     sent = upload_waiting(root) if (online and configured) else None
     return made, sent

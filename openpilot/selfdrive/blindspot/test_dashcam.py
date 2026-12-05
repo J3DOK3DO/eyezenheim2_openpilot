@@ -163,11 +163,25 @@ def test_smalld_does_each_place_and_one_failing_doesnt_stop_the_other(tmp_path, 
   assert calls == [('card', True, True), ('internal', True, True)]
 
 
+def _frames(path):
+  import av
+  with av.open(str(path)) as c:
+    assert c.format.name.startswith('mov')
+    st = c.streams.video[0]
+    pts = [p.pts for p in c.demux(st) if p.pts is not None]
+    assert min(pts) * st.time_base < 0.2 and len(set(pts)) == len(pts)  # starts at the start, no overlapping minutes
+    return len(pts)
+
+
 def _qseg(realdata, route, n, mtime, data=None):
   d = realdata / f"{route}--{n}"
   d.mkdir(parents=True, exist_ok=True)
   q = d / 'qcamera.ts'
-  q.write_bytes(data or f"[{route}{n}]".encode())
+  if data is None:
+    from openpilot.selfdrive.blindspot.test_qcam_overlay import _qcam
+    _qcam(q, frames=10, w=64, h=48)  # a real MPEG-TS video, like openpilot's
+  else:
+    q.write_bytes(data)
   import os
   os.utime(q, (mtime, mtime))
   return q
@@ -182,15 +196,15 @@ def test_qcamera_five_minutes_joined_uploaded_and_kept(tmp_path):
     _qseg(realdata, '0000008f--9a85', n, T0 + 60 * (n + 1))  # minute n written to its end
   now = T0 + 60 * 7 + 5  # minute 6 still being written
   made = dashcam.qcam_join(root, realdata, now=now, overlay=False)
-  assert [p.name for p in made] == [f"{dashcam.stamp(T0)}_qcamera_5minute.ts"]
-  assert made[0].read_bytes() == b''.join(f"[0000008f--9a85{n}]".encode() for n in range(5))  # MPEG-TS joins end to end
+  assert [p.name for p in made] == [f"{dashcam.stamp(T0)}_qcamera_5minute.mp4"]
+  assert _frames(made[0]) == 50  # the five minutes one after another, in an .mp4 (Google Drive plays it)
   assert dashcam.qcam_join(root, realdata, now=now, overlay=False) == []  # each minute once; 5 waits for its group
   later = dashcam.qcam_join(root, realdata, now=now + 600, overlay=False)  # the drive ended: the shorter last one
-  assert [p.read_bytes() for p in later] == [b"[0000008f--9a855][0000008f--9a856]"]
+  assert [_frames(p) for p in later] == [20]
   sent = []
   assert dashcam.upload_waiting(root, run=lambda cmd: sent.append(cmd[3]) or 0) == 2
-  assert sent[0] == f"gdrive:Comma-Dashcam/qcamera/{dashcam.stamp(T0)}_qcamera_5minute.ts"
-  assert len(list((root / 'qcamera').glob('*.ts'))) == 2  # kept on the card
+  assert sent[0] == f"gdrive:Comma-Dashcam/qcamera/{dashcam.stamp(T0)}_qcamera_5minute.mp4"
+  assert len(list((root / 'qcamera').glob('*.mp4'))) == 2  # kept on the card
   assert dashcam.upload_waiting(root, run=lambda cmd: 0) is None  # and each sent once
   assert (realdata / '0000008f--9a85--0' / 'qcamera.ts').exists()  # openpilot's own untouched
 
@@ -224,3 +238,15 @@ def test_old_mount_folder_removed_only_when_empty(tmp_path, monkeypatch):
   dashcam.storage.drop_old_mount(empty)
   dashcam.storage.drop_old_mount(full)
   assert not empty.exists() and (full / 'HD').exists()
+
+
+def test_old_qcamera_ts_made_into_mp4_and_sent_again(tmp_path):
+  from openpilot.selfdrive.blindspot.test_qcam_overlay import _qcam
+  root = tmp_path / 'card'
+  (root / 'qcamera').mkdir(parents=True)
+  old = _qcam(root / 'qcamera' / '2026-01-02_03-04-05_qcamera_5minute.ts', frames=10, w=64, h=48)
+  (root / 'qcamera' / '.uploaded').write_text(old.name + '\n')  # the .ts went up already, but Drive can't play it
+  made = dashcam.qcam_ts_to_mp4(root)
+  assert [p.name for p in made] == ['2026-01-02_03-04-05_qcamera_5minute.mp4'] and _frames(made[0]) == 10
+  assert not old.exists()
+  assert dashcam.waiting_uploads(root) == made

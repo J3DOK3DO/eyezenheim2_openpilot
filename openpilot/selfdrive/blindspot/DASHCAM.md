@@ -11,7 +11,7 @@ On the USB card's top level (without a card: /data/media/0/dashcam on the comma)
 HD/Front/2026-12-04_08-39-39_front.mp4              each minute in HD (the camera's own JPEGs, in an .mp4)
 LowRes/Front/2026-12-04_08-39-39_front.mp4          the same minute small: 480x270, 15 fps, H.264
 Upload/Front/2026-12-04_08-39-39_front_5minute.mp4  five LowRes minutes joined
-qcamera/2026-12-04_08-39-39_qcamera_5minute.ts      five minutes of the comma's own road camera, joined
+qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4     five minutes of the comma's own road camera, joined
 ```
 
 The qcamera videos are openpilot's own small road-camera files (qcamera.ts, one per minute in /data/media/0/realdata),
@@ -37,7 +37,7 @@ Only the Upload and qcamera videos, nothing else:
 Comma-Dashcam/Front/2026-12-04_08-39-39_front_5minute.mp4
 Comma-Dashcam/Left/2026-12-04_08-39-39_left_5minute.mp4
 Comma-Dashcam/Right/2026-12-04_08-39-39_right_5minute.mp4
-Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.ts
+Comma-Dashcam/qcamera/2026-12-04_08-39-39_qcamera_5minute.mp4
 ```
 
 Each goes up as soon as it's made while the comma is online; made offline, it goes up once the internet is back.

@@ -261,13 +261,13 @@ def _alpha_regions(ov: Image.Image) -> list[tuple]:
 
 
 def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = False) -> bool:
-  """qcamera.ts files (with their segment's Track, or None) -> one video with the overlay, as MPEG-TS. The picture
+  """qcamera.ts files (with their segment's Track, or None) -> one video with the overlay, as an .mp4 (plays on Google Drive). The picture
   is blended with numpy and only where something is drawn; the header and panel are redrawn only when they change."""
   import numpy as np
   from openpilot.selfdrive.blindspot import small
   av = small._av()
   tmp = out.with_name(out.name + '.part')
-  o = av.open(str(tmp), 'w', format='mpegts')
+  o = av.open(str(tmp), 'w', format='mp4', options={'movflags': '+faststart'})
   stream = None
   canvas = None
   n_out = 0
