@@ -87,16 +87,19 @@ def _pts(t0: float, n: int, fps: float) -> int:
   return int((t0 + n / fps) * FPS + 1e-6)
 
 
-def encode(segs: list[Path], out: Path) -> bool:
+def encode(segs: list[Path], out: Path, sound: bytes | None = None) -> bool:
   """The 1-minute MJPEG files, in order, as one small H.264 mp4. Timed by each file's own frame rate, so it plays at
-  real speed. Written as .part and renamed when done: a power cut never leaves a half file that looks finished."""
+  real speed. sound: the mic's, from the first file's start (audio.py), as an AAC track. Written as .part and
+  renamed when done: a power cut never leaves a half file that looks finished."""
   av = _av()
   from PIL import Image
+  from openpilot.selfdrive.blindspot import audio
   tmp = out.with_name(out.name + '.part')
   container = av.open(str(tmp), 'w', format='mp4', options={'movflags': 'frag_keyframe+empty_moov+default_base_moof'})
   stream = None
   size = None
   last_pts = -1
+  snd = None
   t0 = 0.0  # this file's start, in seconds of the small video
   try:
     for seg in segs:
@@ -114,6 +117,7 @@ def encode(segs: list[Path], out: Path) -> bool:
         stream.pix_fmt = 'yuv420p'
         stream.codec_context.gop_size = GOP
         stream.codec_context.thread_count = 1
+        snd = audio.Sound(av, container, sound) if sound else None  # added before anything's written
       n = -1
       for n, jpg in enumerate(frames):
         pts = _pts(t0, n, fps)
@@ -132,10 +136,14 @@ def encode(segs: list[Path], out: Path) -> bool:
         frame.time_base = TIME_BASE  # not the stream's: the mp4 muxer changes that once it starts
         last_pts = pts
         container.mux(stream.encode(frame))
+        if snd:
+          snd.until(float(pts * TIME_BASE))
       t0 += (n + 1) / fps
     if stream is None:
       return False
     container.mux(stream.encode(None))
+    if snd:
+      snd.close(t0)
   finally:
     container.close()
   if stream is None:

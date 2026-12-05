@@ -63,6 +63,16 @@ comma is above 80 °C.
 |---|---|---|
 | **google drive** (`BlindspotSmall`) | makes the LowRes and Upload videos, uploads the Upload ones | on |
 | **BlindspotCam** | the camera feature itself; nothing records without it | off |
+| **dashcam mic** (`BlindspotMic`) | a separate USB mic's sound on the front camera's videos | on |
+
+## The mic
+
+Plug a USB mic (a USB-C lav mic is fine) into the hub. While the dashcam records, it records the mic's sound (16 kHz
+mono) and adds it to the front camera's videos as an AAC track: HD, LowRes, and so the Upload videos in Google Drive.
+The picture isn't re-encoded; the sound costs about 1% of one core and ~0.25 MB a minute. A camera's own mic is never
+used: taking a webcam's sound made its video drop. While a drive is being recorded the sound sits in a hidden
+HD/Front/.mic_... file, deleted once its minutes are made. audio.py. In California, recording a conversation
+generally needs everyone's consent: tell passengers, or turn the setting off.
 
 ## Setting it up (someone new to this fork)
 
@@ -86,6 +96,8 @@ pgrep -af smalld                                                    # the worker
 ls /data/media/0/dashcam_card/Upload/*/ 2>/dev/null | tail        # Upload videos made (card)
 cat /data/media/0/dashcam_card/Upload/*/.uploaded 2>/dev/null     # and which went up
 /data/rclone/rclone about gdrive: --config /data/rclone/rclone.conf # the right Google account
+arecord -l                                                          # the USB mic is seen (a "USB Audio" card)
+ls -la /data/media/0/dashcam_card/HD/Front/ | grep mic              # its sound being recorded (while driving)
 grep -h "dashcam" /data/log/swaglog* 2>/dev/null | tail -15 | cut -c1-400
 ```
 

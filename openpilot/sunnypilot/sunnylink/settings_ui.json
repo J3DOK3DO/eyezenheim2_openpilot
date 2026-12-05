@@ -2180,6 +2180,12 @@
               "description": "Uploads the dashcam's 5-minute low-res videos (480p, 15 fps, about 2 MB a minute per camera) to Google Drive, into Comma-Dashcam/Front, Left and Right, plus the comma's own road video with a telemetry overlay (speed, set speed, steering, gas, brake, acceleration, alerts) into Comma-Dashcam/qcamera, while the comma has internet (a phone hotspot too). On the card: HD (1-minute HD videos), LowRes (the same minutes, small), Upload (the 5-minute videos) and qcamera (the overlay videos). The HD videos stay on the card and are never uploaded. Needs rclone set up (see the dashcam README)."
             },
             {
+              "key": "BlindspotMic",
+              "widget": "toggle",
+              "title": "Dashcam Mic",
+              "description": "Records the cabin's sound from a separate USB mic on the hub (a USB-C mic) onto the front camera's videos: the HD and low-res minutes and the 5-minute Google Drive uploads. A camera's own mic is never used (it starves that camera's video). Needs a recording camera. In California, recording a conversation generally needs everyone's consent: tell passengers, or turn this off."
+            },
+            {
               "key": "BlindspotCamView",
               "widget": "multiple_button",
               "title": "Side View on Screen",

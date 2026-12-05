@@ -35,7 +35,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.blindspot import storage
+from openpilot.selfdrive.blindspot import audio, storage
 from openpilot.selfdrive.blindspot.avi import read_avi
 
 INTERNAL_ROOT = storage.INTERNAL_DIR  # /data/media/0/dashcam
@@ -51,6 +51,7 @@ CAM_DIRS = {'front': 'Front', 'left': 'Left', 'right': 'Right', 'rear': 'Rear'}
 REMOTE_FOLDER = 'Comma-Dashcam'
 CHUNK = 5  # minutes per Upload video
 GAP_S = 90.0  # minutes further apart than this aren't joined (a stop, a restart): the Upload video ends there
+MINUTE_MAX_S = 65.0  # the sound taken for a minute: its video is 60 s (cut to the picture's length)
 ACTIVE_S = 20.0  # a working file written to this recently is still being recorded
 LOCK_PATH = '/dev/shm/dashcam.lock'
 CLOCK_PATH = '/dev/shm/dashcam_clock.json'  # {'boot': ..., 'offset': wall - monotonic}, from smalld.py
@@ -162,9 +163,10 @@ def _av():
   return small._av()
 
 
-def hd_mp4(avi: Path, out: Path) -> None:
+def hd_mp4(avi: Path, out: Path, sound: bytes | None = None) -> None:
   """The camera's JPEGs, as they are, in an .mp4 (plays in more players than .avi). Read straight from the file,
-  so a minute cut off by a power loss (no index) converts too."""
+  so a minute cut off by a power loss (no index) converts too. sound: the mic's for this minute (audio.py)."""
+  from openpilot.selfdrive.blindspot import audio
   av = _av()
   (w, h, fps), frames = read_avi(avi)
   tmp = out.with_name(out.name + '.part')
@@ -173,42 +175,64 @@ def hd_mp4(avi: Path, out: Path) -> None:
   try:
     s = c.add_stream('mjpeg', rate=max(1, round(fps)))
     s.width, s.height, s.pix_fmt, s.time_base = w, h, 'yuvj420p', tb
+    snd = audio.Sound(av, c, sound) if sound else None
+    n = -1
     for n, jpg in enumerate(frames):
       p = av.Packet(jpg)
       p.pts = p.dts = round(n * 1000 / fps)
       p.time_base, p.stream, p.is_keyframe = tb, s, True
       c.mux(p)
+      if snd:
+        snd.until(n / fps)
+    if snd:
+      snd.close((n + 1) / fps)
   finally:
     c.close()
   os.replace(tmp, out)
 
 
 def join_mp4(parts: list[Path], out: Path) -> None:
-  """Videos (LowRes .mp4 minutes, or openpilot's qcamera.ts) one after another in one .mp4, without re-encoding."""
+  """Videos (LowRes .mp4 minutes, or openpilot's qcamera.ts) one after another in one .mp4, without re-encoding.
+  Their sound too, when the first has a track (a minute without one is silent)."""
   av = _av()
   tmp = out.with_name(out.name + '.part')
   o = av.open(str(tmp), 'w', format='mp4', options=dict(MP4_OPTIONS))
   try:
-    ost = None
-    shift = 0  # in the output stream's time base
+    ov = oa = None
+    shift = 0.0  # seconds: where this part starts in the joined video
+    last_a = None  # the sound's last dts written (in its time base): never backwards
     for part in parts:
       with av.open(str(part)) as i:
-        ist = i.streams.video[0]
-        if ost is None:
-          ost = o.add_stream_from_template(ist)
-          ost.time_base = ist.time_base
-        tb = ist.time_base
-        end = 0
-        base = None  # each part from 0 (an .ts starts its clock wherever the camera was)
-        for p in i.demux(ist):
+        iv = i.streams.video[0]
+        base = next((p.dts for p in i.demux(iv) if p.dts is not None), None)  # each part from 0: an .ts starts its
+        if base is None:                                                      # clock wherever the camera was
+          continue
+      with av.open(str(part)) as i:
+        iv = i.streams.video[0]
+        ia = i.streams.audio[0] if i.streams.audio else None
+        if ov is None:
+          ov = o.add_stream_from_template(iv)
+          ov.time_base = iv.time_base
+          if ia is not None:
+            oa = o.add_stream_from_template(ia)
+            oa.time_base = ia.time_base
+        base_s = float(base * iv.time_base)
+        end = shift
+        for p in i.demux(*([iv] + ([ia] if ia is not None and oa is not None else []))):
           if p.dts is None:
             continue
-          if base is None:
-            base = p.dts
-          p.pts = (p.pts if p.pts is not None else p.dts) - base + shift
-          p.dts += shift - base
-          end = max(end, p.pts + (p.duration or 0))
-          p.time_base, p.stream = tb, ost
+          tb = p.stream.time_base
+          off = round((shift - base_s) / tb)
+          pts = (p.pts if p.pts is not None else p.dts) + off
+          dts = p.dts + off
+          if p.stream.type == 'video':
+            end = max(end, float((pts + (p.duration or 0)) * tb))
+            p.pts, p.dts, p.time_base, p.stream = pts, dts, tb, ov
+          else:
+            if last_a is not None and dts <= last_a:
+              continue  # the sound runs a hair past the picture: the overlap dropped
+            last_a = dts
+            p.pts, p.dts, p.time_base, p.stream = pts, dts, tb, oa
           o.mux(p)
         shift = end
   finally:
@@ -226,7 +250,8 @@ def _unique(path: Path) -> Path:
   return path
 
 
-def convert(root: Path, offset: float | None, final: bool = False, now: float | None = None, encode=None) -> list[Path]:
+def convert(root: Path, offset: float | None, final: bool = False, now: float | None = None, encode=None,
+            mic: bool = True) -> list[Path]:
   """Finished working files -> HD and LowRes minutes. The one still being written (and, before the time is known,
   this boot's) wait. Returns the LowRes minutes made."""
   from openpilot.selfdrive.blindspot import small
@@ -247,24 +272,38 @@ def convert(root: Path, offset: float | None, final: bool = False, now: float | 
       if start is None:
         continue
       cam = m.group(1)
+      sound = _sound(d, m, mic) if cam == 'front' else None
       name = f"{stamp(start)}_{cam}.mp4"
       low = _unique(root / LOWRES / d.name / name)
       hd = _unique(d / name)
       low.parent.mkdir(parents=True, exist_ok=True)
       try:
-        if encode([work], low):
+        if encode([work], low, sound=sound):
           made.append(low)
       except Exception as e:
         cloudlog.warning(f"dashcam: {name}: low-res not made: {e}")
         low.with_name(low.name + '.part').unlink(missing_ok=True)
       try:
-        hd_mp4(work, hd)
+        hd_mp4(work, hd, sound)
         work.unlink()
       except Exception as e:  # no PyAV, or a file too broken: keep the camera's own .avi, under its real name
         cloudlog.warning(f"dashcam: {name}: kept as .avi ({e})")
         hd.with_name(hd.name + '.part').unlink(missing_ok=True)
         os.replace(work, _unique(hd.with_suffix('.avi')))
+    if mic:
+      audio.done_with(d, now)
   return made
+
+
+def _sound(d: Path, m: re.Match, mic: bool) -> bytes | None:
+  """The front minute's stretch of the mic's recording (audio.py), or None."""
+  if not mic:
+    return None
+  _, boot, mono_ms, _ = m.groups()
+  try:
+    return audio.pcm(d, boot, int(mono_ms) / 1000, MINUTE_MAX_S)
+  except OSError:
+    return None
 
 
 def _read_list(p: Path) -> set[str]:

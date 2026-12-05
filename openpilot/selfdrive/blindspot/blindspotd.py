@@ -30,7 +30,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.blindspot import storage
 from openpilot.selfdrive.blindspot.avi import MjpegAviWriter
 from openpilot.selfdrive.blindspot import cameras
-from openpilot.selfdrive.blindspot import dashcam, ptz, resets, restart
+from openpilot.selfdrive.blindspot import audio, dashcam, ptz, resets, restart
 from openpilot.tools.blindspot.uvc_grab import (SAFE_PACKET, Camera, FrameAssembler, ensure_dht, find_uvc_cameras, packet_cap,
                                                 write_status)
 
@@ -419,6 +419,9 @@ def main():
   flashing = False  # the high-beam stalk pulled (last STALK_STATUS seen)
   rear_until = 0.0  # the rear camera fills the screen until then
   sentry = params.get_bool("BlindspotCamSentry")
+  mic_on = params.get_bool(audio.PARAM)
+  mic = audio.Mic()
+  next_mic = 0.0
   next_ptz = 0.0
   follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
   follow = ptz.Follow()
@@ -475,6 +478,7 @@ def main():
         record = params.get_bool("BlindspotCamRecord")
         view = int(params.get("BlindspotCamView", return_default=True) or 0)
         sentry = params.get_bool("BlindspotCamSentry")
+        mic_on = params.get_bool(audio.PARAM)
         follow_mode = int(params.get(ptz.FOLLOW_PARAM, return_default=True) or 0)
         new_fmt = int(params.get("BlindspotCamFormat", return_default=True) or 0)
         if new_fmt != fmt:
@@ -596,6 +600,11 @@ def main():
         took = sweep.tap(ptz.mover(slots))
         if took is not None:
           cloudlog.info(f"blindspotd: distance button: camera tilted to {took} deg")
+      # the cabin's sound from a separate USB mic while recording, for the front camera's videos (audio.py)
+      if now >= next_mic:
+        next_mic = now + 1.0
+        mic_dir = out_dir / dashcam.HD / dashcam.cam_dir('front') if (rec_dir is not None and fmt == VIDEO) else None
+        mic.update(mic_dir, mic_on, [sl.port for sl in slots.values()], dashcam.boot_id(), now)
       if now >= next_full:
         next_full = now + FULL_CHECK_EVERY
         full = record and storage.is_full(out_dir, on_card)
@@ -762,6 +771,7 @@ def main():
   except KeyboardInterrupt:
     outcome = 'done'
   finally:
+    mic.close()
     for sl in slots.values():
       sl.close_cam()
     usb_stop.set()

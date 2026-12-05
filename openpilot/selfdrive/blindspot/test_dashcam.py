@@ -54,7 +54,7 @@ def test_the_minute_being_recorded_waits(tmp_path):
   works = _record(tmp_path, 'front', 2, real=False)
   enc = []
   now = time.time() + 1  # noqa: TID251  (file times are wall clock)
-  made = dashcam.convert(tmp_path, T0 - 1000.0, now=now, encode=lambda s, o: enc.append(o) or False)
+  made = dashcam.convert(tmp_path, T0 - 1000.0, now=now, encode=lambda s, o, **k: enc.append(o) or False)
   assert made == [] and enc == []  # written a moment ago: still being recorded
   assert all(w.exists() for w in works)
 

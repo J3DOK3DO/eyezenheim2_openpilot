@@ -171,6 +171,12 @@ class DeveloperLayoutMici(NavScroller):
                                                      "video with a telemetry overlay (speed, steering, gas, brake, " +
                                                      "alerts) in qcamera, while the comma has internet, a phone " +
                                                      "hotspot too. HD stays on the card. Needs rclone.")
+    self._mic_toggle = BigParamControl("dashcam mic", "BlindspotMic",
+                                       description="Records the cabin's sound from a separate USB mic on the hub " +
+                                                   "onto the front camera's videos (HD, low-res and the Google " +
+                                                   "Drive uploads). A camera's own mic is never used. In " +
+                                                   "California, tell passengers: recording a conversation " +
+                                                   "needs everyone's consent.")
     self._lane_centering_toggle = BigParamControl("SPLC (StarPilot Lane Centering)", "LaneCentering",
                                                   toggle_callback=self._update_lane_centering_settings_enabled,
                                                   description="Experimentally bias the model command toward the detected lane center. Requires two " +
@@ -215,6 +221,7 @@ class DeveloperLayoutMici(NavScroller):
       self._potholes_toggle,
       self._share_potholes_toggle,
       self._small_toggle,
+      self._mic_toggle,
       self._cam_follow_toggle,
       self._lane_centering_toggle,
       self._lane_centering_pause_toggle,
@@ -243,6 +250,7 @@ class DeveloperLayoutMici(NavScroller):
       ("RecordPotholes", self._potholes_toggle),
       ("SharePotholes", self._share_potholes_toggle),
       ("BlindspotSmall", self._small_toggle),
+      ("BlindspotMic", self._mic_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
     release_blocked_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle, self._navigation_toggle)
