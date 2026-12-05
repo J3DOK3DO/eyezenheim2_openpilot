@@ -167,8 +167,10 @@ class DeveloperLayoutMici(NavScroller):
                                                               "both: the blinker while it's on, else the steering.")
     self._small_toggle = BigParamControl("google drive", "BlindspotSmall",
                                          description="Uploads 5-minute low-res dashcam videos to Google Drive " +
-                                                     "(Comma-Dashcam/Front, Left, Right) while the comma has " +
-                                                     "internet, a phone hotspot too. HD stays on the card. Needs rclone.")
+                                                     "(Comma-Dashcam/Front, Left, Right), plus the comma's road " +
+                                                     "video with a telemetry overlay (speed, steering, gas, brake, " +
+                                                     "alerts) in qcamera, while the comma has internet, a phone " +
+                                                     "hotspot too. HD stays on the card. Needs rclone.")
     self._lane_centering_toggle = BigParamControl("SPLC (StarPilot Lane Centering)", "LaneCentering",
                                                   toggle_callback=self._update_lane_centering_settings_enabled,
                                                   description="Experimentally bias the model command toward the detected lane center. Requires two " +

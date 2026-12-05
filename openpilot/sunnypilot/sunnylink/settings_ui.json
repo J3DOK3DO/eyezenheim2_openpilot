@@ -2177,7 +2177,7 @@
               "key": "BlindspotSmall",
               "widget": "toggle",
               "title": "Google Drive",
-              "description": "Uploads the dashcam's 5-minute low-res videos (480p, 15 fps, about 2 MB a minute per camera) to Google Drive, into Comma-Dashcam/Front, Left and Right, while the comma has internet (a phone hotspot too). On the card: HD (1-minute HD videos), LowRes (the same minutes, small) and Upload (the 5-minute videos). The HD videos stay on the card and are never uploaded. Needs rclone set up (see the dashcam README)."
+              "description": "Uploads the dashcam's 5-minute low-res videos (480p, 15 fps, about 2 MB a minute per camera) to Google Drive, into Comma-Dashcam/Front, Left and Right, plus the comma's own road video with a telemetry overlay (speed, set speed, steering, gas, brake, acceleration, alerts) into Comma-Dashcam/qcamera, while the comma has internet (a phone hotspot too). On the card: HD (1-minute HD videos), LowRes (the same minutes, small), Upload (the 5-minute videos) and qcamera (the overlay videos). The HD videos stay on the card and are never uploaded. Needs rclone set up (see the dashcam README)."
             },
             {
               "key": "BlindspotCamView",
