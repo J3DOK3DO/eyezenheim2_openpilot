@@ -24,6 +24,7 @@ SAMPLE_BYTES = 2
 BIT_RATE = 32000  # AAC: ~0.25 MB a minute
 SYS_SOUND = Path('/sys/class/sound')
 MIC_RE = re.compile(r'^\.mic_([0-9a-f]{8})_(\d+)\.raw$')
+STATUS_PATH = '/dev/shm/dashcam_mic.json'  # there while the mic records: the screen's mic icon (net_badge.py)
 
 
 # ---------------------------------------------------------------- which mic
@@ -119,10 +120,25 @@ class Mic:
   def recording(self) -> bool:
     return self.proc is not None and self.proc.poll() is None
 
+  def show(self, path: str = STATUS_PATH) -> None:
+    """Tell the screen whether the mic is recording (a file in /dev/shm, written only when that changes)."""
+    on = self.recording
+    if on == getattr(self, '_shown', None):
+      return
+    self._shown = on
+    try:
+      if on:
+        Path(path).write_text(f'{{"pid": {os.getpid()}}}')
+      else:
+        os.unlink(path)
+    except OSError:
+      pass
+
   def close(self) -> None:
     stop(self.proc)
     self.proc = None
     self.dir = None
+    self.show()
 
 
 # ---------------------------------------------------------------- onto the videos

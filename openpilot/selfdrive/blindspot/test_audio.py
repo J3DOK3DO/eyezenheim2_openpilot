@@ -1,3 +1,4 @@
+import json
 import os
 import time
 
@@ -117,3 +118,29 @@ def test_mic_file_kept_while_a_minute_still_needs_it(tmp_path):
   assert audio.done_with(front, now) == []
   works[0].unlink()
   assert audio.done_with(front, now) == [p]
+
+
+def test_screen_told_while_the_mic_records(tmp_path, monkeypatch):
+  path = str(tmp_path / 'mic.json')
+  m = audio.Mic(find=dict)
+  monkeypatch.setattr(audio.Mic, 'recording', property(lambda self: self.proc is not None))
+  m.show(path)
+  assert not os.path.exists(path)
+  m.proc = object()
+  m.show(path)
+  assert json.loads(open(path).read())['pid'] == os.getpid()
+  m.proc = None
+  m.show(path)
+  assert not os.path.exists(path)
+
+
+def test_screen_told_while_a_video_goes_up(tmp_path, monkeypatch):
+  path = str(tmp_path / 'up.json')
+  monkeypatch.setattr(dashcam, 'UPLOADING_PATH', path)
+  root = tmp_path / 'card'
+  (root / 'Upload' / 'Front').mkdir(parents=True)
+  (root / 'Upload' / 'Front' / '2026-01-02_03-04-05_front_5minute.mp4').write_bytes(b'x')
+  seen = []
+  dashcam.upload_waiting(root, run=lambda cmd: seen.append(json.loads(open(path).read())['file']) or 0)
+  assert seen == ['2026-01-02_03-04-05_front_5minute.mp4']
+  assert not os.path.exists(path)  # done: the icon goes away
