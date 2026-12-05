@@ -4,7 +4,7 @@ for Google Drive). Google Drive plays these in the browser (it can't play the HD
 
 - made at low priority, one thread, not while the comma is hot (HOT_C)
 - needs PyAV with libx264: openpilot's Python doesn't have it on the comma four, so once:
-    python -m pip install --target /data/blindspot/pylib av
+    python -m pip install --target /data/dashcam/pylib av
 """
 import os
 import sys
@@ -12,7 +12,7 @@ from fractions import Fraction
 from io import BytesIO
 from pathlib import Path
 
-from openpilot.selfdrive.blindspot import upload
+from openpilot.selfdrive.blindspot import storage, upload
 from openpilot.selfdrive.blindspot.avi import read_avi
 
 PARAM = "BlindspotSmall"
@@ -22,7 +22,7 @@ CODEC_OPTIONS = {'preset': 'superfast', 'crf': '30', 'maxrate': '250k', 'bufsize
 GOP = 2 * FPS
 TIME_BASE = Fraction(1, FPS)
 HOT_C = 80.0  # comma above this (deviceState.maxTempC): no new low-res videos until it cools (the drive's end is made anyway)
-PYLIB = Path('/data/blindspot/pylib')  # PyAV installed here if openpilot's Python doesn't have it
+PYLIB = storage.DATA_DIR / 'pylib'  # PyAV installed here if openpilot's Python doesn't have it
 
 
 def enabled() -> bool:
@@ -35,10 +35,11 @@ def enabled() -> bool:
 
 def _av():
   """PyAV: openpilot's own if it has it, else the copy installed into PYLIB (`python -m pip install --target
-  /data/blindspot/pylib av`: /data survives comma updates, the system's Python folders don't)."""
+  /data/dashcam/pylib av`: /data survives comma updates, the system's Python folders don't)."""
   try:
     import av
   except ImportError:
+    storage.move_old_data()  # an install from before the rename, in /data/blindspot/pylib
     if str(PYLIB) not in sys.path:
       sys.path.append(str(PYLIB))
     import av

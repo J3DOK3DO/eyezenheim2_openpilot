@@ -1,12 +1,12 @@
 """People (and bikes) in a camera's picture, for a "Pedestrian." warning at crossings: step 1, on recorded video.
 
 A small detector, YOLOX-Nano (Apache 2.0, Megvii; 3.6 MB, 416x416, COCO classes), run with onnxruntime on the comma's
-CPU a few times a second. It isn't in the repo (models are git LFS here): `setup` downloads it to /data/blindspot.
+CPU a few times a second. It isn't in the repo (models are git LFS here): `setup` downloads it to /data/dashcam.
 
 On the comma:
   pip install onnxruntime                                    (once)
   python -m openpilot.selfdrive.blindspot.pedestrians setup  (once: downloads the model)
-  python -m openpilot.selfdrive.blindspot.pedestrians scan /data/media/0/blindspot_card/HD/Front/2026-12-04_08-39-39_front.mp4
+  python -m openpilot.selfdrive.blindspot.pedestrians scan /data/media/0/dashcam_card/HD/Front/2026-12-04_08-39-39_front.mp4
 
 `scan` checks two frames a second and prints when people or bikes are in view, saves a picture of each moment with
 boxes drawn (next to the video, in pedestrians/), and how long a frame took, to tune it before it warns live.
@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 MODEL_URL = 'https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx'
-MODEL_PATH = Path('/data/blindspot/yolox_nano.onnx')
+MODEL_PATH = Path('/data/dashcam/yolox_nano.onnx')
 SIZE = 416
 CLASSES = {0: 'person', 1: 'bicycle', 3: 'motorcycle'}  # COCO ids worth a warning at a crossing
 MIN_SCORE = 0.35

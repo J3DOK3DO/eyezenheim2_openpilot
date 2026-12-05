@@ -6,7 +6,7 @@ Recordings are video by default (BlindspotCamFormat 0: the camera's JPEGs stored
 biggest of 1920x1080 (~9 GB/hour), 1280x720 (~4 GB/hour) and 640x480 (~1.3 GB/hour) the camera offers), a minute at a
 time, or 2 JPEG frames a second for detector tests (format 1, ~200 MB/hour, in Frames/<Camera>/).
 They go to a USB card or flash drive on the hub when one is plugged in (FAT32 or ext4; the AGNOS kernel has no exFAT),
-mounted at /data/media/0/blindspot_card, kept until the card is 90% full; without one, to /data/media/0/dashcam (down
+mounted at /data/media/0/dashcam_card, kept until the card is 90% full; without one, to /data/media/0/dashcam (down
 to 15 GB free). The oldest minutes go first. The folders (dashcam.py; more in DASHCAM.md):
 
 ```
@@ -64,7 +64,7 @@ Only the 5-minute Upload videos go up, into Comma-Dashcam/Front, Left and Right
 the comma has internet (a phone hotspot too); made offline too, and uploaded once it's back. Google Drive plays them in
 the browser; a free 15 GB Drive holds ~40 hours of them. Made at low priority, not while the comma is above 80 °C. On by
 default ("google drive", BlindspotSmall); nothing goes up until rclone is set up. Needs PyAV with libx264, installed
-once on the comma: `python -m pip install --target /data/blindspot/pylib av`. More, with checks: DASHCAM.md.
+once on the comma: `python -m pip install --target /data/dashcam/pylib av`. More, with checks: DASHCAM.md.
 
 Set up once:
 1. Make your own Google client ID (rclone's shared one is being retired in 2026; about 10 minutes), following

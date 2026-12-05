@@ -11,7 +11,10 @@ import subprocess
 from pathlib import Path
 
 INTERNAL_DIR = Path('/data/media/0/dashcam')
-MOUNT_POINT = Path('/data/media/0/blindspot_card')
+MOUNT_POINT = Path('/data/media/0/dashcam_card')
+OLD_MOUNT_POINT = Path('/data/media/0/blindspot_card')  # where the card was mounted before the rename
+DATA_DIR = Path('/data/dashcam')  # the dashcam's own files outside the videos: PyAV (pylib), the restart note, models
+OLD_DATA_DIR = Path('/data/blindspot')  # its name before: moved over once (move_old_data)
 # the comma's own storage: the dashcam may use it down to this much free space (the oldest drives go first). It was a
 # 2 GB cap, which deleted a whole 45-minute three-camera drive (~15 GB) as soon as the next recording started.
 # Above openpilot's own deleter (which frees its drive logs below ~10% / 5 GB), so the two don't fight.
@@ -50,6 +53,42 @@ def _run(cmd: list[str]) -> bool:
     return False
 
 
+def move_old_data(old: Path = OLD_DATA_DIR, new: Path = DATA_DIR) -> bool:
+  """Move what's in the old folder (/data/blindspot) into the new one (/data/dashcam), once: PyAV stays installed
+  across the rename. Where both have something, the new one is kept. True if it moved anything."""
+  try:
+    if not old.is_dir():
+      return False
+    new.mkdir(parents=True, exist_ok=True)
+    moved = False
+    for p in list(old.iterdir()):
+      dest = new / p.name
+      if dest.exists():
+        if p.is_dir() and not p.is_symlink():
+          shutil.rmtree(p, ignore_errors=True)
+        else:
+          p.unlink(missing_ok=True)
+      else:
+        os.rename(p, dest)
+        moved = True
+    old.rmdir()
+    return moved
+  except OSError:
+    return False
+
+
+def drop_old_mount(old: Path = OLD_MOUNT_POINT) -> None:
+  """The card still mounted at its old spot (from before an update): unmounted there, the empty folder removed."""
+  if is_mounted(old):
+    os.sync()
+    _run(['sudo', '-n', 'umount', str(old)])
+  if not is_mounted(old):
+    try:
+      old.rmdir()  # only if empty: never deletes recordings
+    except OSError:
+      pass
+
+
 def is_mounted(mount_point: Path = MOUNT_POINT) -> bool:
   try:
     return any(line.split()[1] == str(mount_point) for line in Path('/proc/mounts').read_text().splitlines())
@@ -59,6 +98,8 @@ def is_mounted(mount_point: Path = MOUNT_POINT) -> bool:
 
 def mount_card(mount_point: Path = MOUNT_POINT) -> Path | None:
   """Mount the USB card if there is one and return where to record (its top level), else None."""
+  if mount_point == MOUNT_POINT:
+    drop_old_mount()
   if not is_mounted(mount_point):
     disks = usb_disks()
     if not disks:

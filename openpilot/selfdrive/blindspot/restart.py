@@ -2,7 +2,7 @@
 restart_via_manager). If the comma loses power or reboots in between (turning the car off right as the cameras
 dropped), the setting stayed off: no recording at all from then on, and it looked like the setting had reset itself.
 
-So the off-and-on leaves a note in /data (which outlives a reboot) and clears it once the setting is back on. The
+So the off-and-on leaves a note in /data/dashcam (which outlives a reboot) and clears it once the setting is back on. The
 manager checks for a note left over (restore(), from process_config.py) and turns the setting back on. Nothing
 heavy is imported here: the manager runs it every loop.
 """
@@ -10,7 +10,9 @@ import os
 import time
 from pathlib import Path
 
-NOTE = Path('/data/blindspot/restart_pending')
+from openpilot.selfdrive.blindspot import storage
+
+NOTE = storage.DATA_DIR / 'restart_pending'
 STALE_S = 15.0  # the off-and-on takes 4 s: a note older than this was cut short
 
 
@@ -24,6 +26,8 @@ def helper_code(off_s: float, note: Path = NOTE) -> str:
 
 def restore(params, note: Path = NOTE, now: float | None = None) -> bool:
   """A restart cut short (stale note): the camera setting back on. True if it did."""
+  if note == NOTE:
+    storage.move_old_data()  # /data/blindspot -> /data/dashcam once (the manager runs this first, at boot)
   try:
     age = (time.time() if now is None else now) - note.stat().st_mtime  # noqa: TID251  (file times are wall clock)
   except OSError:

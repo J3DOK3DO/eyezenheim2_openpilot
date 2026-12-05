@@ -74,7 +74,7 @@ Nothing of anyone else's (Google sign-in, Drive) is in the fork: your videos go 
    README.md, "Upload to Google Drive".
 3. **The video encoder (PyAV)**, which openpilot's Python doesn't have:
    ```
-   python -m pip install --target /data/blindspot/pylib av
+   python -m pip install --target /data/dashcam/pylib av
    ```
    In `/data`, so it survives comma updates but not a factory reset.
 4. **Reboot.** In developer settings, "google drive" says **ready** when everything's set.
@@ -83,8 +83,8 @@ Nothing of anyone else's (Google sign-in, Drive) is in the fork: your videos go 
 
 ```
 pgrep -af smalld                                                    # the worker is running
-ls /data/media/0/blindspot_card/Upload/*/ 2>/dev/null | tail        # Upload videos made (card)
-cat /data/media/0/blindspot_card/Upload/*/.uploaded 2>/dev/null     # and which went up
+ls /data/media/0/dashcam_card/Upload/*/ 2>/dev/null | tail        # Upload videos made (card)
+cat /data/media/0/dashcam_card/Upload/*/.uploaded 2>/dev/null     # and which went up
 /data/rclone/rclone about gdrive: --config /data/rclone/rclone.conf # the right Google account
 grep -h "dashcam" /data/log/swaglog* 2>/dev/null | tail -15 | cut -c1-400
 ```

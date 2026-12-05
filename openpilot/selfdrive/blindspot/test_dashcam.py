@@ -201,3 +201,26 @@ def test_qcamera_waits_for_the_real_time_after_a_reboot(tmp_path):
     _qseg(realdata, '000000a2--aa6c', n, T0 + 60 * (n + 1))
   assert dashcam.qcam_join(root, realdata, now=T0 + 900, overlay=False, clock_known=False) == []
   assert not (root / 'qcamera' / '.since').exists()  # not marked with a stale clock
+
+
+def test_old_data_folder_moved_over(tmp_path):
+  old, new = tmp_path / 'blindspot', tmp_path / 'dashcam'
+  (old / 'pylib' / 'av').mkdir(parents=True)
+  (old / 'restart_pending').touch()
+  (new / 'pylib').mkdir(parents=True)  # already made by a newer install: kept
+  (new / 'pylib' / 'newer').touch()
+  assert dashcam.storage.move_old_data(old, new)
+  assert not old.exists()
+  assert (new / 'restart_pending').exists()
+  assert (new / 'pylib' / 'newer').exists() and not (new / 'pylib' / 'av').exists()
+  assert not dashcam.storage.move_old_data(old, new)  # nothing left to move
+
+
+def test_old_mount_folder_removed_only_when_empty(tmp_path, monkeypatch):
+  monkeypatch.setattr(dashcam.storage, 'is_mounted', lambda p=None: False)
+  empty, full = tmp_path / 'empty', tmp_path / 'full'
+  empty.mkdir()
+  (full / 'HD').mkdir(parents=True)
+  dashcam.storage.drop_old_mount(empty)
+  dashcam.storage.drop_old_mount(full)
+  assert not empty.exists() and (full / 'HD').exists()
