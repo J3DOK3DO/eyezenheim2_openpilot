@@ -605,7 +605,6 @@ def main():
         next_mic = now + 1.0
         mic_dir = out_dir / dashcam.HD / dashcam.cam_dir('front') if (rec_dir is not None and fmt == VIDEO) else None
         mic.update(mic_dir, mic_on, [sl.port for sl in slots.values()], dashcam.boot_id(), now)
-        mic.show()
       if now >= next_full:
         next_full = now + FULL_CHECK_EVERY
         full = record and storage.is_full(out_dir, on_card)

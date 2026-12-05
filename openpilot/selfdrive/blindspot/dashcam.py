@@ -58,7 +58,6 @@ CLOCK_PATH = '/dev/shm/dashcam_clock.json'  # {'boot': ..., 'offset': wall - mon
 SYNCED_FLAG = Path('/run/systemd/timesync/synchronized')
 STATUS_PATH = '/dev/shm/blindspot_stitch.json'  # the screen's "Saving video" pill (blindspot_indicator.py)
 RUNNING_PATH = '/dev/shm/dashcam_finish.pid'
-UPLOADING_PATH = '/dev/shm/dashcam_uploading.json'  # while a video goes up to Google Drive: the screen's upload icon
 JOINED = '.joined'  # in Upload/<Camera>/: the LowRes minutes already in an Upload video
 UPLOADED = '.uploaded'  # in Upload/<Camera>/: the Upload videos already in Google Drive
 WORK_RE = re.compile(r'^\.rec_([a-z]+)_([0-9a-f]{8})_(\d+)_(\d+)\.avi$')
@@ -484,22 +483,6 @@ def waiting_uploads(root: Path) -> list[Path]:
   return sorted(out, key=lambda p: p.name)
 
 
-def _uploading(name: str | None, path: str = None) -> None:
-  """Tell the screen a video is going up (name), or that it's done (None)."""
-  path = path or UPLOADING_PATH
-  try:
-    if name is None:
-      os.unlink(path)
-      return
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, 'w') as f:
-      json.dump({'file': name, 'pid': os.getpid(), 'time': time.monotonic()}, f)
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, path)
-  except OSError:
-    pass
-
-
 def upload_waiting(root: Path, run=None) -> int | None:
   """Each Upload video not in Google Drive yet -> Comma-Dashcam/<Camera>/. Stops at the first failure (no internet
   after all). Returns how many went up (None: nothing waiting)."""
@@ -521,12 +504,7 @@ def upload_waiting(root: Path, run=None) -> int | None:
   for p in todo:
     dest = f"{upload.REMOTE}:{REMOTE_FOLDER}/{p.parent.name}/{p.name}"
     cmd = [str(upload.RCLONE), 'copyto', str(p), dest, '--contimeout', '15s', '--timeout', '60s'] + upload._rclone_opts(upload.CONFIG)
-    _uploading(p.name)
-    try:
-      failed = run(cmd)
-    finally:
-      _uploading(None)
-    if failed:
+    if run(cmd):
       break
     _add_to_list(p.parent / UPLOADED, [p.name])  # kept on the card too (deleted only when it fills up)
     done += 1

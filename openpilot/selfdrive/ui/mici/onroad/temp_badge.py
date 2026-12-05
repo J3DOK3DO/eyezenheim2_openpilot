@@ -24,10 +24,7 @@ def temp_color(temp_c: float) -> rl.Color:
 
 
 class TempBadge(Widget):
-  left: float | None = None  # where it starts, for the Wi-Fi and upload icons drawn left of it (net_badge.py)
-
   def _render(self, content: rl.Rectangle) -> None:
-    self.left = None
     sm = ui_state.sm
     if not sm.seen['deviceState']:
       return
@@ -41,7 +38,6 @@ class TempBadge(Widget):
     y = content.y + MARGIN
     # thermometer: a stem and a bulb, left of the number
     tx, stem_h = x - 16, TEXT_SIZE - 8
-    self.left = tx - 8
     rl.draw_rectangle_rounded(rl.Rectangle(tx - 3, y + 1, 6, stem_h), 1.0, 4, rl.Color(0, 0, 0, 150))
     rl.draw_rectangle_rounded(rl.Rectangle(tx - 2, y + 2, 4, stem_h - 1), 1.0, 4, color)
     rl.draw_circle(int(tx), int(y + stem_h + 3), 6, rl.Color(0, 0, 0, 150))
