@@ -193,3 +193,11 @@ def test_qcamera_five_minutes_joined_uploaded_and_kept(tmp_path):
   assert len(list((root / 'qcamera').glob('*.ts'))) == 2  # kept on the card
   assert dashcam.upload_waiting(root, run=lambda cmd: 0) is None  # and each sent once
   assert (realdata / '0000008f--9a85--0' / 'qcamera.ts').exists()  # openpilot's own untouched
+
+
+def test_qcamera_waits_for_the_real_time_after_a_reboot(tmp_path):
+  realdata, root = tmp_path / 'realdata', tmp_path / 'card'
+  for n in range(5):
+    _qseg(realdata, '000000a2--aa6c', n, T0 + 60 * (n + 1))
+  assert dashcam.qcam_join(root, realdata, now=T0 + 900, overlay=False, clock_known=False) == []
+  assert not (root / 'qcamera' / '.since').exists()  # not marked with a stale clock

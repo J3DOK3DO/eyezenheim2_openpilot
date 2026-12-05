@@ -23,7 +23,7 @@ FPS = 20
 PANEL_W = 300
 HEADER_H = 34
 MS_TO_MPH = 2.23694
-CODEC_OPTIONS = {'preset': 'superfast', 'crf': '26', 'maxrate': '600k', 'bufsize': '1200k'}
+CODEC_OPTIONS = {'preset': 'ultrafast', 'crf': '26', 'maxrate': '700k', 'bufsize': '1400k'}  # ultrafast: the encode is most of the work
 WHITE, GREY, BLUE, ORANGE, GREEN, RED = (255, 255, 255), (160, 165, 175), (110, 180, 255), (255, 140, 60), (60, 200, 100), (230, 70, 60)
 BG, PANEL_BG = (8, 10, 16), (16, 20, 30)
 
@@ -241,13 +241,35 @@ def _key(s: Sample) -> tuple:
   return tuple(round(v, 1) if isinstance(v, float) else v for k, v in vars(s).items() if k != 'wall')
 
 
+def _alpha_regions(ov: Image.Image) -> list[tuple]:
+  """The overlay's drawn parts as (y0, y1, x0, x1, rgb, alpha) blocks, so each frame blends only those pixels."""
+  import numpy as np
+  a = np.asarray(ov)
+  alpha = a[:, :, 3]
+  rows = np.flatnonzero(alpha.any(axis=1))
+  out = []
+  if rows.size == 0:
+    return out
+  breaks = np.flatnonzero(np.diff(rows) > 1)
+  for seg in np.split(rows, breaks + 1):
+    y0, y1 = int(seg[0]), int(seg[-1]) + 1
+    cols = np.flatnonzero(alpha[y0:y1].any(axis=0))
+    x0, x1 = int(cols[0]), int(cols[-1]) + 1
+    al = alpha[y0:y1, x0:x1, None].astype(np.uint16)
+    out.append((y0, y1, x0, x1, a[y0:y1, x0:x1, :3].astype(np.uint16) * al, al))
+  return out
+
+
 def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = False) -> bool:
-  """qcamera.ts files (with their segment's Track, or None) -> one video with the overlay, as MPEG-TS."""
+  """qcamera.ts files (with their segment's Track, or None) -> one video with the overlay, as MPEG-TS. The picture
+  is blended with numpy and only where something is drawn; the header and panel are redrawn only when they change."""
+  import numpy as np
   from openpilot.selfdrive.blindspot import small
   av = small._av()
   tmp = out.with_name(out.name + '.part')
   o = av.open(str(tmp), 'w', format='mpegts')
   stream = None
+  canvas = None
   n_out = 0
   cache: dict = {}
   try:
@@ -255,30 +277,33 @@ def render(parts: list[tuple[Path, Track | None]], out: Path, metric: bool = Fal
       track = track or Track(name=ts_path.parent.name)
       with av.open(str(ts_path)) as i:
         vs = i.streams.video[0]
+        vs.thread_type = 'AUTO'
         start = track.frame_times[0] if track.frame_times else (track.times[0] if track.times else 0)
         for n, frame in enumerate(i.decode(vs)):
-          img = frame.to_image()
-          vw, vh = img.size
+          img = frame.to_ndarray(format='rgb24')
+          vh, vw = img.shape[:2]
           if stream is None:
             W, H = (vw + PANEL_W + 1) // 2 * 2, (vh + HEADER_H + 1) // 2 * 2
             stream = o.add_stream('libx264', rate=FPS, options=dict(CODEC_OPTIONS))
             stream.width, stream.height, stream.pix_fmt = W, H, 'yuv420p'
             stream.codec_context.thread_count = 1
+            canvas = np.zeros((H, W, 3), np.uint8)
+            canvas[:] = BG
           t = track.frame_times[n] if n < len(track.frame_times) else start + int(n * 1e9 / FPS)
           s = track.at(t)
           k = _key(s)
           if cache.get('key') != k:  # redrawn only when what's shown changes (10 times a second at most)
-            cache.update(key=k, ov=video_overlay((vw, vh), s, metric), panel=panel(vh, s))
+            cache.update(key=k, regions=_alpha_regions(video_overlay((vw, vh), s, metric)))
+            canvas[HEADER_H:HEADER_H + vh, vw:vw + PANEL_W] = np.asarray(panel(vh, s))[:, :canvas.shape[1] - vw]
           hk = (int((t - start) / 1e9), int(s.wall) if s.wall else None, track.name)
           if cache.get('hkey') != hk:
-            cache['hkey'], cache['header'] = hk, header(stream.width, s, track.name, (t - start) / 1e9)
-          canvas = Image.new('RGB', (stream.width, stream.height), BG)
-          canvas.paste(cache['header'], (0, 0))
-          img = img.convert('RGBA')
-          img.alpha_composite(cache['ov'])
-          canvas.paste(img.convert('RGB'), (0, HEADER_H))
-          canvas.paste(cache['panel'], (vw, HEADER_H))
-          vf = av.VideoFrame.from_image(canvas)
+            cache['hkey'] = hk
+            canvas[:HEADER_H] = np.asarray(header(canvas.shape[1], s, track.name, (t - start) / 1e9))
+          canvas[HEADER_H:HEADER_H + vh, :vw] = img
+          for y0, y1, x0, x1, rgb_a, al in cache['regions']:
+            view = canvas[HEADER_H + y0:HEADER_H + y1, x0:x1]
+            view[:] = ((view.astype(np.uint16) * (255 - al) + rgb_a) // 255).astype(np.uint8)
+          vf = av.VideoFrame.from_ndarray(canvas, format='rgb24')
           vf.pts, vf.time_base = n_out, Fraction(1, FPS)
           n_out += 1
           o.mux(stream.encode(vf))

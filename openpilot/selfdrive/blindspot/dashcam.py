@@ -340,13 +340,15 @@ def _qcam_overlay(group: list[tuple[int, Path]], out: Path) -> bool:
 
 
 def qcam_join(root: Path, realdata: Path = REALDATA, now: float | None = None, overlay: bool = True,
-              hot: bool = False) -> list[Path]:
+              hot: bool = False, clock_known: bool = True) -> list[Path]:
   """Every five minutes in a row of the comma's own qcamera.ts -> qcamera/<start>_qcamera_5minute.ts (MPEG-TS joins
   end to end). The minute being written waits; when the route has ended (its newest minute untouched QCAM_DONE_S),
   a shorter last one is made. openpilot's own files aren't touched."""
   now = time.time() if now is None else now  # noqa: TID251  (file times are wall clock)
   if overlay and hot:
     return []  # drawing the overlay re-encodes: wait for the comma to cool
+  if not clock_known:
+    return []  # right after a reboot the clock can be weeks off: the "since" mark and the names would be wrong
   out_dir = root / QCAM
   out_dir.mkdir(parents=True, exist_ok=True)
   since_file = out_dir / '.since'  # drives from before this was turned on aren't sent (a big upload on a hotspot)
@@ -478,7 +480,7 @@ def process(root: Path, offset: float | None, final: bool = False, online: bool 
     made = 0 if (hot and not final) else len(convert(root, offset, final))
     join_ready(root, final)
     if root == roots()[0]:  # the comma's own qcamera: into one place only (the card if there is one)
-      qcam_join(root, hot=hot and not final)
+      qcam_join(root, hot=hot and not final, clock_known=offset is not None or final)
     sent = upload_waiting(root) if (online and configured) else None
     return made, sent
 
